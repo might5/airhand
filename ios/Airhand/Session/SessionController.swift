@@ -160,6 +160,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let keyboard = KeyboardState()
     private let game = GameLayerView()
     private let menuButton = FloatingMenuButton()
+    /// 悬浮球的浮层（球旁边那一列按钮和二级面板），点球才加进来，收起就整个拿掉
+    private let orbAnchor = OrbAnchor()
+    private var orbHost: UIHostingController<OrbToolbar>?
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
     private var navHost: UIHostingController<NavKeysBar>?
@@ -246,7 +249,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
 
-        menuButton.onTap = { [weak self] in self?.openMenu() }
+        menuButton.onTap = { [weak self] in self?.toggleOrb() }
+        menuButton.onDragEnd = { [weak self] in self?.closeOrb() }
         view.addSubview(menuButton)
 
         bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
@@ -295,7 +299,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "AirhandNoTips") { app.settings.tipsShown = true }
         if UserDefaults.standard.bool(forKey: "AirhandSelfTest") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.selfTest() } }
-        if UserDefaults.standard.bool(forKey: "AirhandOpenMenu") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.openMenu() } }
+        if UserDefaults.standard.bool(forKey: "AirhandOpenMenu") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.openOrb() } }
         if UserDefaults.standard.bool(forKey: "AirhandGame") { app.games.setEnabled(session.code, true) }
         if UserDefaults.standard.bool(forKey: "AirhandKeyboard") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.setKeyboard(true) } }
         if UserDefaults.standard.bool(forKey: "AirhandEditGame") {
@@ -389,6 +393,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let hide = live && ui.hasVideo
         overlayHost.view.isHidden = hide
         menuButton.isHidden = !live
+        if !live { closeOrb() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -398,6 +403,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         game.frame = availableRect()
         game.setNeedsLayout()
         menuButton.layoutIn(b.inset(by: view.safeAreaInsets))
+        if let orb = orbHost {
+            orb.view.frame = b
+            syncOrbAnchor()
+        }
         let bannerSize = bannerHost.view.intrinsicContentSize
         let w = min(b.width - 32, max(bannerSize.width, 10))
         bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: view.safeAreaInsets.top + 8, width: w, height: max(bannerSize.height, 0))
@@ -939,40 +948,88 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         session.phase == .live && !session.os.isPhone ? .hidden() : nil
     }
 
-    // ───────────────────────────── 菜单 ─────────────────────────────
+    // ───────────────────────────── 悬浮球 ─────────────────────────────
 
-    private func openMenu() {
+    /// 点球：开着就收起，没开就展开到球旁边（球一直贴在画面边上的原位置）
+    private func toggleOrb() {
+        if orbHost != nil { closeOrb() } else { openOrb() }
+    }
+
+    private func openOrb() {
         game.releaseAll()
         releaseKeys()
-        let menu = SessionMenu(app: app, session: session, ui: ui, actions: SessionMenuActions(
-            keyboard: { [weak self] in self?.dismissThen { self?.setKeyboard(true) } },
-            fit: { [weak self] in self?.dismissThen { self?.fitScreen() } },
-            rotate: UIDevice.current.userInterfaceIdiom == .phone ? { [weak self] in self?.dismissThen { self?.rotate() } } : nil,
-            files: { [weak self] in self?.dismissThen { self?.pickFiles() } },
+        menuButton.open = true
+        let actions = SessionMenuActions(
+            keyboard: { [weak self] in self?.orbThen { self?.setKeyboard(true) } },
+            fit: { [weak self] in self?.orbThen { self?.fitScreen() } },
+            rotate: UIDevice.current.userInterfaceIdiom == .phone ? { [weak self] in self?.orbThen { self?.rotate() } } : nil,
+            files: { [weak self] in self?.orbThen { self?.pickFiles() } },
             mode: { [weak self] m in self?.setMode(m) },
-            editGame: { [weak self] l in self?.dismissThen { self?.editGame(l) } },
-            tips: { [weak self] in self?.dismissThen { self?.showTips() } },
-            disconnect: { [weak self] in self?.dismissThen { self?.disconnect(confirm: true) } },
-            minimize: { [weak self] in self?.dismissThen { self?.app.showingSession = false } },
-            close: { [weak self] in self?.dismissThen {} }
-        ))
-        let host = UIHostingController(rootView: menu)
-        // 菜单自己是玻璃面板：宿主背景清空，sheet 透明后底下的远程画面才能透上来
+            editGame: { [weak self] l in self?.orbThen { self?.editGame(l) } },
+            game: { [weak self] in self?.orbThen { self?.openGame() } },
+            tips: { [weak self] in self?.orbThen { self?.showTips() } },
+            disconnect: { [weak self] in self?.orbThen { self?.disconnect(confirm: true) } },
+            minimize: { [weak self] in self?.orbThen { self?.app.showingSession = false } },
+            close: { [weak self] in self?.closeOrb() }
+        )
+        let host = UIHostingController(rootView: OrbToolbar(app: app, session: session, ui: ui, anchor: orbAnchor, actions: actions))
         host.view.backgroundColor = .clear
+        host.overrideUserInterfaceStyle = .dark
+        addChild(host)
+        host.view.frame = view.bounds
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        orbHost = host
+        syncOrbAnchor()
+        view.bringSubviewToFront(menuButton)
+        host.view.alpha = 0
+        UIView.animate(withDuration: 0.16) { host.view.alpha = 1 }
+    }
+
+    private func closeOrb() {
+        guard let host = orbHost else { return }
+        orbHost = nil
+        menuButton.open = false
+        host.willMove(toParent: nil)
+        UIView.animate(withDuration: 0.14, animations: { host.view.alpha = 0 }) { _ in
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        // 收起后键盘焦点回到画面（外接键盘接着能用）
+        if !keyField.isFirstResponder { becomeFirstResponder() }
+    }
+
+    /// 把球现在的落点告诉浮层：浮层贴在同一侧，并且以球心上下居中
+    private func syncOrbAnchor() {
+        let f = menuButton.frame
+        orbAnchor.y = f.midY
+        orbAnchor.right = f.midX > view.bounds.midX
+        orbAnchor.top = view.safeAreaInsets.top
+        orbAnchor.bottom = view.safeAreaInsets.bottom
+    }
+
+    /// 浮层里点完一个动作：先收起浮层，再做（键盘、文件这类会自己弹东西的，别叠在浮层上）
+    private func orbThen(_ f: @escaping () -> Void) {
+        closeOrb()
+        if !keyField.isFirstResponder { becomeFirstResponder() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: f)
+    }
+
+    /// 游戏按键的布局管理页（浮层里放不下，单独一页）
+    private func openGame() {
+        let page = NavigationStack {
+            GamePage(app: app, session: session, edit: { [weak self] l in
+                self?.presentedViewController?.dismiss(animated: true) { self?.editGame(l) }
+            })
+        }
+        let host = UIHostingController(rootView: page)
         host.overrideUserInterfaceStyle = .dark
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
-            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
             sheet.preferredCornerRadius = 28
         }
-        host.presentationController?.delegate = self
         present(host, animated: true)
-    }
-
-    /// 菜单被拖下去关掉了：键盘焦点回到画面（外接键盘接着能用）
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        if !keyField.isFirstResponder { becomeFirstResponder() }
     }
 
     private func dismissThen(_ f: @escaping () -> Void) {
@@ -1059,8 +1116,16 @@ final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
 /// 可以拖动的小圆钮（松手后贴到左 / 右边），点开是菜单
 final class FloatingMenuButton: UIView {
     var onTap: () -> Void = {}
+    /// 拖完松手：浮层跟着收起（球换了位置，浮层还留在原处看着乱）
+    var onDragEnd: (() -> Void)?
+    /// 浮层正开着：图标换成叉，再点一下收起
+    var open = false {
+        didSet {
+            guard open != oldValue else { return }
+            updateIcon()
+        }
+    }
     private let icon = UIImageView(image: UIImage(systemName: "circle.grid.2x2.fill"))
-    private let gradient = CAGradientLayer()
     private var right = UserDefaults.standard.object(forKey: "menu.right") as? Bool ?? true
     private var yFraction = UserDefaults.standard.object(forKey: "menu.y") as? CGFloat ?? 0.42
     private var area: CGRect = .zero
@@ -1070,12 +1135,11 @@ final class FloatingMenuButton: UIView {
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
-        gradient.colors = [UIColor(Theme.c1).cgColor, UIColor(Theme.c2).cgColor, UIColor(Theme.c3).cgColor]
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        gradient.cornerRadius = Self.size / 2
-        gradient.opacity = 0.92
-        layer.addSublayer(gradient)
+        // 中性深底 + 细描边：和画面上的工具栏同一套观感，不再用彩色的三色渐变球
+        backgroundColor = UIColor(white: 0.09, alpha: 0.82)
+        layer.cornerRadius = Self.size / 2
+        layer.borderWidth = 1
+        layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.4
         layer.shadowRadius = 8
@@ -1083,7 +1147,7 @@ final class FloatingMenuButton: UIView {
         icon.tintColor = .white
         icon.contentMode = .scaleAspectFit
         addSubview(icon)
-        alpha = 0.85
+        alpha = 0.9
         accessibilityLabel = L.t("menu_more")
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -1091,9 +1155,14 @@ final class FloatingMenuButton: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func updateIcon() {
+        let conf = UIImage.SymbolConfiguration(pointSize: open ? 15 : 17, weight: open ? .bold : .regular)
+        icon.image = UIImage(systemName: open ? "xmark" : "circle.grid.2x2.fill", withConfiguration: conf)
+        alpha = open ? 1 : 0.9
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        gradient.frame = bounds
         icon.frame = bounds.insetBy(dx: 13, dy: 13)
     }
 
@@ -1120,7 +1189,7 @@ final class FloatingMenuButton: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        UIView.animate(withDuration: 0.12) { self.transform = .identity; self.alpha = 0.85 }
+        UIView.animate(withDuration: 0.12) { self.transform = .identity; self.alpha = self.open ? 1 : 0.9 }
         if dragging {
             right = center.x > area.midX
             yFraction = (frame.minY - area.minY) / max(area.height - Self.size, 1)
@@ -1128,6 +1197,7 @@ final class FloatingMenuButton: UIView {
             UserDefaults.standard.set(yFraction, forKey: "menu.y")
             dragging = false
             UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.75, initialSpringVelocity: 0.5) { self.layoutIn(self.area) }
+            onDragEnd?()
         } else {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onTap()

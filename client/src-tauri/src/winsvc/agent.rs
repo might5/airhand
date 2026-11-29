@@ -4,7 +4,7 @@
 //! 状态和命令经命名管道交给各个托盘（[`super::ipc`]）。服务通过继承来的事件通知它退出；
 //! 服务进程意外退出时它也退出。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -64,11 +64,16 @@ pub fn run(args: &[String]) -> i32 {
     }
     config::keep_file();
     let hub = status::new_hub();
-    let host = HostService::start(hub.clone(), HostCode::default());
+    // 控制码跟着进程走：托盘"重启"时被控端整份换掉，但控制码不能换（见 `HostCode`）
+    let code = HostCode::default();
+    let host = Arc::new(Mutex::new(Some(HostService::start(
+        hub.clone(),
+        code.clone(),
+    ))));
     let agent = super::ipc::Agent {
-        cmds: host.commands(),
+        host: host.clone(),
         autostart: Arc::new(watch::Sender::new(config::settings().autostart)),
-        gate: host.gate().clone(),
+        code,
     };
     tauri::async_runtime::spawn(super::ipc::serve(hub, agent));
     // 剪贴板里的文件交给托盘（见 super::clip）
@@ -85,7 +90,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     info!("stopping the host");
     // 中止被控端：断开所有会话、关闭到服务器的连接（给 QUIC 一点时间把关闭帧发出去）
-    drop(host);
+    drop(host.lock().unwrap_or_else(|e| e.into_inner()).take());
     // 还有远程控制（连着的、断线了在等的）就当它结束了：先锁屏，再恢复本机的显示器（见 host::ending）
     crate::host::ending::shutdown();
     // 虚拟显示器恢复原样：停用它，防窥撤下的本机显示器放回去（服务最多等 5 秒，这里最多等 5 秒）

@@ -1,37 +1,27 @@
-// 触摸屏才用得上的按钮（工具栏里的触摸方式切换、软键盘）什么时候出现。
+// 触摸屏才用得上的东西（鼠标菜单里的触摸方式、发送快捷键菜单里的软键盘）什么时候出现。
 //
 // 不看 `navigator.maxTouchPoints`：桌面端也常常大于 0（带触屏的笔记本、某些 WebView 恒报非零），
-// 用鼠标键盘的人就会一直看到碰不上的按钮。真用手指点过才算数：有触控操作时出现，
-// 一段时间没有触控操作就收起；再摸一次又出来。换页、重开窗口重新判断。
+// 用鼠标键盘的人就会一直看到碰不上的选项。真用手指点过才算数：本次会话里摸过一次，
+// 就一直当作触摸屏（不因为静默一会儿就收起，免得要找的选项忽隐忽现）；从来没摸过就不出现。
+// 换页、重开窗口重新判断。
 import { useSyncExternalStore } from "react";
 
-/** 最后一次触控操作的时间戳；还没摸过就当作很久以前（0 是个合法时间戳，不能当哨兵） */
-let lastTouchAt = Number.NEGATIVE_INFINITY;
+/** 本次会话里有没有用手指点过屏幕 */
+let touched = false;
 const listeners = new Set<() => void>();
-
-/** 最后一次触控操作之后保持可见的时长：够点工具栏上的按钮，又不至于一直占着画面 */
-const HIDE_AFTER_MS = 5000;
 
 function notify(): void {
   for (const listener of listeners) listener();
 }
 
 function visible(): boolean {
-  return Date.now() - lastTouchAt < HIDE_AFTER_MS;
+  return touched;
 }
 
-let hideTimer: ReturnType<typeof setTimeout> | undefined;
-
 function mark(): void {
-  const wasVisible = visible();
-  lastTouchAt = Date.now();
-  if (hideTimer !== undefined) clearTimeout(hideTimer);
-  // 到点了收起来；期间又摸过就会重排，不会提前收起
-  hideTimer = setTimeout(() => {
-    hideTimer = undefined;
-    notify();
-  }, HIDE_AFTER_MS);
-  if (!wasVisible) notify();
+  if (touched) return;
+  touched = true;
+  notify();
 }
 
 function onPointer(event: PointerEvent): void {
@@ -53,7 +43,7 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-/** 有触控操作时才有：触摸方式、软键盘这些按钮据此显示 */
+/** 本次会话里有触控操作就一直为 true：触摸方式、软键盘这些选项据此显示 */
 export function useTouchable(): boolean {
   return useSyncExternalStore(subscribe, visible, () => false);
 }

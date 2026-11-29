@@ -58,6 +58,10 @@ struct GlassSurface<S: InsettableShape>: View {
         shape
             .fill(.ultraThinMaterial)
             .overlay {
+                // 带了 tint 就先垫一层自家颜色：卡片在深色背景上别被材质冲淡
+                if let tint { shape.fill(tint) }
+            }
+            .overlay {
                 shape.fill(LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)],
                                           startPoint: .top, endPoint: .bottom))
             }
@@ -90,7 +94,8 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            // iOS 26 上卡片也是液态玻璃（底下的画面/渐变透上来），老系统回退成深色卡片 + 材质
+            .background { GlassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.card.opacity(0.55)) }
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
     }
 }
@@ -150,7 +155,7 @@ struct StatusPill: View {
             Text(text).font(.caption.weight(.medium)).foregroundStyle(Theme.sub).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Theme.card, in: Capsule())
+        .background { GlassSurface(Capsule(), tint: Theme.card.opacity(0.6)) }
         .overlay(Capsule().stroke(Theme.stroke))
     }
 }

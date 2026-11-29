@@ -172,6 +172,11 @@ export class RemoteInput {
    * 不设置时粘贴键和别的键一样直接发（桌面版的剪贴板由 Rust 端自己同步）
    */
   onPaste: ((e: ClipboardEvent) => void) | null = null;
+  /**
+   * 软键盘的开关（五根手指轻点画面，见 touch.ts）。
+   * 只有网页版接这个：桌面版有实体键盘，接住焦点反而会抢走快捷键
+   */
+  onKeyboard: (() => void) | null = null;
 
   /** `locate`：指针在第几路画面上（多屏）；不给就是整个元素都是第 0 路画面 */
   constructor(canvas: HTMLElement, connected: () => boolean, send: (events: InputEvent[]) => void, locate?: Locate) {
@@ -187,6 +192,7 @@ export class RemoteInput {
         return { left: r.left, top: r.top, width: r.width, height: r.height };
       },
       pointer: (pos) => this.showTouchCursor(pos),
+      keyboard: () => this.onKeyboard?.(),
     });
     this.bind();
   }

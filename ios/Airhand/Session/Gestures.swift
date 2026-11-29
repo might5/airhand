@@ -8,7 +8,7 @@ import Foundation
 /// **触屏**：点哪里就是哪里；长按 = 右键；单指拖动 = 按住左键拖动；双指拖动 = 滚动；双指捏合 = 放大 / 移动画面。
 /// **多点触摸**（对方是手机，能接收触摸）：每个手指原样传过去。
 /// **直通**（对方是手机，不能接收多点触摸）：一个手指传过去，双指只缩放本机的画面。
-/// 三指点击 = 打开 / 收起键盘。
+/// 三指点击 = 打开 / 收起键盘（五指点击也一样：手掌拍一下更容易按准）。
 /// **相对移动**（`relative`：被控端的光标隐藏了或者锁定了鼠标）：只发移动了多少；
 /// **转视角**（`lookGain`：开着游戏按键）：拖动只转视角，不加速，乘上灵敏度。
 final class Gestures {
@@ -74,7 +74,7 @@ final class Gestures {
     private var touchPos: [Int: CGPoint] = [:]
     private var lastTapT: Double = -10_000, lastTapX: CGFloat = 0, lastTapY: CGFloat = 0
 
-    static let longPressMs = 450.0, tapMs = 350.0, doubleTapMs = 300.0, twoTapMs = 300.0, threeTapMs = 400.0, passthroughDelayMs = 60.0
+    static let longPressMs = 450.0, tapMs = 350.0, doubleTapMs = 300.0, twoTapMs = 300.0, threeTapMs = 400.0, fiveTapMs = 700.0, passthroughDelayMs = 60.0
     /// 双指滚动：每点多少滚轮单位（120 = 一格，约 13 点一格，和 Android 上约 40 像素一格差不多）
     static let wheelPerPx: CGFloat = 9
     private static let frameMs: CGFloat = 16, flingMin: CGFloat = 0.6, flingStop: CGFloat = 0.05, flingDecay: CGFloat = 0.93
@@ -325,7 +325,9 @@ final class Gestures {
             }
             kind = .done
         } else if kind == .many && remaining == 2 {
-            if maxFingers == 3 && t - startT < Self.threeTapMs { out.toggleKeyboard() }
+            // 三指轻点、五指轻点：打开 / 收起键盘（五指是手掌拍一下，手指落得慢些，给的窗口宽一点）
+            let within = maxFingers >= 5 ? Self.fiveTapMs : Self.threeTapMs
+            if (maxFingers == 3 || maxFingers >= 5), t - startT < within { out.toggleKeyboard() }
             kind = .done
         }
     }

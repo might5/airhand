@@ -25,7 +25,8 @@
 // * 两根手指捏合 / 张开：缩放（发 Cmd+= / Cmd+-：浏览器、预览、Figma 都认这一组）；
 // * 两根手指甩出去再松开：滚动带一点惯性，滑一段才停（和触控板一样）；
 // * 三根手指轻点：中键（关标签页、在新窗口打开链接）；
-// * 三根手指左右滑：切桌面（Ctrl+← / →）。
+// * 三根手指左右滑：切桌面（Ctrl+← / →）；
+// * 五根手指轻点：打开 / 收起软键盘（和手机端的三指 / 五指轻点一样，见 ios 的 Gestures.swift）。
 //
 // 触摸时的绝对坐标和鼠标一样按画面算（多屏时落在第几路画面上，见 input.ts 的 locate）。
 // 手指没有 hover，所以不涉及相对移动、指针锁定、鼠标模式：两种方式都发绝对坐标。
@@ -39,8 +40,8 @@ export const LONG_PRESS_MS = 450;
 export const SCROLL_SLOP = 8;
 /** 两次点击之间不到这么久、又离得不远，就算双击（触摸板模式下双击之后可以按住拖） */
 export const DOUBLE_TAP_MS = 300;
-/** 手指滑动 1 CSS 像素滚动多少：一比一跟手（惯性由本机按相位算，见 startMomentum） */
-const WHEEL_PER_PX = 1;
+/** 手指滑动 1 CSS 像素滚动多少（惯性由本机按相位算，见 startMomentum）：一比一太磨人，滑同样一段走两倍 */
+const WHEEL_PER_PX = 2;
 /** 松手之后滚动还滑多久（惯性：手指甩出去，画面再滑一段才停） */
 export const MOMENTUM_MS = 320;
 /** 甩得多快才有惯性（每毫秒多少 CSS 像素）：慢慢松开不该滑 */
@@ -59,6 +60,8 @@ export const PINCH_SLOP = 20;
 const PINCH_STEP = 1.15;
 /** 三根手指一起横移超过这么多 CSS 像素才算滑，不到就是三指轻点 */
 export const THREE_SLOP = 50;
+/** 五根手指的中心移动超过这么多 CSS 像素就不算轻点了（五指轻点 = 打开 / 收起软键盘） */
+export const FIVE_SLOP = 40;
 /** 手势起点落在画面最外这么多 CSS 像素内：多半是从屏幕边缘切进来的，不认（见 down） */
 export const EDGE_PX = 8;
 
@@ -99,10 +102,12 @@ export interface TouchHost {
   rect(): { left: number; top: number; width: number; height: number };
   /** 触摸板模式下本机画的指针挪到客户端的哪里（null = 不画） */
   pointer(pos: { x: number; y: number } | null): void;
+  /** 打开 / 收起软键盘（五根手指轻点，见 down / up） */
+  keyboard(): void;
 }
 
 /** 手指（一根或几根）正在做什么 */
-type Gesture = "none" | "tap" | "scroll" | "three";
+type Gesture = "none" | "tap" | "scroll" | "three" | "five";
 
 /** 一根手指按下去之后的状态 */
 interface Tap {
@@ -140,6 +145,8 @@ export class TouchInput {
   private pinch: { base: number; ref: number; scaled: boolean } | null = null;
   /** 三根手指：起点、当前中心、横滑发过没有 */
   private three: { startX: number; startY: number; x: number; y: number; fired: boolean } | null = null;
+  /** 五根手指：起点、中心挪开过没有（轻点 = 开关键盘） */
+  private five: { x: number; y: number; moved: boolean } | null = null;
   /** 滚动的速度（CSS 像素 / 毫秒）和这一档速度的时刻：松手之后的惯性用它 */
   private velocity = { x: 0, y: 0, t: 0 };
   /** 算速度用的窗口：从什么时候、攒了多少位移（一帧的抖动不能当速度） */
@@ -222,6 +229,26 @@ export class TouchInput {
       this.scroll = null;
       this.pinch = null;
       this.three = null;
+      this.five = null;
+      this.gesture = "none";
+      return;
+    }
+    if (this.points.size >= 5) {
+      // 五根手指：轻点一下开 / 关软键盘（平板、触摸屏上没法直接叫出系统键盘）
+      const c = this.center();
+      this.scroll = null;
+      this.pinch = null;
+      this.three = null;
+      this.five = { x: c.x, y: c.y, moved: false };
+      this.gesture = "five";
+      return;
+    }
+    if (this.points.size === 4) {
+      // 四根手指：不认（既不是三指手势，也不到五指，等它够五根或者全部抬起）
+      this.scroll = null;
+      this.pinch = null;
+      this.three = null;
+      this.five = null;
       this.gesture = "none";
       return;
     }
@@ -251,6 +278,15 @@ export class TouchInput {
     if (!pt) return;
     pt.x = p.clientX;
     pt.y = p.clientY;
+
+    if (this.gesture === "five") {
+      // 五根手指：只记中心挪开过没有，挪开了就不算轻点
+      const f = this.five;
+      if (!f || this.points.size < 5) return;
+      const c = this.center();
+      if (Math.hypot(c.x - f.x, c.y - f.y) > FIVE_SLOP) f.moved = true;
+      return;
+    }
 
     if (this.gesture === "three") {
       // 三根手指：左右滑一下切桌面（Ctrl+← / →），一次手势只发一次
@@ -345,6 +381,16 @@ export class TouchInput {
   up(p: TouchPointer) {
     this.points.delete(p.pointerId);
 
+    if (this.gesture === "five") {
+      // 五指都抬起来了：没挪开过就是轻点 → 开 / 关软键盘
+      if (this.points.size > 0) return;
+      const f = this.five;
+      this.five = null;
+      this.gesture = "none";
+      if (f && !f.moved) this.host.keyboard();
+      return;
+    }
+
     if (this.gesture === "three") {
       // 三根手指都抬起来了：没横滑出去就是轻点（中键）
       if (this.points.size > 0) return;
@@ -412,6 +458,7 @@ export class TouchInput {
     this.scroll = null;
     this.pinch = null;
     this.three = null;
+    this.five = null;
     this.gesture = "none";
     this.wheel = { x: 0, y: 0 };
   }

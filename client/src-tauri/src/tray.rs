@@ -14,7 +14,12 @@ use airhand_link::{Problem, ServerState};
 
 const TRAY_ID: &str = "airhand";
 static ICON_PNG: &[u8] = include_bytes!("../icons/tray.png");
+/// macOS 的菜单栏用模板图（纯黑 + alpha）：系统按菜单栏明暗自动反色，和旁边的图标才是一个色系；
+/// 彩色方块图标只留给 Windows / Linux 的托盘。
+#[cfg(target_os = "macos")]
+static ICON_MAC_PNG: &[u8] = include_bytes!("../icons/tray-mac.png");
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn icon_online() -> Image<'static> {
     static IMG: OnceLock<Image<'static>> = OnceLock::new();
     IMG.get_or_init(|| Image::from_bytes(ICON_PNG).expect("tray icon").to_owned())
@@ -22,6 +27,7 @@ fn icon_online() -> Image<'static> {
 }
 
 /// 未连接时使用灰色图标（运行时由彩色图标去色生成，不需要额外资源文件）。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn icon_offline() -> Image<'static> {
     static IMG: OnceLock<Image<'static>> = OnceLock::new();
     IMG.get_or_init(|| {
@@ -38,6 +44,45 @@ fn icon_offline() -> Image<'static> {
         Image::new_owned(rgba, src.width(), src.height())
     })
     .clone()
+}
+
+/// macOS 菜单栏图标：模板图本身只有 alpha，未连接时把 alpha 压下去（半透明）来区分状态。
+#[cfg(target_os = "macos")]
+fn icon_mac(dim: bool) -> Image<'static> {
+    static ONLINE: OnceLock<Image<'static>> = OnceLock::new();
+    static DIMMED: OnceLock<Image<'static>> = OnceLock::new();
+    let make = || {
+        let src = Image::from_bytes(ICON_MAC_PNG).expect("tray icon");
+        let mut rgba = src.rgba().to_vec();
+        if dim {
+            for px in rgba.as_chunks_mut::<4>().0 {
+                px[3] = (px[3] as u32 * 45 / 100) as u8;
+            }
+        }
+        Image::new_owned(rgba, src.width(), src.height())
+    };
+    if dim {
+        DIMMED.get_or_init(make)
+    } else {
+        ONLINE.get_or_init(make)
+    }
+    .clone()
+}
+
+/// 按当前连接状态挑图标（macOS 走模板图，其它平台走彩色/灰度图）。
+fn icon_for(online: bool) -> Image<'static> {
+    #[cfg(target_os = "macos")]
+    {
+        icon_mac(!online)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if online {
+            icon_online()
+        } else {
+            icon_offline()
+        }
+    }
 }
 
 /// 能否显示托盘图标。
@@ -77,8 +122,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     // Linux 的 AppIndicator 只接受图标文件：放到单独的临时目录里，退出时整个删掉
     #[cfg(target_os = "linux")]
     let builder = builder.temp_dir_path(crate::ephemeral::process_dir().join("tray"));
+    let builder = builder.icon(icon_for(false));
+    // 模板图：系统自动按菜单栏的明暗反色，不用为浅色/深色各准备一套
+    #[cfg(target_os = "macos")]
+    let builder = builder.icon_as_template(true);
     builder
-        .icon(icon_offline())
         .tooltip("Airhand")
         .menu(&build_menu(app, &st)?)
         // macOS 保留左键菜单；Windows 用左键双击打开控制台。
@@ -635,11 +683,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
     } else {
         st.controller == ServerState::Connected
     };
-    let _ = tray.set_icon(Some(if online {
-        icon_online()
-    } else {
-        icon_offline()
-    }));
+    let _ = tray.set_icon(Some(icon_for(online)));
     let code_line = |code: u32| {
         let code = airhand_proto::format_code(code);
         tr!("控制码 {code}", "Control code {code}")

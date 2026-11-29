@@ -8,13 +8,15 @@ import { LONG_PRESS_MS, SCROLL_SLOP, TAP_SLOP, TouchInput, resolveTouchStyle, tr
 function fakeHost() {
   const events: InputEvent[] = [];
   let pointer: { x: number; y: number } | null = null;
+  let keyboards = 0;
   const host = {
     posAt: (clientX: number, clientY: number) => ({ x: clientX / 1000, y: clientY / 1000 }),
     send: (evs: InputEvent[]) => { events.push(...evs); },
     rect: () => ({ left: 0, top: 0, width: 1000, height: 1000 }),
     pointer: (pos: { x: number; y: number } | null) => { pointer = pos; },
+    keyboard: () => { keyboards++; },
   };
-  return { events, host, pointer: () => pointer, input: new TouchInput(host) };
+  return { events, host, pointer: () => pointer, keyboards: () => keyboards, input: new TouchInput(host) };
 }
 
 /** 事件的大致样子：m=移动 b=按键 r=松开 d=滚轮 */
@@ -314,6 +316,52 @@ test("三指左滑：切到左边的桌面（Ctrl+←）", () => {
   );
 });
 
+test("五指轻点：开 / 关软键盘（不动鼠标、不滚）", () => {
+  const { events, input, keyboards } = fakeHost();
+  const pts = [
+    { x: 420, y: 420 },
+    { x: 500, y: 420 },
+    { x: 580, y: 420 },
+    { x: 460, y: 520 },
+    { x: 540, y: 520 },
+  ];
+  pts.forEach((p, i) => input.down({ pointerId: i + 1, clientX: p.x, clientY: p.y }));
+  // 手指的抖动不算挪开（FIVE_SLOP 以内）
+  pts.forEach((p, i) => input.move({ pointerId: i + 1, clientX: p.x + 3, clientY: p.y + 2 }));
+  pts.forEach((p, i) => input.up({ pointerId: i + 1, clientX: p.x + 3, clientY: p.y + 2 }));
+  assert.equal(keyboards(), 1, "五指轻点该开一次软键盘");
+  assert.deepEqual(shape(events), [], "五指轻点不该发鼠标事件");
+});
+
+test("四根手指：不认（既不是三指手势，也不到五指）", () => {
+  const { events, input, keyboards } = fakeHost();
+  const pts = [
+    { x: 420, y: 420 },
+    { x: 500, y: 420 },
+    { x: 580, y: 420 },
+    { x: 500, y: 520 },
+  ];
+  pts.forEach((p, i) => input.down({ pointerId: i + 1, clientX: p.x, clientY: p.y }));
+  pts.forEach((p, i) => input.up({ pointerId: i + 1, clientX: p.x, clientY: p.y }));
+  assert.equal(keyboards(), 0);
+  assert.deepEqual(shape(events), []);
+});
+
+test("五指按住挪开一大截：不算轻点，不开键盘", () => {
+  const { input, keyboards } = fakeHost();
+  const pts = [
+    { x: 420, y: 420 },
+    { x: 500, y: 420 },
+    { x: 580, y: 420 },
+    { x: 460, y: 520 },
+    { x: 540, y: 520 },
+  ];
+  pts.forEach((p, i) => input.down({ pointerId: i + 1, clientX: p.x, clientY: p.y }));
+  pts.forEach((p, i) => input.move({ pointerId: i + 1, clientX: p.x + 80, clientY: p.y }));
+  pts.forEach((p, i) => input.up({ pointerId: i + 1, clientX: p.x + 80, clientY: p.y }));
+  assert.equal(keyboards(), 0, "挪开了就不是轻点");
+});
+
 test("两指张开：放大（Cmd+=）", () => {
   const { events, input } = fakeHost();
   input.down({ pointerId: 1, clientX: 400, clientY: 500 });
@@ -350,7 +398,7 @@ test("两指收拢：缩小（Cmd+-）", () => {
   assert.ok(!shape(events).some((x) => x.startsWith("wheel")));
 });
 
-test("两根手指滑多远就滚多远：一比一跟手", () => {
+test("两根手指滑多远就滚一倍多：滑 90 滚 180", () => {
   const { events, input } = fakeHost();
   const scrolled = () =>
     (events.filter((e) => e.type === "wheel") as Extract<InputEvent, { type: "wheel" }>[])
@@ -361,10 +409,10 @@ test("两根手指滑多远就滚多远：一比一跟手", () => {
   input.move({ pointerId: 1, clientX: 500, clientY: 490 });
   input.move({ pointerId: 2, clientX: 600, clientY: 490 });
   const before = scrolled();
-  // 再滑 90：滚轮正好跟着 90（手指向上 = 画面往下翻，dy 为负）
+  // 再滑 90：滚轮跟着 180（手指向上 = 画面往下翻，dy 为负）
   input.move({ pointerId: 1, clientX: 500, clientY: 400 });
   input.move({ pointerId: 2, clientX: 600, clientY: 400 });
-  assert.equal(scrolled() - before, -90, "手指滑 90，滚轮也该是 90");
+  assert.equal(scrolled() - before, -180, "手指滑 90，滚轮该是 180");
 });
 
 test("两根手指从画面边缘滑进来：不算手势（防误触）", () => {

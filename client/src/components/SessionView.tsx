@@ -17,6 +17,7 @@ import {
   IconFit,
   IconGamepad,
   IconKeyboard,
+  IconLogout,
   IconMic,
   IconMicOff,
   IconMonitor,
@@ -33,7 +34,6 @@ import {
   IconSliders,
   IconTouch,
   IconTrackpad,
-  IconType,
   IconVolume,
   IconVolumeOff,
   IconWarn,
@@ -106,7 +106,6 @@ type Menu =
   | null
   | "quality"
   | "mouse"
-  | "touch"
   | "keys"
   | "display"
   | "clipboard"
@@ -184,6 +183,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
   const [menu, setMenu] = useState<Menu>(null);
+  /** 电源菜单里点了「断开连接」：先亮成确认态，再点一次才真的断开 */
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  /** 被控端是桌面系统（mac / Windows / Linux）时才能在菜单里让对方重建一次采集 */
+  const canRebuildScreen =
+    s.hostPlatform === "mac" || s.hostPlatform === "windows" || s.hostPlatform === "linux";
   const [toast, setToast] = useState<string | null>(null);
   /** 正在往画面上拖文件 */
   const [dropping, setDropping] = useState(false);
@@ -199,13 +203,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const reveal = useToolbarReveal(immersive, toolbarRef);
   // 专注模式：工具栏默认收着，点悬浮球才出来；菜单开着的时候不收起（见下面的 CSS :has(.popover)）
   const compact = useStore((st) => st.chrome === "compact");
-  /**
-   * 触摸屏才用得上的按钮（触摸方式、软键盘）：有触控操作才显示、静默一会儿就收起，见 lib/touchable.ts。
-   * 触摸系统的键盘不会自己弹出来（画面不是输入框），没有实体键盘的时候只能靠软键盘按钮打字。
-   */
+  /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
   const touchable = useTouchable();
-  /** 触摸方式（见 store 的 touchMode）：只有触摸屏上才用得上 */
-  const touchMode = useStore((st) => st.touchMode);
   // 两种情况下工具栏都浮在画面上：全屏、专注模式
   const overlay = immersive || compact;
   const [barOpen, setBarOpen] = useState(false);
@@ -213,9 +212,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
   const closeMenu = useCallback(() => {
     setMenu(null);
+    setConfirmDisconnect(false);
     s.focus();
   }, [s]);
-  const toggleMenu = (m: Menu) => setMenu((cur) => (cur === m ? null : m));
+  const toggleMenu = (m: Menu) => {
+    setConfirmDisconnect(false);
+    setMenu((cur) => (cur === m ? null : m));
+  };
 
   // 专注模式：按 Esc 收起工具栏，接着就能直接操作远程画面
   useEffect(() => {
@@ -439,31 +442,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
             {menu === "quality" && <QualityPanel s={s} onClose={closeMenu} />}
           </div>
 
-          {touchable && (
-            <div className="menu-anchor">
-              <button
-                className={`tb-btn icon ${menu === "touch" ? "on" : ""}`}
-                title={t("touch.title", { mode: t(`touch.${touchMode}`) })}
-                onClick={() => toggleMenu("touch")}
-              >
-                {touchMode === "touch" ? <IconTouch size={17} /> : <IconTrackpad size={17} />}
-              </button>
-              {menu === "touch" && <TouchMenu onClose={closeMenu} />}
-            </div>
-          )}
-
-          {touchable && (
-            <div className="menu-anchor">
-              <button
-                className={`tb-btn icon ${s.keypadOpen ? "on" : ""}`}
-                title={t("session.typing")}
-                onClick={() => s.toggleKeyboard()}
-              >
-                <IconType size={17} />
-              </button>
-            </div>
-          )}
-
           <div className="menu-anchor">
             <button className={`tb-btn icon ${menu === "keys" ? "on" : ""}`} title={t("session.shortcuts")} onClick={() => toggleMenu("keys")}>
               <IconKeyboard size={17} />
@@ -511,6 +489,29 @@ export function SessionView({ s }: { s: RemoteSession }) {
                           s.setSwapCtrlCommand(e.target.checked);
                           closeMenu();
                           s.focus();
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+                {touchable && (
+                  <>
+                    <div className="dd-sep" />
+                    {/* 触摸屏没有实体键盘：画面不是输入框，系统键盘不会自己弹出来，只能从这里打开 */}
+                    <label className="dd-item toggle">
+                      <span>
+                        {t("session.typing")}
+                        <span className="muted small block">{t("session.typingHint")}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="switch"
+                        checked={s.keypadOpen}
+                        onChange={(e) => {
+                          // 键位焦点要交给软键盘的输入框，所以不能走 closeMenu（它会把焦点还给画面）
+                          setMenu(null);
+                          if (e.target.checked) s.openKeyboard();
+                          else s.closeKeyboard();
                         }}
                       />
                     </label>
@@ -676,8 +677,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
               )}
             </div>
           )}
-          {s.hostPlatform !== "android" && s.hostPlatform !== "ios" && (
-            // 鼠标：自动 / 桌面 / 游戏（见 input.ts），还有画面里有光标时显不显示本机光标。手机是点触屏的，没有这些
+          {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable) && (
+            // 鼠标：自动 / 桌面 / 游戏（见 input.ts），还有画面里有光标时显不显示本机光标。手机是点触屏的，没有这些。
+            // 触摸方式也收在这里（手指点过屏幕的会话才有，见 lib/touchable.ts）
             <div className="menu-anchor">
               <button
                 className={`tb-btn icon ${menu === "mouse" || s.mouseMode === "game" ? "on" : ""}`}
@@ -730,27 +732,42 @@ export function SessionView({ s }: { s: RemoteSession }) {
             </button>
             {menu === "power" && (
               <Dropdown onClose={closeMenu} className="power-menu">
-                {s.hostPlatform !== null && (s.hostPlatform === "mac" || s.hostPlatform === "windows" || s.hostPlatform === "linux") && (
-                  <button
-                    className="dd-item"
-                    onClick={() => {
-                      s.sendSystem("restartCapture");
-                      closeMenu();
-                      setToast(t("session.restartCaptureSent"));
-                      s.focus();
-                    }}
-                  >
-                    {t("session.restartCapture")}
-                  </button>
+                {canRebuildScreen && (
+                  <>
+                    <button
+                      className="dd-item"
+                      onClick={() => {
+                        s.sendSystem("restartCapture");
+                        closeMenu();
+                        setToast(t("session.restartCaptureSent"));
+                        s.focus();
+                      }}
+                    >
+                      <span className="dd-label">
+                        <IconRefresh size={14} />
+                        {t("session.restartCapture")}
+                      </span>
+                    </button>
+                    {/* 重建画面是救图像，断开连接是结束会话：中间分开，免得点错 */}
+                    <div className="dd-sep" />
+                  </>
                 )}
                 <button
-                  className="dd-item"
+                  className={`dd-item ${confirmDisconnect ? "danger" : ""}`}
                   onClick={() => {
+                    // 断开是对会话的破坏性操作：先变成确认态，再点一次才真的断开
+                    if (!confirmDisconnect) {
+                      setConfirmDisconnect(true);
+                      return;
+                    }
                     closeMenu();
                     closeTab(s.id);
                   }}
                 >
-                  {t("session.disconnect")}
+                  <span className="dd-label">
+                    <IconLogout size={14} />
+                    {t(confirmDisconnect ? "session.disconnectConfirm" : "session.disconnect")}
+                  </span>
                 </button>
               </Dropdown>
             )}
@@ -894,76 +911,88 @@ export function SessionView({ s }: { s: RemoteSession }) {
   );
 }
 
-/** 触摸方式：触屏（手指按哪儿到哪儿）/ 触摸板（手指滑，画面上画一个本机指针跟着走）/ 自动 */
-function TouchMenu({ onClose }: { onClose: () => void }) {
-  const touchMode = useStore((st) => st.touchMode);
-  return (
-    <Dropdown onClose={onClose} className="touch-menu">
-      <div className="dd-title pop-title">{t("touch.menu")}</div>
-      {TOUCH_MODES.map((m) => (
-        <button
-          key={m}
-          className={`dd-item mode ${touchMode === m ? "active" : ""}`}
-          onClick={() => {
-            // 换方式：正在按着的手势作废，本机画的指针先收起来（见 touch.ts）
-            store.setTouchMode(m);
-            onClose();
-          }}
-        >
-          {m === "touch" ? <IconTouch size={18} /> : <IconTrackpad size={18} />}
-          <span>
-            {t(`touch.${m}`)}
-            <span className="muted small block">{t(`touch.${m}.hint`)}</span>
-          </span>
-        </button>
-      ))}
-    </Dropdown>
-  );
-}
-
-/** 鼠标菜单：三种模式（点了马上生效，游戏模式马上锁定指针），画面里有光标时显不显示本机光标，怎么放开鼠标 */
+/**
+ * 鼠标菜单：三种模式（点了马上生效，游戏模式马上锁定指针）、画面里有光标时显不显示本机光标、怎么放开鼠标；
+ * 手指点过屏幕的会话里还有触摸方式（触屏 / 触摸板 / 自动，见 touch.ts）。
+ * 被控端是手机时没有鼠标模式，这里只剩触摸方式。
+ */
 function MouseMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
   const localCursor = useStore((st) => st.localCursor);
+  const touchable = useTouchable();
+  const touchMode = useStore((st) => st.touchMode);
+  // 手机是被点的那一头：没有鼠标模式，也没有本机光标可放
+  const hasMouse = s.hostPlatform !== "android" && s.hostPlatform !== "ios";
   const game = s.mouseMode === "game";
   return (
     <Dropdown onClose={onClose} className="mouse-menu">
       <div className="dd-title pop-title">{t("mouse.title")}</div>
-      {MOUSE_MODES.map((m) => {
-        const Icon = MOUSE_ICONS[m];
-        return (
-          <button
-            key={m}
-            className={`dd-item mode ${s.mouseMode === m ? "active" : ""}`}
-            onClick={() => {
-              // 在点击里换：游戏模式要马上锁定指针，浏览器只在用户操作里让锁定
-              s.setMouseMode(m);
-              onClose();
-            }}
-          >
-            <Icon size={18} />
+      {hasMouse && (
+        <>
+          {MOUSE_MODES.map((m) => {
+            const Icon = MOUSE_ICONS[m];
+            return (
+              <button
+                key={m}
+                className={`dd-item mode ${s.mouseMode === m ? "active" : ""}`}
+                onClick={() => {
+                  // 在点击里换：游戏模式要马上锁定指针，浏览器只在用户操作里让锁定
+                  s.setMouseMode(m);
+                  onClose();
+                }}
+              >
+                <Icon size={18} />
+                <span>
+                  {t(`mouse.${m}`)}
+                  <span className="muted small block">{t(`mouse.${m}.hint`)}</span>
+                </span>
+              </button>
+            );
+          })}
+          <div className="dd-sep" />
+          <label className={`dd-item toggle ${game ? "disabled" : ""}`}>
             <span>
-              {t(`mouse.${m}`)}
-              <span className="muted small block">{t(`mouse.${m}.hint`)}</span>
+              {t("mouse.localCursor")}
+              <span className="muted small block">{t(game ? "mouse.localCursor.game" : "mouse.localCursor.hint")}</span>
             </span>
-          </button>
-        );
-      })}
-      <div className="dd-sep" />
-      <label className={`dd-item toggle ${game ? "disabled" : ""}`}>
-        <span>
-          {t("mouse.localCursor")}
-          <span className="muted small block">{t(game ? "mouse.localCursor.game" : "mouse.localCursor.hint")}</span>
-        </span>
-        <input
-          type="checkbox"
-          className="switch"
-          checked={localCursor}
-          disabled={game}
-          onChange={(e) => store.setLocalCursor(e.target.checked)}
-        />
-      </label>
-      <div className="dd-sep" />
-      <div className="dd-foot muted small">{t("mouse.footer")}</div>
+            <input
+              type="checkbox"
+              className="switch"
+              checked={localCursor}
+              disabled={game}
+              onChange={(e) => store.setLocalCursor(e.target.checked)}
+            />
+          </label>
+        </>
+      )}
+      {touchable && (
+        <>
+          <div className="dd-sep" />
+          <div className="dd-title pop-title">{t("touch.menu")}</div>
+          {TOUCH_MODES.map((m) => (
+            <button
+              key={m}
+              className={`dd-item mode ${touchMode === m ? "active" : ""}`}
+              onClick={() => {
+                // 换方式：正在按着的手势作废，本机画的指针先收起来（见 touch.ts）
+                store.setTouchMode(m);
+                onClose();
+              }}
+            >
+              {m === "touch" ? <IconTouch size={18} /> : <IconTrackpad size={18} />}
+              <span>
+                {t(`touch.${m}`)}
+                <span className="muted small block">{t(`touch.${m}.hint`)}</span>
+              </span>
+            </button>
+          ))}
+        </>
+      )}
+      {hasMouse && (
+        <>
+          <div className="dd-sep" />
+          <div className="dd-foot muted small">{t("mouse.footer")}</div>
+        </>
+      )}
     </Dropdown>
   );
 }

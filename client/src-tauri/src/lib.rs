@@ -581,6 +581,21 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
                 ) {
                     return;
                 }
+                // Windows 安装版：被控端跑在系统服务里，托盘退出不会让它重启，远程连接照样连着——
+                // 用户点了"重启"却什么都没断，等于没重启。所以先让服务里的被控端自己停下来再起来
+                // （见 `ToAgent::RestartHost`）：连接断开，控制端重连回来
+                #[cfg(windows)]
+                {
+                    {
+                        let state = handle.state::<AppState>();
+                        let services = state.services.lock().unwrap();
+                        if let Some(Hosting::Service(link)) = &services.host {
+                            link.send(winsvc::ipc::ToAgent::RestartHost);
+                        }
+                    }
+                    // 管道里的这条命令先进到发送队列，等它写出去再退出（不然后面 `shutdown` 会把它丢掉）
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
                 // 占着的单实例先放开：新的那份要立刻起来，不能撞在这份还没退出的身上
                 release_instance();
                 // 只重启这个进程，被控端服务不动（见 `shutdown`）

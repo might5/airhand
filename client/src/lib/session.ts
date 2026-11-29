@@ -375,6 +375,8 @@ export class RemoteSession {
         const files = LocalFiles.fromDataTransfer(e.clipboardData);
         if (files && this.offerFiles(files)) e.preventDefault();
       };
+      // 五根手指轻点画面：开 / 关软键盘（和手机端一样，见 touch.ts）
+      input.onKeyboard = () => this.toggleKeyboard();
     }
     return input;
   }

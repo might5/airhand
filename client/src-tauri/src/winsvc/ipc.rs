@@ -7,7 +7,7 @@
 //! * 被控端 → 托盘：[`AgentStatus`]，连上时发一次，之后有变化就发；
 //! * 托盘 → 被控端：[`ToAgent`]。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -36,8 +36,7 @@ use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveCo
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::core::HSTRING;
 
-use crate::host::HostCmd;
-use crate::host::gate::DesktopGate;
+use crate::host::{HostCmd, HostCode, HostService};
 use crate::status::{HostStatus, ServiceStatus, StatusHub};
 
 /// 管道的访问权限：SYSTEM、管理员和创建者（OW，所有者）完全控制；交互登录的用户（IU）可以读写，
@@ -95,6 +94,9 @@ pub enum ToAgent {
     SetLockOnEnd {
         on: bool,
     },
+    /// 托盘菜单里的"重启 Airhand"：把被控端整份停下来再启动（断开所有会话、向服务器发关闭帧，然后重新连上）。
+    /// 服务进程本身不动，所以没人会去拉起它之外的东西（见 `crate::on_menu` 的 `restart`）
+    RestartHost,
 }
 
 async fn send_line<W: AsyncWrite + Unpin>(w: &mut W, msg: &impl Serialize) -> Result<()> {
@@ -150,9 +152,26 @@ pub(super) fn create(name: &str, first: bool) -> Result<NamedPipeServer> {
 /// 被控端那一侧：发给被控端的命令、开机自动启动的设置、配对
 #[derive(Clone)]
 pub struct Agent {
-    pub cmds: mpsc::UnboundedSender<HostCmd>,
+    /// 现在的被控端：托盘"重启"时整份换掉（见 [`ToAgent::RestartHost`]），所以放在 `Arc<Mutex<_>>` 里
+    pub host: Arc<Mutex<Option<HostService>>>,
     pub autostart: Arc<watch::Sender<bool>>,
-    pub gate: Arc<DesktopGate>,
+    /// 重建被控端时接着用的控制码：同一个进程里停下再启动不换控制码（见 [`HostCode`]）
+    pub code: HostCode,
+}
+
+impl Agent {
+    /// 现在的被控端（"重启"期间可能暂时没有）
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<HostService>> {
+        self.host.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 命令交给现在的被控端（"重启"期间丢掉：它马上会自己连回来，这些命令本来也只在改配置时用）
+    fn send(&self, cmd: HostCmd) {
+        let slot = self.slot();
+        if let Some(h) = slot.as_ref() {
+            h.send(cmd);
+        }
+    }
 }
 
 /// 在本会话的管道上接受托盘的连接
@@ -236,21 +255,41 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
 }
 
 async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
-    let (cmds, autostart) = (&agent.cmds, &agent.autostart);
+    let autostart = &agent.autostart;
+    let new_pairing = matches!(msg, ToAgent::NewPairingCode);
     match msg {
-        ToAgent::KickAll => {
-            let _ = cmds.send(HostCmd::KickAll);
+        ToAgent::KickAll => agent.send(HostCmd::KickAll),
+        ToAgent::NewCode => agent.send(HostCmd::NewCode),
+        ToAgent::RestartHost => {
+            let (host, code, hub) = (agent.host.clone(), agent.code.clone(), hub.clone());
+            // 停下旧的（断开所有会话，QUIC 自动发关闭帧）、再启动一份新的：控制端会看到连接断开，重连就回来了
+            let r = tokio::task::spawn_blocking(move || {
+                info!("restarting the host at the tray's request");
+                let mut slot = host.lock().unwrap_or_else(|e| e.into_inner());
+                // 先整份放下：旧的被控端停下来，连接才会真的断
+                drop(slot.take());
+                // 给旧任务的收尾（会话释放、关闭帧）留一点时间，别和新的抢同一个控制码
+                std::thread::sleep(Duration::from_millis(200));
+                *slot = Some(HostService::start(hub, code));
+            })
+            .await;
+            if let Err(e) = r {
+                warn!("can't restart the host: {e}");
+            }
         }
-        ToAgent::NewCode => {
-            let _ = cmds.send(HostCmd::NewCode);
-        }
-        ToAgent::NewPairingCode => {
-            let gate = agent.gate.clone();
-            let _ = tokio::task::spawn_blocking(move || gate.new_pairing_code()).await;
-        }
-        ToAgent::ForgetPaired => {
-            let gate = agent.gate.clone();
-            let _ = tokio::task::spawn_blocking(move || gate.forget_paired()).await;
+        ToAgent::NewPairingCode | ToAgent::ForgetPaired => {
+            // 配对码要写配置文件，不在主线程上做
+            let host = agent.host.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let slot = host.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(h) = slot.as_ref() else { return };
+                if new_pairing {
+                    h.gate().new_pairing_code();
+                } else {
+                    h.gate().forget_paired();
+                }
+            })
+            .await;
         }
         ToAgent::SaveControllerKey { key } => {
             let r =
@@ -491,12 +530,12 @@ mod tests {
     async fn status_and_commands() {
         let name = format!(r"\\.\pipe\airhand-test-{:016x}", rand::random::<u64>());
         let hub = status::new_hub();
-        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let autostart = Arc::new(watch::Sender::new(true));
+        // 不启动真的被控端（那会去连服务器）：这里只走管道这一层，命令转发在 None 时安全丢弃
         let agent = Agent {
-            cmds: cmd_tx,
+            host: Arc::new(Mutex::new(None)),
             autostart,
-            gate: DesktopGate::load(hub.clone()),
+            code: HostCode::default(),
         };
         tokio::spawn(serve_on(name.clone(), hub.clone(), agent));
 
@@ -532,10 +571,10 @@ mod tests {
         assert!(!crate::host::ending::lock_on_end());
         crate::host::ending::set_lock_on_end(true);
 
+        // 被控端不在（"重启"的那一小会儿）：命令不能把这一侧的管道处理弄挂
         send_line(&mut w, &ToAgent::NewCode).await.unwrap();
-        let cmd = tokio::time::timeout(Duration::from_secs(5), cmd_rx.recv())
-            .await
-            .unwrap();
-        assert!(matches!(cmd, Some(HostCmd::NewCode)));
+        send_line(&mut w, &ToAgent::KickAll).await.unwrap();
+        hub.send_modify(|s| s.host.code = Some(654_321));
+        assert_eq!(next().await.host.code, Some(654_321));
     }
 }

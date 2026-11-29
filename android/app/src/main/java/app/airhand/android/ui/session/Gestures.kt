@@ -30,7 +30,7 @@ import kotlin.math.min
  * **直通**（被控端是手机，但不能接收多点触摸，例如 Android 7）：一个手指的点按、长按、滑动传过去，
  * 双指捏合 / 移动只缩放本机的画面
  *
- * 三指点击 = 打开 / 收起键盘（多点触摸方式下三指手势也传给对方，不用来开键盘）。
+ * 三指点击 = 打开 / 收起键盘（五指点击也一样：手掌拍一下更容易按准；多点触摸方式下三指手势也传给对方，不用来开键盘）。
  *
  * **相对移动**（[relative]：被控端的光标隐藏了，例如游戏里拖动转视角；或者打开了锁定鼠标）：
  * 触控板的移动、触屏的拖动发"移动了多少"（[Out.delta]），不再发位置；点击也不先把光标挪到哪里。
@@ -440,7 +440,9 @@ class Gestures(
             // 剩下的那个手指不再算数，等全部抬起
             kind = Kind.DONE
         } else if (kind == Kind.MANY && remaining == 2) {
-            if (maxFingers == 3 && t - startT < THREE_TAP_MS) out.toggleKeyboard()
+            // 三指轻点、五指轻点：打开 / 收起键盘（五指是手掌拍一下，手指落得慢些，窗口宽一点）
+            val within = if (maxFingers >= 5) FIVE_TAP_MS else THREE_TAP_MS
+            if ((maxFingers == 3 || maxFingers >= 5) && t - startT < within) out.toggleKeyboard()
             kind = Kind.DONE
         }
     }
@@ -589,6 +591,9 @@ class Gestures(
         const val DOUBLE_TAP_MS = 300L
         const val TWO_TAP_MS = 300L
         const val THREE_TAP_MS = 400L
+
+        /** 五指轻点（手掌拍一下开键盘）：手指是一根根落下的，窗口比三指宽 */
+        const val FIVE_TAP_MS = 700L
         const val PASSTHROUGH_DELAY_MS = 60L
 
         /** 双指滚动：每 dp 多少滚轮单位（120 = 一格，约 80 dp 滑动一格），再乘 [touchScrollPercent] */

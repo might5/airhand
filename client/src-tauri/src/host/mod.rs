@@ -216,12 +216,6 @@ impl HostService {
     pub fn gate(&self) -> &Arc<DesktopGate> {
         &self.gate
     }
-
-    /// 向被控端发命令的另一个入口（系统服务里的被控端经命名管道收到托盘的命令）
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn commands(&self) -> mpsc::UnboundedSender<HostCmd> {
-        self.cmd.clone()
-    }
 }
 
 impl Drop for HostService {
