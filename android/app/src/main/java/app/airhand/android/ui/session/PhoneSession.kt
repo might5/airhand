@@ -5,8 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
@@ -91,10 +93,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -149,7 +153,7 @@ private fun initialMode(setting: TouchMode, os: OsKind) = when (setting) {
     TouchMode.AUTO -> if (os == OsKind.ANDROID || os == OsKind.IOS) UiMode.TOUCH else UiMode.TRACKPAD
 }
 
-private enum class Page { MAIN, MORE, VIDEO, AUDIO, MOUSE_TOUCH, KEYBOARD, ON_SCREEN_KEYS, HELP }
+private enum class Page { MAIN, VIDEO, AUDIO, MOUSE_TOUCH, KEYBOARD, ON_SCREEN_KEYS, HELP }
 
 /**
  * 手机上的远程画面。
@@ -196,6 +200,10 @@ fun PhoneSession(
     var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
     var menu by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.MAIN) }
+    // 「更多」在原地展开：不再跳一层二级页，展开的三项直接接在「更多」那一行下面（和 iOS 是同一套）
+    var moreOpen by remember { mutableStateOf(false) }
+    // 菜单收起时顺手把「更多」收回去：下次打开还是收着的干净主栏
+    LaunchedEffect(menu) { if (!menu) moreOpen = false }
     // 球的落点跨会话记住（iOS 用 UserDefaults 存 menu.right / menu.y，这里一样）
     val orbPrefs = remember { ctx.getSharedPreferences("orb", Context.MODE_PRIVATE) }
     var orbSide by rememberSaveable { mutableFloatStateOf(orbPrefs.getFloat("side", 1f)) }
@@ -362,18 +370,25 @@ fun PhoneSession(
                     else (maxHeight - ballBottom - gapBall).coerceAtLeast(maxHeight * 0.34f),
                 )
                 val menuScroll = rememberScrollState()
-                // 返回：主菜单关掉菜单，「更多」回主菜单，各分类页回「更多」（只退一级，不一步跳回主菜单）
+                // 返回：「更多」展开着先收起来，各分类页回主菜单，主菜单关掉菜单（只退一级，不一步跳回主菜单）
                 BackHandler {
-                    page = when (page) {
-                        Page.MAIN -> {
-                            menu = false
-                            Page.MAIN
-                        }
-                        Page.MORE -> Page.MAIN
-                        else -> Page.MORE
+                    when {
+                        page != Page.MAIN -> page = Page.MAIN
+                        moreOpen -> moreOpen = false
+                        else -> menu = false
                     }
                 }
                 LaunchedEffect(page) { menuScroll.scrollTo(0) }
+                // 展开「更多」后三项接在下面：超过面板高度时往下滚，把新露出来的行带到眼前（等展开的高度稳定了再滚）
+                LaunchedEffect(moreOpen) {
+                    if (!moreOpen) return@LaunchedEffect
+                    var last = -1
+                    while (menuScroll.maxValue != last) {
+                        last = menuScroll.maxValue
+                        withFrameNanos { }
+                    }
+                    menuScroll.animateScrollTo(last)
+                }
                 Surface(
                     // 一整块圆角卡片（iOS「家庭」长按图标弹出的那种）：里面不再逐行加框 / 加圆底
                     shape = RoundedCornerShape(22.dp),
@@ -405,6 +420,9 @@ fun PhoneSession(
                         when (page) {
                             Page.MAIN -> MainMenu(
                                 session, name, landscape,
+                                gameOn = gameOn,
+                                moreOpen = moreOpen,
+                                onMore = { moreOpen = !moreOpen },
                                 onRotate = {
                                     menu = false
                                     onRotate()
@@ -420,11 +438,8 @@ fun PhoneSession(
                                     confirmExit = true
                                 },
                             )
-                            // 6 个分类页的上一级是「更多」：标题栏返回和系统返回键都只退一层
-                            Page.MORE -> SubPage(stringResource(R.string.menu_more), { page = Page.MAIN }) {
-                                MoreMenu(session, gameOn, onPage = { page = it })
-                            }
-                            Page.VIDEO -> SubPage(stringResource(R.string.cat_video), { page = Page.MORE }) {
+                            // 6 个分类页的上一级是主菜单：标题栏返回和系统返回键都只退一层
+                            Page.VIDEO -> SubPage(stringResource(R.string.cat_video), { page = Page.MAIN }) {
                                 VideoCategoryPage(
                                     session = session,
                                     view = view,
@@ -434,10 +449,10 @@ fun PhoneSession(
                                     onClose = { menu = false },
                                 )
                             }
-                            Page.AUDIO -> SubPage(stringResource(R.string.cat_audio), { page = Page.MORE }) {
+                            Page.AUDIO -> SubPage(stringResource(R.string.cat_audio), { page = Page.MAIN }) {
                                 AudioCategoryPage(session)
                             }
-                            Page.MOUSE_TOUCH -> SubPage(stringResource(R.string.cat_mouse_touch), { page = Page.MORE }) {
+                            Page.MOUSE_TOUCH -> SubPage(stringResource(R.string.cat_mouse_touch), { page = Page.MAIN }) {
                                 MouseTouchCategoryPage(
                                     session = session,
                                     os = os,
@@ -447,7 +462,7 @@ fun PhoneSession(
                                     onUpdate = { update -> app.updateSettings(update) },
                                 )
                             }
-                            Page.KEYBOARD -> SubPage(stringResource(R.string.cat_keyboard), { page = Page.MORE }) {
+                            Page.KEYBOARD -> SubPage(stringResource(R.string.cat_keyboard), { page = Page.MAIN }) {
                                 KeyboardCategoryPage(
                                     session = session,
                                     os = os,
@@ -465,7 +480,7 @@ fun PhoneSession(
                                     onClose = { menu = false },
                                 )
                             }
-                            Page.ON_SCREEN_KEYS -> SubPage(stringResource(R.string.cat_on_screen_keys), { page = Page.MORE }) {
+                            Page.ON_SCREEN_KEYS -> SubPage(stringResource(R.string.cat_on_screen_keys), { page = Page.MAIN }) {
                                 if (os != OsKind.ANDROID && os != OsKind.IOS) {
                                     GamePage(
                                         session.code,
@@ -485,7 +500,7 @@ fun PhoneSession(
                                     ) { v -> app.updateSettings { it.copy(navKeys = v) } }
                                 }
                             }
-                            Page.HELP -> SubPage(stringResource(R.string.menu_help), { page = Page.MORE }) {
+                            Page.HELP -> SubPage(stringResource(R.string.menu_help), { page = Page.MAIN }) {
                                 GestureHelp(gm)
                             }
                         }
@@ -750,6 +765,9 @@ private fun MainMenu(
     session: RemoteSession,
     name: String,
     landscape: Boolean,
+    gameOn: Boolean,
+    moreOpen: Boolean,
+    onMore: () -> Unit,
     onRotate: () -> Unit,
     onKeyboard: () -> Unit,
     onPage: (Page) -> Unit,
@@ -816,7 +834,16 @@ private fun MainMenu(
     // 组二：还要再弹一层的二级页，右边箭头表示后面还有内容
     MenuListRow(Icons.Outlined.Mouse, stringResource(R.string.cat_mouse_touch), active = mouseLock, chevron = true) { onPage(Page.MOUSE_TOUCH) }
     MenuListRow(Icons.Outlined.KeyboardCommandKey, stringResource(R.string.cat_keyboard), chevron = true) { onPage(Page.KEYBOARD) }
-    MenuListRow(Icons.Outlined.MoreHoriz, stringResource(R.string.menu_more), chevron = true) { onPage(Page.MORE) }
+    // 「更多」不跳页：点一下在这一行下面展开，再点一下收起，箭头跟着转 90° 朝下
+    MenuListRow(Icons.Outlined.MoreHoriz, stringResource(R.string.menu_more), chevron = true, expanded = moreOpen, onClick = onMore)
+    AnimatedVisibility(
+        visible = moreOpen,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        // 展开的三项接在「更多」下面，后面的分组线和断开被往下推；整列超过面板高度时由外层竖向滚动接住
+        Column { MoreMenu(session, gameOn, onPage = onPage) }
+    }
 
     MenuDivider()
 
@@ -825,8 +852,8 @@ private fun MainMenu(
 }
 
 /**
- * 「更多」二级页：只留提不到主栏的三项——音频 / 屏幕按键 / 手势说明（与 iOS 端 more 面板同一套顺序）。
- * 视频与画面、鼠标与触控、键盘与输入已经提到主栏第二组，各分类页内容与返回逻辑不变
+ * 「更多」就地展开的三项：音频 / 屏幕按键 / 手势说明（与 iOS 端 more 那一段同一套顺序）。
+ * 不再单独占一页：展开后直接接在主栏「更多」那一行下面，视频与画面、鼠标与触控、键盘与输入已经在主栏第二组
  */
 @Composable
 private fun MoreMenu(
@@ -869,7 +896,8 @@ private fun ModeCard(icon: ImageVector, title: String, desc: String, selected: B
 
 /**
  * 菜单里的一行：左边图标（只上色、没有底色块）+ 文字，右边可选箭头。
- * 行高 50dp、图标 22dp、图标与文字间 14dp，全部行共用同一套间距，行与行之间不加框线
+ * 行高 50dp、图标 22dp、图标与文字间 14dp，全部行共用同一套间距，行与行之间不加框线。
+ * [expanded] 只对带箭头的行有意义：「更多」展开时箭头转 90° 朝下（和 iOS 一样让箭头跟着状态走）
  */
 @Composable
 private fun MenuListRow(
@@ -879,6 +907,7 @@ private fun MenuListRow(
     danger: Boolean = false,
     enabled: Boolean = true,
     chevron: Boolean = false,
+    expanded: Boolean = false,
     onClick: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
@@ -913,11 +942,15 @@ private fun MenuListRow(
         )
         if (chevron) {
             Spacer(Modifier.width(10.dp))
+            // 箭头的转动跟展开状态一起走，展开时朝下
+            val turn by animateFloatAsState(if (expanded) 90f else 0f, label = "chevron")
             Icon(
                 Icons.Outlined.ChevronRight,
                 null,
                 tint = c.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(turn),
             )
         }
     }

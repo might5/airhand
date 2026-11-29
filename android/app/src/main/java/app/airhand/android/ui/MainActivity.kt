@@ -41,6 +41,7 @@ import app.airhand.android.host.HostState
 import app.airhand.android.ui.phone.ConnectTab
 import app.airhand.android.ui.phone.SettingsTab
 import app.airhand.android.ui.phone.ShareTab
+import app.airhand.android.ui.session.PortraitRestore
 import app.airhand.android.ui.session.SessionActivity
 import app.airhand.android.ui.theme.AirhandTheme
 import app.airhand.android.ui.tv.TvActivity
@@ -79,6 +80,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasExtra(EXTRA_TAB)) tab.intValue = intent.getIntExtra(EXTRA_TAB, TAB_CONNECT)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 从远程画面回来（断开 / 会话结束）：先掰回竖屏，手机不再横着拿时再放开，之后照样自由旋转（见 PortraitRestore）
+        PortraitRestore.apply(this)
+    }
+
+    override fun onStop() {
+        PortraitRestore.stop()
+        super.onStop()
     }
 
     companion object {

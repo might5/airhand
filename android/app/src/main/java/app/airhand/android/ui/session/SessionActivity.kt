@@ -92,6 +92,8 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
         super.onCreate(savedInstanceState)
         val s = app.session.value
         if (s == null) {
+            // 会话已经没了：直接回设备列表，同样别带着远程画面的横屏回去
+            PortraitRestore.request()
             finish()
             return
         }
@@ -194,6 +196,8 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
     /** 结束会话并离开 */
     fun exit() {
         session?.let { app.endSession(it) }
+        // 回设备列表前说一声：列表露头时把自己掰回竖屏，不带着远程画面的横屏回去（见 PortraitRestore）
+        PortraitRestore.request()
         finish()
     }
 
