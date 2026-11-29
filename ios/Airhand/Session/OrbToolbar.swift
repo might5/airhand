@@ -66,12 +66,17 @@ struct OrbToolbar: View {
     private let barWidth: CGFloat = 212
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
-    /// 面板标题栏固定占掉的高度（上 6 + 关闭按钮 26 + 下 0）：算面板内容预算时先扣掉它
-    private let panelHeaderHeight: CGFloat = 32
+    /// 面板标题行固定占掉的高度：算面板内容预算（`OrbFitScroll.overhead`）时先扣掉它。
+    /// 关闭小叉已经去掉，标题行只剩一行字 = 上留白 + 单行高，跟着一起收（原来是 32）。
+    private var panelHeaderHeight: CGFloat { panelTitleTop + panelTitleHeight }
+    /// 标题行上方留白：内容要贴着标题行，这里只留最小呼吸位
+    private let panelTitleTop: CGFloat = 5
+    /// 标题行自身高度（footnote 单行）
+    private let panelTitleHeight: CGFloat = 18
 
     // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（见 UI/Theme.swift） ─────────────
-    // 玻璃参数 `OrbGlass`（染色浓度 / clear 变体）与悬浮球玻璃 `OrbBallSurface` 都放在 UI/Theme.swift：
-    // 主栏、二级面板、悬浮球共用同一套，改一处三处一起变。
+    // 玻璃参数 `OrbGlass`（染色浓度 / clear 变体）与共享玻璃 `OrbGlassSurface` 都放在 UI/Theme.swift：
+    // 主栏、二级面板、悬浮球走同一段渲染代码，改一处三处一起变。
 
     // ── 跟随系统辅助功能的配色 ──
     /// 是否处于「增强对比度」
@@ -80,7 +85,7 @@ struct OrbToolbar: View {
     private var ink: Color { strong ? .white : Theme.text }
     /// 次级文字（面板标题、开关状态值）
     private var inkSub: Color { strong ? Theme.text : Theme.sub }
-    /// 弱文字（说明、箭头、关闭按钮）
+    /// 弱文字（箭头、空状态提示这类次要文字）
     private var inkFaint: Color { strong ? Theme.sub : Theme.faint }
     /// 分隔线与卡片描边：增强对比度时更亮更实
     private var hairline: Color { strong ? Color.white.opacity(0.28) : Theme.stroke }
@@ -120,38 +125,11 @@ struct OrbToolbar: View {
     ///
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
     /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
-    /// 两条分支：①iOS 26 → 系统 Liquid Glass（透明度由系统「透明 / 色调」偏好决定）；
-    /// ②老系统 → GlassSurface 材质兜底。
-    @ViewBuilder
+    ///
+    /// 渲染与悬浮球**共用** `OrbGlassSurface`（同一段代码、同一个变体开关），差别只有染色浓度
+    /// `OrbGlass.cardTint`：大面卡片累积遮蔽比小球更实，所以略淡一档（要严格一致就把它改成 `tint`）。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                liquidGlass(shape)
-            } else {
-                legacyGlass(shape)
-            }
-        #else
-            legacyGlass(shape)
-        #endif
-    }
-
-    #if compiler(>=6.2)
-        /// iOS 26 液态玻璃：regular 变体（有底、文字可读）。
-        /// 不手写 opacity —— 玻璃的透明度由系统 Liquid Glass 渲染，
-        /// 跟随「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的系统偏好，
-        /// 手动叠 opacity 或改实色都只会把这个偏好削平；自定义只保留 `OrbGlass.tint` 染色。
-        @available(iOS 26.0, *)
-        private func liquidGlass<S: InsettableShape>(_ shape: S) -> some View {
-            let glass: Glass = OrbGlass.clearVariant
-                ? Glass.clear.tint(Theme.card.opacity(OrbGlass.tint))
-                : Glass.regular.tint(Theme.card.opacity(OrbGlass.tint))
-            return Color.clear.glassEffect(glass, in: shape)
-        }
-    #endif
-
-    /// 老系统兜底：材质 + 染色 + 高光描边（材质本身也会跟随「降低透明度」）
-    private func legacyGlass<S: InsettableShape>(_ shape: S) -> some View {
-        GlassSurface(shape, tint: Theme.card.opacity(0.5))
+        OrbGlassSurface(shape: shape, tint: OrbGlass.cardTint)
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -336,27 +314,22 @@ struct OrbToolbar: View {
 
     private func panel(_ p: OrbPage, width: CGFloat, maxHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            // 标题行：只有一行标题，右上角的关闭小叉已去掉（收起走「主栏再点同一行」或「点球」，
+            // `select` 本来就是 toggle，`toggleOrb` 也会整块收起，关闭途径没丢）
+            HStack(spacing: 0) {
                 Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(inkSub)
                     .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
                 Spacer(minLength: 0)
-                Button { page = nil } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(inkFaint)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
             }
-            .padding(.leading, 14)
-            .padding(.trailing, 6)
-            .padding(.top, 6)
+            .padding(.horizontal, 14)
+            .frame(height: panelTitleHeight)
+            .padding(.top, panelTitleTop)
 
+            // 内容顶着标题行走：顶部不留任何额外空隙，底部只留 2pt 收边
             OrbFitScroll(maxHeight: maxHeight, overhead: panelHeaderHeight) {
                 content(p)
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 3)
+                    .padding(.bottom, 2)
             }
         }
         .frame(width: width)
@@ -520,7 +493,13 @@ struct OrbToolbar: View {
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L.t("privacy_toggle")).foregroundStyle(ink)
-                            Text(hint(s)).font(.caption2).foregroundStyle(s == .failed ? Theme.bad : inkFaint)
+                            // 说明小字：字号上调一档（caption2 → caption）、颜色从 inkFaint 提到 inkSub，
+                            // 再加一层轻投影，深色玻璃上不再糊成一片
+                            Text(hint(s))
+                                .font(.caption)
+                                .foregroundStyle(s == .failed ? Theme.bad : inkSub)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .shadow(color: .black.opacity(0.40), radius: 1.2, y: 0.5)
                         }
                         Spacer(minLength: 6)
                         Text(L.t(s.active ? "on" : "off")).font(.caption).foregroundStyle(inkSub)
@@ -534,9 +513,12 @@ struct OrbToolbar: View {
                 .opacity(s.usable ? 1 : 0.55)
 
                 if s.usable {
+                    // 底部这段说明同样提一档：caption + inkSub + 轻投影
                     Text(L.t("privacy_note"))
-                        .font(.caption2)
-                        .foregroundStyle(inkFaint)
+                        .font(.caption)
+                        .foregroundStyle(inkSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .shadow(color: .black.opacity(0.40), radius: 1.2, y: 0.5)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 4)
                 }
@@ -737,6 +719,11 @@ private struct OrbFitScroll<Content: View>: View {
         ScrollView(.vertical, showsIndicators: false) {
             content().measureOrbHeight($contentHeight)
         }
+        // 留白的真凶：浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是按安全区给自己算了一份
+        // content inset —— 顶部凭空多出约一行半、底部多半行，看着像内容没贴上去。
+        // 这里把滚动内容边距按竖直方向清零（覆盖系统自动 inset），内容才真正顶着标题行 / 卡片底边。
+        .contentMargins(.vertical, 0, for: .scrollContent)
+        .defaultScrollAnchor(.top)
         .scrollBounceBehavior(.basedOnSize)
         .frame(height: fitted)
         .animation(.snappy(duration: 0.24, extraBounce: 0), value: fitted)
