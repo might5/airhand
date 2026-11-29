@@ -344,12 +344,18 @@ fun PhoneSession(
                     .padding(bottom = imeBottom + keysBar + navBar),
             ) {
                 val panelW = minOf(maxWidth * 0.86f, 360.dp)
-                val panelMaxH = maxHeight * 0.72f
                 val ball = 48.dp
                 val ballY = ((maxHeight - ball) * orbFy).coerceIn(0.dp, (maxHeight - ball).coerceAtLeast(0.dp))
-                // 面板跟着球的中心上下走，但不许顶出安全区
-                val room = (maxHeight - panelMaxH) / 2
-                val dy = (ballY + ball / 2 - maxHeight / 2).coerceIn(-room, room)
+                val ballBottom = ballY + ball
+                // 球在下半屏就往上弹、在上半屏就往下弹：面板整块贴在球的上方 / 下方。
+                // 竖向空间比横向长得多，这么摆球永远压不到面板上，高度也按让出来的那段算
+                val above = ballY + ball / 2 > maxHeight / 2
+                val gapBall = 6.dp
+                val panelMaxH = minOf(
+                    maxHeight * 0.86f,
+                    if (above) (ballY - gapBall).coerceAtLeast(maxHeight * 0.34f)
+                    else (maxHeight - ballBottom - gapBall).coerceAtLeast(maxHeight * 0.34f),
+                )
                 val menuScroll = rememberScrollState()
                 BackHandler { if (page == Page.MAIN) menu = false else page = Page.MAIN }
                 LaunchedEffect(page) { menuScroll.scrollTo(0) }
@@ -358,8 +364,16 @@ fun PhoneSession(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shadowElevation = 12.dp,
                     modifier = Modifier
-                        .align(if (orbSide < 0.5f) Alignment.CenterStart else Alignment.CenterEnd)
-                        .offset(y = dy)
+                        .align(
+                            when {
+                                orbSide < 0.5f && above -> Alignment.BottomStart
+                                orbSide < 0.5f -> Alignment.TopStart
+                                above -> Alignment.BottomEnd
+                                else -> Alignment.TopEnd
+                            },
+                        )
+                        // 底边贴着球的上沿（或顶边贴球的下沿），和球彻底错开
+                        .offset(y = if (above) -(maxHeight - ballY + gapBall) else ballBottom + gapBall)
                         // 面板上的空白处也吃掉点击，别漏到下面的遮罩把手关了
                         .pointerInput(Unit) { detectTapGestures { } }
                         .padding(horizontal = 8.dp)
