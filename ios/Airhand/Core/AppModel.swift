@@ -157,7 +157,6 @@ final class AppModel {
         guard let code else { return }
         let pairing = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "pairing" }?.value
             .flatMap { $0.count == 6 && $0.allSatisfy(\.isNumber) ? $0 : nil }
-        tab = .connect
         connect(code: code, pairing: pairing)
     }
 
