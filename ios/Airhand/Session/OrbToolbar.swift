@@ -15,12 +15,12 @@ struct OrbToolbar: View {
     @State private var page: OrbPage?
     /// 量出来的整组高度：用来把它整体夹进屏幕
     @State private var groupHeight: CGFloat = 0
-    /// 玻璃形变用的命名空间：主栏与二级面板同处一个容器，切换页面时玻璃才按 Liquid Glass 规则长出来
-    @Namespace private var glass
-
     @Environment(\.verticalSizeClass) private var vSize
 
     private var computer: Bool { !session.os.isPhone }
+
+    /// 当前是不是横屏：iPhone 横屏时纵向 size class 是 compact（iPad / 竖屏都是 regular）
+    private var landscape: Bool { vSize == .compact }
 
     var body: some View {
         GeometryReader { geo in
@@ -30,7 +30,7 @@ struct OrbToolbar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                grouped(geo)
+                group(geo)
                 // 量一下整组实际高度：只有知道多高，才能把它整体挪进屏幕里
                 .background {
                     GeometryReader { g in
@@ -64,13 +64,11 @@ struct OrbToolbar: View {
         geo.size.width < 640 && geo.size.height > geo.size.width
     }
 
-    /// 面板宽度跟着屏幕走：整组（主栏 + 间距 + 面板）连同两侧边距一定要塞进屏幕
+    /// 面板宽度和主栏一样宽（之前最宽放到 292，弹出来比主栏胖一圈，很难看）。
+    /// 只在屏幕实在塞不下时才跟着收，保证整组（主栏 + 间距 + 面板）连同两侧边距都进屏幕
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
-        if stacked(geo) {
-            return min(292, max(190, geo.size.width - margin * 2 - 16))
-        }
-        let room = geo.size.width - barWidth - gap - margin * 2
-        return min(292, max(150, room))
+        let cap = stacked(geo) ? geo.size.width - margin * 2 - 16 : geo.size.width - barWidth - gap - margin * 2
+        return min(barWidth, max(150, cap))
     }
 
     /// 上下弹时主栏和面板同宽、左边缘对齐才好看
@@ -91,36 +89,13 @@ struct OrbToolbar: View {
         return max(280, min(room, limit(geo)))
     }
 
-    /// 整组外面那层玻璃容器：iOS 26 上让主栏与二级面板两块玻璃互相融合（间距就是两者之间的 gap），
-    /// 老系统 / 老编译器没有这个 API，原样输出，布局与动画都由 group(_:) 自己决定
-    @ViewBuilder
-    private func grouped(_ geo: GeometryProxy) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: gap) { group(geo) }
-            } else {
-                group(geo)
-            }
-        #else
-            group(geo)
-        #endif
-    }
-
-    /// 卡片背景玻璃：iOS 26 上染色从 0.5 压到 0.18，远程画面能透出来，玻璃感由系统层负责；
-    /// 并挂上形变标识（主栏固定 "bar"，二级面板用页名），开合与切页时两块玻璃才会连成一片地变形。
-    /// 老系统没有可融合的玻璃，继续用 0.5 的染色托住文字可读性
-    @ViewBuilder
-    private func card<S: InsettableShape>(_ shape: S, id: String) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                GlassSurface(shape, tint: Theme.card.opacity(0.18))
-                    .glassEffectID(id, in: glass)
-            } else {
-                GlassSurface(shape, tint: Theme.card.opacity(0.5))
-            }
-        #else
-            GlassSurface(shape, tint: Theme.card.opacity(0.5))
-        #endif
+    /// 卡片背景玻璃：只做「一层玻璃垫在内容后面」，不再套 GlassEffectContainer / 挂 glassEffectID。
+    ///
+    /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
+    /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层，
+    /// 染色保持 0.5 —— 深色卡片把文字托住，远程画面照样从边上透出来。
+    private func card<S: InsettableShape>(_ shape: S) -> some View {
+        GlassSurface(shape, tint: Theme.card.opacity(0.5))
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -217,6 +192,12 @@ struct OrbToolbar: View {
                 item(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
                     session.setAudio(!session.audioOn)
                 }
+                // 横竖屏切换：只在手机上能转（iPad 的 rotate 是 nil，不显示这一行），图标/文案跟着当前方向走
+                if let r = actions.rotate {
+                    item(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                         landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"),
+                         action: r)
+                }
                 if computer {
                     item(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
                          ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
@@ -245,7 +226,7 @@ struct OrbToolbar: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "bar") }
+        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
 
     /// 组与组之间的细线：左端缩进 54（18 + 22 + 14，正好对齐文字左边缘），右端缩进 14
@@ -301,7 +282,7 @@ struct OrbToolbar: View {
         }
         .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: p.rawValue) }
+        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
 
     private func title(_ p: OrbPage) -> String {
@@ -546,9 +527,6 @@ struct OrbToolbar: View {
             item("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) {
                 actions.fit()
                 page = nil
-            }
-            if let r = actions.rotate {
-                item("rotate.right", L.t("menu_rotate"), action: r)
             }
             item("hand.raised", L.t("menu_help")) { actions.tips() }
             item("rectangle.portrait.and.arrow.forward", L.t("menu_minimize")) {
