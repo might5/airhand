@@ -570,16 +570,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
-      # 发布说明要读仓库里的 CHANGELOG.md（这个 job 只下了产物，没有检出代码）
+      # 发布说明要读仓库里的 CHANGELOG.md（这个 job 只下了产物，没有检出代码）。
+      # 检出必须排在下载产物之前：checkout 默认 clean 会 git clean -ffdx，把仓库根下
+      # 未跟踪的 dist/ 一并删掉，后面的 Checksums 就会因为 dist 不存在而失败。
       - uses: actions/checkout@v6
         with:
           sparse-checkout: CHANGELOG.md
           sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Checksums
         working-directory: dist
