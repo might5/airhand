@@ -19,7 +19,10 @@ struct OrbToolbar: View {
     @State private var groupHeight: CGFloat = 0
     @Environment(\.verticalSizeClass) private var vSize
     /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
-    @Environment(\.accessibilityContrast) private var contrast
+    /// 用 `colorSchemeContrast` 读这个开关：`\.accessibilityContrast` 在当前 SDK 下不是合法的
+    /// EnvironmentValues keypath（CI 会报 no exact matches in call to initializer / cannot infer
+    /// key path type），两者读到的是同一个系统对比度偏好（`.increased` / `.standard`）。
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private var computer: Bool { !session.os.isPhone }
 
