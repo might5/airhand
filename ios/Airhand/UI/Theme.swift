@@ -32,6 +32,49 @@ extension Color {
 
 // ───────────────────────────── 液态玻璃 ─────────────────────────────
 
+/// 悬浮菜单玻璃的参数（只在这里调，主栏 / 二级面板 / 悬浮球共用同一套）。
+///
+/// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
+/// 并不控制系统玻璃本身的厚度 / 不透明度——所以把染色 0.5 降到 0.3，实机看不出任何变化。
+/// 透明度完全交回系统：iOS 26 的玻璃由系统 Liquid Glass 渲染，跟随
+/// 「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的用户偏好（选「透明」更通透，
+/// 选「色调」系统自己加不透明度）。这里不手写任何 opacity、也不再自行判断辅助功能开关
+/// 去切实色，否则就是拿手写的常量把系统偏好削平。
+enum OrbGlass {
+    /// 卡片染色浓度（只影响着色深浅，只着色不压透明度：alpha 越小越接近无染色玻璃）
+    static let tint: Double = 0.30
+    /// iOS 26 是否用 `Glass.clear` 薄变体（更透、更吃背景）。默认 regular：有底、文字可读
+    static let clearVariant: Bool = false
+}
+
+/// 悬浮球底：跟悬浮菜单卡片同一块玻璃——同一个变体、同一档染色、同一套透明度来源
+/// （iOS 26 系统 Liquid Glass + `OrbGlass.tint`；老系统 `GlassSurface` 材质兜底）。
+/// 球不再自己画深色实底 + 白色描边 + 0.9 半透明，那套在明亮画面上看着比卡片闷一截。
+struct OrbBallSurface: View {
+    var body: some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                liquid
+            } else {
+                GlassSurface(Circle(), tint: Theme.card.opacity(0.5))
+            }
+        #else
+            GlassSurface(Circle(), tint: Theme.card.opacity(0.5))
+        #endif
+    }
+
+    #if compiler(>=6.2)
+        /// iOS 26 液态玻璃：与菜单卡片走同一套 `OrbGlass` 参数，透明度同样交给系统渲染
+        @available(iOS 26.0, *)
+        private var liquid: some View {
+            let glass: Glass = OrbGlass.clearVariant
+                ? Glass.clear.tint(Theme.card.opacity(OrbGlass.tint))
+                : Glass.regular.tint(Theme.card.opacity(OrbGlass.tint))
+            return Color.clear.glassEffect(glass, in: Circle())
+        }
+    #endif
+}
+
 /// 液态玻璃面板：新系统走系统 Liquid Glass，老系统用材质 + 高光描边兜底，两边观感一致
 struct GlassSurface<S: InsettableShape>: View {
     let shape: S

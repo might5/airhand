@@ -66,22 +66,12 @@ struct OrbToolbar: View {
     private let barWidth: CGFloat = 212
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
-    /// 面板标题栏固定占掉的高度（上 10 + 关闭按钮 26 + 下 2）：算面板内容预算时先扣掉它
-    private let panelHeaderHeight: CGFloat = 38
+    /// 面板标题栏固定占掉的高度（上 6 + 关闭按钮 26 + 下 0）：算面板内容预算时先扣掉它
+    private let panelHeaderHeight: CGFloat = 32
 
-    // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（只在这里调） ─────────────
-    /// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
-    /// 并不控制系统玻璃本身的厚度 / 不透明度——所以把染色 0.5 降到 0.3，实机看不出任何变化。
-    /// 透明度完全交回系统：iOS 26 的卡片玻璃由系统 Liquid Glass 渲染，跟随
-    /// 「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的用户偏好（选「透明」更通透，
-    /// 选「色调」系统自己加不透明度）。这里不手写任何 opacity、也不再自行判断辅助功能开关
-    /// 去切实色，否则就是拿手写的常量把系统偏好削平。
-    private enum OrbGlass {
-        /// 卡片染色浓度（只影响着色深浅，只着色不压透明度：alpha 越小越接近无染色玻璃）
-        static let tint: Double = 0.30
-        /// iOS 26 是否用 `Glass.clear` 薄变体（更透、更吃背景）。默认 regular：有底、文字可读
-        static let clearVariant: Bool = false
-    }
+    // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（见 UI/Theme.swift） ─────────────
+    // 玻璃参数 `OrbGlass`（染色浓度 / clear 变体）与悬浮球玻璃 `OrbBallSurface` 都放在 UI/Theme.swift：
+    // 主栏、二级面板、悬浮球共用同一套，改一处三处一起变。
 
     // ── 跟随系统辅助功能的配色 ──
     /// 是否处于「增强对比度」
@@ -361,13 +351,12 @@ struct OrbToolbar: View {
             }
             .padding(.leading, 14)
             .padding(.trailing, 6)
-            .padding(.top, 10)
-            .padding(.bottom, 2)
+            .padding(.top, 6)
 
             OrbFitScroll(maxHeight: maxHeight, overhead: panelHeaderHeight) {
                 content(p)
                     .padding(.horizontal, 6)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 3)
             }
         }
         .frame(width: width)
@@ -650,7 +639,8 @@ struct OrbToolbar: View {
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(inkFaint)
+                        // 箭头与左侧行图标同色（都用 ink）：之前用 inkFaint，在玻璃上暗到快看不见
+                        .foregroundStyle(ink)
                         // 「更多」展开时箭头转成朝下，收起时朝右
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }

@@ -251,6 +251,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         menuButton.onTap = { [weak self] in self?.toggleOrb() }
         menuButton.onDragEnd = { [weak self] in self?.closeOrb() }
         view.addSubview(menuButton)
+        // 球的玻璃底（和悬浮菜单卡片同一套）：需要父控制器接管 UIHostingController
+        menuButton.installGlass(in: self)
 
         bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
         bannerHost.view.backgroundColor = .clear
@@ -1105,6 +1107,8 @@ final class FloatingMenuButton: UIView {
         }
     }
     private let icon = UIImageView(image: UIImage(systemName: "circle.grid.2x2.fill"))
+    /// 球的玻璃底：SwiftUI 那块 `OrbBallSurface`（和悬浮菜单卡片同一套玻璃），塞进球里当背景
+    private var glassHost: UIHostingController<OrbBallSurface>?
     /// 横向比例：老版本只记了「在左还是在右」，第一次跑到新版本时按那个换算出位置
     private var xFraction: CGFloat = {
         if let x = UserDefaults.standard.object(forKey: "menu.x") as? CGFloat { return x }
@@ -1126,22 +1130,39 @@ final class FloatingMenuButton: UIView {
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
-        // 中性深底 + 细描边：和画面上的工具栏同一套观感，不再用彩色的三色渐变球
-        backgroundColor = UIColor(white: 0.09, alpha: 0.82)
-        layer.cornerRadius = Self.size / 2
-        layer.borderWidth = 1
-        layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        // 底色不再自己画：深色实底 + 白描边 + 0.9 半透明那套在明亮画面上比菜单卡片闷，
+        // 现在交给玻璃层 OrbBallSurface（跟主栏 / 二级面板同一块玻璃、同一档染色、同一套系统透明度）
+        backgroundColor = .clear
         layer.shadowColor = UIColor.black.cgColor
         layer.shadowOpacity = 0.4
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
         icon.tintColor = .white
         icon.contentMode = .scaleAspectFit
+        // 玻璃底变透之后，白色图标压在明亮画面上会糊：跟菜单行图标同款那一层很淡的投影，把图标托出来
+        icon.layer.shadowColor = UIColor.black.cgColor
+        icon.layer.shadowOpacity = 0.38
+        icon.layer.shadowRadius = 1.2
+        icon.layer.shadowOffset = CGSize(width: 0, height: 0.5)
         addSubview(icon)
-        alpha = 0.9
         accessibilityLabel = L.t("menu_more")
         isAccessibilityElement = true
         accessibilityTraits = .button
+    }
+
+    /// 挂上玻璃底。UIHostingController 需要父控制器才能正确接管生命周期，
+    /// 球是被 `view.addSubview` 直接放上去的，拿不到 next responder 链，所以由外面显式传进来
+    func installGlass(in parent: UIViewController) {
+        guard glassHost == nil else { return }
+        let host = UIHostingController(rootView: OrbBallSurface())
+        host.view.backgroundColor = .clear
+        host.view.isUserInteractionEnabled = false
+        host.safeAreaRegions = []
+        parent.addChild(host)
+        insertSubview(host.view, at: 0)
+        host.didMove(toParent: parent)
+        host.view.frame = bounds
+        glassHost = host
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1149,12 +1170,14 @@ final class FloatingMenuButton: UIView {
     private func updateIcon() {
         let conf = UIImage.SymbolConfiguration(pointSize: open ? 15 : 17, weight: open ? .bold : .regular)
         icon.image = UIImage(systemName: open ? "xmark" : "circle.grid.2x2.fill", withConfiguration: conf)
-        alpha = open ? 1 : 0.9
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         icon.frame = bounds.insetBy(dx: 13, dy: 13)
+        glassHost?.view.frame = bounds
+        // 背景改成透明后，阴影没内容可依，得自己给一条圆形路径，免得阴影发散或消失
+        layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
     }
 
     func layoutIn(_ a: CGRect) {
@@ -1169,7 +1192,7 @@ final class FloatingMenuButton: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         grab = touches.first?.location(in: self) ?? .zero
         dragging = false
-        UIView.animate(withDuration: 0.12) { self.transform = CGAffineTransform(scaleX: 0.92, y: 0.92); self.alpha = 1 }
+        UIView.animate(withDuration: 0.12) { self.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1186,7 +1209,7 @@ final class FloatingMenuButton: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        UIView.animate(withDuration: 0.12) { self.transform = .identity; self.alpha = self.open ? 1 : 0.9 }
+        UIView.animate(withDuration: 0.12) { self.transform = .identity }
         if dragging {
             // 停在哪就记在哪：比例存下来，转屏 / 重进会话都还原到同一个相对位置
             xFraction = (frame.minX - area.minX - Self.edgeInset) / xSpan(in: area)
