@@ -18,6 +18,10 @@ struct OrbToolbar: View {
     /// 量出来的整组高度：用来把它整体夹进屏幕
     @State private var groupHeight: CGFloat = 0
     @Environment(\.verticalSizeClass) private var vSize
+    /// 设置 → 辅助功能 → 显示与文字大小 → 降低透明度：开启时卡片改实色，不再透出远程画面
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
+    @Environment(\.accessibilityContrast) private var contrast
 
     private var computer: Bool { !session.os.isPhone }
 
@@ -64,22 +68,35 @@ struct OrbToolbar: View {
     /// 面板标题栏固定占掉的高度（上 10 + 关闭按钮 26 + 下 2）：算面板内容预算时先扣掉它
     private let panelHeaderHeight: CGFloat = 38
 
-    // ───────────── 悬浮菜单玻璃的可调参数（透明感只在这里调） ─────────────
+    // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（只在这里调） ─────────────
     /// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
-    /// 并不控制系统玻璃本身的厚度 / 不透明度——所以上次把染色 0.5 降到 0.3，实机看不出任何变化。
-    /// 真能把玻璃调透的只有两条路：①换成更通透的 `Glass.clear` 变体；②把整块玻璃层按 opacity 淡出。
-    /// 上次两条都开到最透（clear + 0.62），实机直接读不清文字；现在退回 regular + 0.9，
-    /// 只让远程画面微微透出。要更透就压 `body`，要更实就往 1.0 提。
+    /// 并不控制系统玻璃本身的厚度 / 不透明度——所以把染色 0.5 降到 0.3，实机看不出任何变化。
+    /// 现在透明度交回系统：iOS 26 的 Liquid Glass 自身会跟随
+    /// 「设置 → 辅助功能 → 显示与文字大小 → 降低透明度 / 增强对比度」，这里不再手写 opacity
+    /// 把系统行为削平（之前 `body: 0.62` 那一层 opacity 就是这么把系统效果压掉的）。
+    /// 「降低透明度」开启时整块卡片直接改实色兜底（见 `card`），完全不透出远程画面。
     private enum OrbGlass {
-        /// 玻璃层整体不透明度（1 = 系统原样）。0.62 实机太透、文字读不清，
-        /// 回到 0.9：玻璃感仍在、远程画面只微微透出，文字图标清晰可读
-        static let body: Double = 0.90
-        /// 卡片染色浓度（只影响玻璃上的深色底，不影响厚度）
+        /// 卡片染色浓度（只影响着色深浅，不影响玻璃厚度）
         static let tint: Double = 0.30
-        /// iOS 26 是否用 clear 变体。clear 薄得像没底，配合 0.9 仍读不清，
-        /// 退回 regular 拿到系统的磨砂厚度作为文字底色
+        /// iOS 26 是否用 `Glass.clear` 薄变体（更透、更吃背景）。默认 regular：有底、文字可读
         static let clearVariant: Bool = false
+        /// 「降低透明度」开启时的实色卡片：底色 + 描边（描边在增强对比度时再加粗加深）
+        static let solidFill: Color = Theme.card
     }
+
+    // ── 跟随系统辅助功能的配色 ──
+    /// 是否处于「增强对比度」
+    private var strong: Bool { contrast == .increased }
+    /// 主文字 / 行图标：默认 Theme.text（亮色），增强对比度提到纯白
+    private var ink: Color { strong ? .white : Theme.text }
+    /// 次级文字（面板标题、开关状态值）
+    private var inkSub: Color { strong ? Theme.text : Theme.sub }
+    /// 弱文字（说明、箭头、关闭按钮）
+    private var inkFaint: Color { strong ? Theme.sub : Theme.faint }
+    /// 分隔线与卡片描边：增强对比度时更亮更实
+    private var hairline: Color { strong ? Color.white.opacity(0.28) : Theme.stroke }
+    /// 实色卡片的描边（实色底上比分隔线要亮一点，否则边界看不出来）
+    private var edge: Color { strong ? Color.white.opacity(0.34) : Color.white.opacity(0.12) }
 
     /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
     /// 改成上下弹——竖向空间长得多
@@ -112,39 +129,53 @@ struct OrbToolbar: View {
         return max(280, min(room, limit(geo)))
     }
 
-    /// 卡片背景玻璃：只做「一层玻璃垫在内容后面」，不再套 GlassEffectContainer / 挂 glassEffectID。
+    /// 卡片背景：只做「一层底垫在内容后面」，不再套 GlassEffectContainer / 挂 glassEffectID。
     ///
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
     /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
-    /// 透明度的旋钮在 `OrbGlass`：老系统仍走 GlassSurface 的材质兜底，观感保持不变。
+    /// 三条分支：①「降低透明度」开启 → 实色兜底；②iOS 26 → 系统 Liquid Glass（自身跟随辅助功能设置）；
+    /// ③老系统 → GlassSurface 材质兜底。
     @ViewBuilder
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                liquidGlass(shape)
-            } else {
+        if reduceTransparency {
+            solidCard(shape)
+        } else {
+            #if compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    liquidGlass(shape)
+                } else {
+                    legacyGlass(shape)
+                }
+            #else
                 legacyGlass(shape)
+            #endif
+        }
+    }
+
+    /// 「降低透明度」：不铺玻璃，直接满不透明实色底 + 细描边，卡片背后的远程画面一点都不透
+    /// （描边在「增强对比度」下加粗加深，保证边界在实色上也看得清）
+    private func solidCard<S: InsettableShape>(_ shape: S) -> some View {
+        shape
+            .fill(OrbGlass.solidFill)
+            .overlay {
+                shape.strokeBorder(edge, lineWidth: strong ? 1 : 0.75)
             }
-        #else
-            legacyGlass(shape)
-        #endif
     }
 
     #if compiler(>=6.2)
-        /// iOS 26 液态玻璃：默认 regular 变体（有底、文字可读）+ 整层几乎不淡出。
-        /// 想调透改 `OrbGlass.body`（越小越透），想换薄款改 `OrbGlass.clearVariant`。
+        /// iOS 26 液态玻璃：regular 变体（有底、文字可读）。
+        /// 不再手写 opacity —— 系统 Liquid Glass 自身跟随「降低透明度 / 增强对比度」，
+        /// 手动淡出只会把系统行为削平；要整体更透就换 `OrbGlass.clearVariant`。
         @available(iOS 26.0, *)
         private func liquidGlass<S: InsettableShape>(_ shape: S) -> some View {
             let glass: Glass = OrbGlass.clearVariant
                 ? Glass.clear.tint(Theme.card.opacity(OrbGlass.tint))
                 : Glass.regular.tint(Theme.card.opacity(OrbGlass.tint))
-            return Color.clear
-                .glassEffect(glass, in: shape)
-                .opacity(OrbGlass.body)
+            return Color.clear.glassEffect(glass, in: shape)
         }
     #endif
 
-    /// 老系统兜底：材质 + 染色 + 高光描边，观感保持原样（不参与 iOS 26 的透明度旋钮）
+    /// 老系统兜底：材质 + 染色 + 高光描边（材质本身也会跟随「降低透明度」）
     private func legacyGlass<S: InsettableShape>(_ shape: S) -> some View {
         GlassSurface(shape, tint: Theme.card.opacity(0.5))
     }
@@ -287,9 +318,10 @@ struct OrbToolbar: View {
     }
 
     /// 组与组之间的细线：左端缩进 54（18 + 22 + 14，正好对齐文字左边缘），右端缩进 14
+    /// 「增强对比度」下这条线要更明显（深色玻璃上 0.08 的白线会糊掉）
     private var divider: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.08))
+            .fill(strong ? Color.white.opacity(0.30) : Color.white.opacity(0.08))
             .frame(height: 1)
             .padding(.leading, 54)
             .padding(.trailing, 14)
@@ -331,13 +363,13 @@ struct OrbToolbar: View {
     private func panel(_ p: OrbPage, width: CGFloat, maxHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.sub)
+                Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(inkSub)
                     .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
                 Spacer(minLength: 0)
                 Button { page = nil } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(inkFaint)
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
                 }
@@ -390,7 +422,7 @@ struct OrbToolbar: View {
                     app.settings.preset = p.rawValue
                 }
             }
-            Divider().overlay(Theme.stroke).padding(.vertical, 4)
+            Divider().overlay(hairline).padding(.vertical, 4)
             let usable = session.usableCodecs
             let auto = app.settings.codec.isEmpty || !usable.contains(where: { $0.wire == app.settings.codec })
             row(L.t("codec"), L.t("codec_auto_value", usable.first?.short ?? "H.264"), check: auto) {
@@ -401,14 +433,14 @@ struct OrbToolbar: View {
                     session.setCodec(c)
                 }
             }
-            Divider().overlay(Theme.stroke).padding(.vertical, 4)
+            Divider().overlay(hairline).padding(.vertical, 4)
             row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
                 session.setAvSync(!session.avSyncOn)
             }
             if let e = session.encoder {
                 Text(L.t("encoder_info", e.codec.label, e.width, e.height, e.name, e.hardware ? L.t("hardware") : L.t("software")))
                     .font(.caption2)
-                    .foregroundStyle(Theme.faint)
+                    .foregroundStyle(inkFaint)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
@@ -494,7 +526,7 @@ struct OrbToolbar: View {
         } else {
             Text(L.t("menu_displays"))
                 .font(.caption)
-                .foregroundStyle(Theme.faint)
+                .foregroundStyle(inkFaint)
                 .padding(14)
         }
     }
@@ -511,14 +543,14 @@ struct OrbToolbar: View {
                     HStack(spacing: 10) {
                         Image(systemName: s.active ? "lock.shield.fill" : "lock.shield")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Theme.text)
+                            .foregroundStyle(ink)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L.t("privacy_toggle")).foregroundStyle(Theme.text)
-                            Text(hint(s)).font(.caption2).foregroundStyle(s == .failed ? Theme.bad : Theme.faint)
+                            Text(L.t("privacy_toggle")).foregroundStyle(ink)
+                            Text(hint(s)).font(.caption2).foregroundStyle(s == .failed ? Theme.bad : inkFaint)
                         }
                         Spacer(minLength: 6)
-                        Text(L.t(s.active ? "on" : "off")).font(.caption).foregroundStyle(Theme.sub)
+                        Text(L.t(s.active ? "on" : "off")).font(.caption).foregroundStyle(inkSub)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 9)
@@ -531,7 +563,7 @@ struct OrbToolbar: View {
                 if s.usable {
                     Text(L.t("privacy_note"))
                         .font(.caption2)
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(inkFaint)
                         .padding(.horizontal, 8)
                         .padding(.bottom, 4)
                 }
@@ -539,7 +571,7 @@ struct OrbToolbar: View {
         } else {
             Text(L.t("session_reconnecting"))
                 .font(.caption)
-                .foregroundStyle(Theme.sub)
+                .foregroundStyle(inkSub)
                 .padding(14)
         }
     }
@@ -624,17 +656,17 @@ struct OrbToolbar: View {
                     .font(.system(size: 22, weight: .regular))
                     .frame(width: 22, height: 22)
                     // 图标统一取亮色（同「声音」行），不再按 on/off 变灰；
-                    // 危险行只让文字变红，图标保持一致
-                    .foregroundStyle(Theme.text)
+                    // 危险行只让文字变红，图标保持一致。增强对比度时提亮到纯白
+                    .foregroundStyle(ink)
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(danger ? Theme.bad : Theme.text)
+                    .foregroundStyle(danger ? Theme.bad : ink)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if chevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.faint)
+                        .foregroundStyle(inkFaint)
                         // 「更多」展开时箭头转成朝下，收起时朝右
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
@@ -658,16 +690,16 @@ struct OrbToolbar: View {
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(ink).lineLimit(1)
                         .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
                     if let sub {
-                        Text(sub).font(.caption2).foregroundStyle(Theme.sub).lineLimit(2)
+                        Text(sub).font(.caption2).foregroundStyle(inkSub).lineLimit(2)
                             .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
                     }
                 }
                 Spacer(minLength: 4)
                 if check {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.text)
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(ink)
                 }
             }
             .padding(.horizontal, 8)
