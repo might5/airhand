@@ -64,6 +64,20 @@ struct OrbToolbar: View {
     /// 面板标题栏固定占掉的高度（上 10 + 关闭按钮 26 + 下 2）：算面板内容预算时先扣掉它
     private let panelHeaderHeight: CGFloat = 38
 
+    // ───────────── 悬浮菜单玻璃的可调参数（透明感只在这里调） ─────────────
+    /// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
+    /// 并不控制系统玻璃本身的厚度 / 不透明度——所以上次把染色 0.5 降到 0.3，实机看不出任何变化。
+    /// 真能把玻璃调透的只有两条路：①换成更通透的 `Glass.clear` 变体；②把整块玻璃层按 opacity 淡出。
+    /// 下面两个都开着，`body` 是主力旋钮：越小越透，远程画面越明显。
+    private enum OrbGlass {
+        /// 玻璃层整体不透明度（1 = 系统原样；0.62 ≈ 再透一档）
+        static let body: Double = 0.62
+        /// 卡片染色浓度（只影响玻璃上的深色底，不影响厚度）
+        static let tint: Double = 0.30
+        /// iOS 26 是否用 clear 变体（regular 太厚，底下的画面透不出来）
+        static let clearVariant: Bool = true
+    }
+
     /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
     /// 改成上下弹——竖向空间长得多
     private func stacked(_ geo: GeometryProxy) -> Bool {
@@ -99,9 +113,37 @@ struct OrbToolbar: View {
     ///
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
     /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
-    /// 染色从 0.5 降到 0.3：远程画面要能明显透出来，文字图标靠玻璃自身的模糊 + 一层很淡的投影托底。
+    /// 透明度的旋钮在 `OrbGlass`：老系统仍走 GlassSurface 的材质兜底，观感保持不变。
+    @ViewBuilder
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        GlassSurface(shape, tint: Theme.card.opacity(0.3))
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                liquidGlass(shape)
+            } else {
+                legacyGlass(shape)
+            }
+        #else
+            legacyGlass(shape)
+        #endif
+    }
+
+    #if compiler(>=6.2)
+        /// iOS 26 液态玻璃：clear 变体（更薄更透）+ 整层淡出。
+        /// 这两个才真的改玻璃的不透明度；只改 tint 的 alpha 只是着色变化，实机看不出区别。
+        @available(iOS 26.0, *)
+        private func liquidGlass<S: InsettableShape>(_ shape: S) -> some View {
+            let glass: Glass = OrbGlass.clearVariant
+                ? Glass.clear.tint(Theme.card.opacity(OrbGlass.tint))
+                : Glass.regular.tint(Theme.card.opacity(OrbGlass.tint))
+            return Color.clear
+                .glassEffect(glass, in: shape)
+                .opacity(OrbGlass.body)
+        }
+    #endif
+
+    /// 老系统兜底：材质 + 染色 + 高光描边，观感保持原样（不参与 iOS 26 的透明度旋钮）
+    private func legacyGlass<S: InsettableShape>(_ shape: S) -> some View {
+        GlassSurface(shape, tint: Theme.card.opacity(0.5))
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。

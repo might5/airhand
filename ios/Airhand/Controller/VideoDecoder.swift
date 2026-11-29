@@ -64,6 +64,10 @@ final class VideoDecoder {
     private var failures = 0
     /// 解出来的帧数（界面据此知道画面来了）
     private(set) var framesShown = 0
+    /// 当前这块显示层上已经出过几帧：换视图后重新从 0 数。
+    /// `framesShown` 在解码器一生中只会等于 1 一次，会话被复用（回列表 → 再进同一台设备）时
+    /// 画面其实在正常刷新，但首帧回调再也不会触发，界面就一直停在「正在等待画面…」。
+    private var framesOnLayer = 0
     var onFirstFrame: (() -> Void)?
 
     init(sync: AvSync, requestKeyframe: @escaping () -> Void, onTooLarge: @escaping (Codec, Int, Int) -> Void) {
@@ -85,6 +89,8 @@ final class VideoDecoder {
         queue.async {
             if self.layer === l { return }
             self.layer = l
+            // 换了显示层就重新数首帧：复用仍然连着的会话、再进来时也能再报一次「画面来了」
+            self.framesOnLayer = 0
             self.dropPending()
             self.releaseSession()
             self.needKey = true
@@ -338,7 +344,8 @@ final class VideoDecoder {
             if r.status == .failed { r.flush() }
             r.enqueue(sb)
             self.framesShown += 1
-            if self.framesShown == 1 { self.onFirstFrame?() }
+            self.framesOnLayer += 1
+            if self.framesOnLayer == 1 { self.onFirstFrame?() }
         }
         if sync.enabled {
             let now = Clock.nowNs

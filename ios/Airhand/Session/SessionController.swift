@@ -267,6 +267,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         gestures.out = self
         session.decoder.onFirstFrame = { [weak self] in DispatchQueue.main.async { self?.ui.hasVideo = true; self?.updateOverlay() } }
+        // 复用仍在连接的会话（回设备列表 → 再进同一台设备）时，解码器早就在出帧了：
+        // 直接按「已经有过画面」起步，别等一次永远不来的首帧回调，否则会一直卡在「正在等待画面…」
+        ui.hasVideo = session.phase == .live && session.decoder.framesShown > 0
         session.onCursor = { [weak self] c in self?.cursorChanged(c) }
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
