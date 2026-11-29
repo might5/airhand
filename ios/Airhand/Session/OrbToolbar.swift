@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 悬浮球旁的操作层：主栏是一列圆按钮，点开某个按钮在里侧弹出二级面板。
+/// 悬浮球旁的操作层：主栏是 iOS 家庭 App 长按控件那种两列方格，点开某格在里侧弹出二级面板。
 ///
 /// 和桌面版专注模式的悬浮球同一套交互：点球叫出 / 收起，拖球时收起，点画面空白处收起。
 /// 原来那张整页弹出的菜单（`SessionMenu`）不再使用，功能和子页面都收进这里。
@@ -50,8 +50,8 @@ struct OrbToolbar: View {
         max(180, geo.size.height - anchor.top - anchor.bottom - 16)
     }
 
-    // 主栏单列（图标 + 右侧文字）、二级面板最宽 220、两者间距 8
-    private let barWidth: CGFloat = 132
+    // 主栏两列控件网格（方形格子）、二级面板最宽 292、两者间距 8
+    private let barWidth: CGFloat = 190
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
 
@@ -64,10 +64,10 @@ struct OrbToolbar: View {
     /// 面板宽度跟着屏幕走：整组（主栏 + 间距 + 面板）连同两侧边距一定要塞进屏幕
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
         if stacked(geo) {
-            return min(220, max(150, geo.size.width - margin * 2 - 24))
+            return min(292, max(190, geo.size.width - margin * 2 - 16))
         }
         let room = geo.size.width - barWidth - gap - margin * 2
-        return min(220, max(130, room))
+        return min(292, max(150, room))
     }
 
     /// 上下弹时主栏和面板同宽、左边缘对齐才好看
@@ -170,77 +170,44 @@ struct OrbToolbar: View {
 
     // ── 主栏 ──
 
-    /// 所有按钮一次全摆出来：单列、图标在左文字在右，认得出、也不用滚
+    /// 主栏：iOS 家庭 App 长按控件弹出的那种网格——两列方格，常按项直接摆在面上，
+    /// 开着的格子高亮；分类页收进「更多」，不再一列长条排到底
     private func bar(width: CGFloat, maxHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 4) {
+            LazyVGrid(columns: gridColumns(2), spacing: 8) {
                 if !session.viewOnly {
-                    key("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
+                    tile("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
                 }
-                key(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
+                tile(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
                     session.setAudio(!session.audioOn)
                 }
                 if computer {
-                    key(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
-                        ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
-                        on: ui.effectiveMode == "touch") {
+                    tile(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
+                         ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
+                         on: ui.effectiveMode == "touch") {
                         actions.mode(ui.effectiveMode == "touch" ? "trackpad" : "touch")
                     }
                 }
-                key("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
+                tile("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
                 if !session.viewOnly {
-                    key("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
-                    key("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard) { select(.clipboard) }
+                    tile("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
+                    tile("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard) { select(.clipboard) }
                 }
-                key("ellipsis.circle", L.t("menu_more"), on: page == .more) { select(.more) }
-
-                Divider().overlay(Theme.stroke).padding(.vertical, 2)
+                tile("ellipsis.circle", L.t("menu_more"), on: page == .more) { select(.more) }
 
                 // 断开留在最外面：藏进「更多」里要点两次，容易着急
-                key("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad) { actions.disconnect() }
+                tile("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad) { actions.disconnect() }
             }
-            .padding(6)
+            .padding(8)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous), tint: Theme.card.opacity(0.5)) }
+        .background { GlassSurface(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: Theme.card.opacity(0.5)) }
     }
 
-    /// 一个按钮：图标在左、文字在右。文字接近纯白并带一点压暗阴影，远程画面再花也读得出来
-    private func key(_ icon: String, _ title: String, on: Bool = false, tint: Color = Theme.text,
-                     action: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            action()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : tint)
-                    .frame(width: 22)
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.92))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 38)
-            .background {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(Color.white.opacity(on ? 0.2 : 0.06))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(Color.white.opacity(on ? 0.3 : 0.1), lineWidth: 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+    private func gridColumns(_ n: Int) -> [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: n)
     }
 
     private func select(_ p: OrbPage) {
@@ -488,10 +455,10 @@ struct OrbToolbar: View {
         }
     }
 
-    // 更多：其余能用的都在这儿，三列格子
+    // 更多：其余能用的都在这儿，两列格子（跟主栏同一套格子，视觉上是一体的）
     private var more: some View {
         VStack(spacing: 2) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            LazyVGrid(columns: gridColumns(2), spacing: 8) {
                 if let st = session.micState, !session.viewOnly {
                     tile(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
                         session.setMic(!session.micOn)
@@ -543,35 +510,37 @@ struct OrbToolbar: View {
         }
     }
 
-    private func tile(_ icon: String, _ title: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+    private func tile(_ icon: String, _ title: String, on: Bool = false, tint: Color? = nil,
+                      action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : Theme.sub)
-                    .frame(height: 20)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(on ? Theme.text : (tint ?? Theme.sub))
+                    .frame(height: 22)
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.88))
+                    .foregroundStyle(on ? Theme.text : (tint ?? Theme.text.opacity(0.88)))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
+            .frame(maxWidth: .infinity, minHeight: 76)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(on ? 0.16 : 0.05))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(on ? 0.2 : 0.08))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(on ? 0.26 : 0.08), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(on ? 0.3 : 0.1), lineWidth: 1)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
     // 一行：左标题 + 可选的说明，右边打勾

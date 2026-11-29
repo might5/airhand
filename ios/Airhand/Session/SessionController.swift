@@ -399,7 +399,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         overlayHost.view.frame = b
         game.frame = availableRect()
         game.setNeedsLayout()
-        menuButton.layoutIn(b.inset(by: view.safeAreaInsets))
+        // 球的可用区：左右按手机物理屏幕边缘算（只留 3pt），上下仍避开状态栏与底部手势条
+        var ballArea = b
+        ballArea.origin.y = view.safeAreaInsets.top
+        ballArea.size.height = max(b.height - view.safeAreaInsets.top - view.safeAreaInsets.bottom, 1)
+        menuButton.layoutIn(ballArea)
         if let orb = orbHost {
             orb.view.frame = b
             syncOrbAnchor()
@@ -1109,8 +1113,8 @@ final class FloatingMenuButton: UIView {
     private var dragging = false
     private var grab = CGPoint.zero
     static let size: CGFloat = 46
-    /// 左右两侧留出的最小空隙：球不能贴到屏幕边上（贴边时浮层就没地方展开了）
-    static let edgeInset: CGFloat = 16
+    /// 左右两侧留出的最小空隙：贴住物理屏幕边缘，只留 3pt，手指够得到的位置球都能去
+    static let edgeInset: CGFloat = 3
 
     /// 球心横向可移动的行程（已扣掉球直径与两侧空隙）
     private func xSpan(in a: CGRect) -> CGFloat {
