@@ -575,6 +575,12 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # 发布说明要读仓库里的 CHANGELOG.md（这个 job 只下了产物，没有检出代码）
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - name: Checksums
         working-directory: dist
         run: |
