@@ -13,6 +13,8 @@ struct OrbToolbar: View {
     @ObservedObject var anchor: OrbAnchor
     let actions: SessionMenuActions
     @State private var page: OrbPage?
+    /// 「更多」就地展开：条目直接长在主栏卡片里（排在「更多」行下方），不再另弹一块面板
+    @State private var moreOpen = false
     /// 量出来的整组高度：用来把它整体夹进屏幕
     @State private var groupHeight: CGFloat = 0
     @Environment(\.verticalSizeClass) private var vSize
@@ -45,6 +47,8 @@ struct OrbToolbar: View {
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: page)
+        // 「更多」展开 / 收起：卡片高度变化、整组跟着往上挪，跟二级面板同一套动画
+        .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: moreOpen)
         .animation(.easeOut(duration: 0.16), value: anchor.right)
     }
 
@@ -105,12 +109,14 @@ struct OrbToolbar: View {
         if stacked(geo) {
             let w = columnWidth(geo)
             let room = stackedRoom(geo) - gap
+            // 只有主栏时把可用高度全给它（「更多」就地展开要地方）；同时有二级面板才按 54 / 40 分
+            let barRoom = page == nil ? room : room * 0.54
             VStack(spacing: gap) {
                 if anchor.y > geo.size.height / 2 {
                     secondary(geo, width: w, maxHeight: room * 0.40)
-                    bar(width: w, maxHeight: room * 0.54)
+                    bar(width: w, maxHeight: barRoom)
                 } else {
-                    bar(width: w, maxHeight: room * 0.54)
+                    bar(width: w, maxHeight: barRoom)
                     secondary(geo, width: w, maxHeight: room * 0.40)
                 }
             }
@@ -214,7 +220,13 @@ struct OrbToolbar: View {
                     item("command", L.t("menu_shortcuts"), on: page == .shortcuts, chevron: true) { select(.shortcuts) }
                     item("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard, chevron: true) { select(.clipboard) }
                 }
-                item("ellipsis.circle", L.t("menu_more"), on: page == .more, chevron: true) { select(.more) }
+                item("ellipsis.circle", L.t("menu_more"), on: moreOpen, chevron: true, expanded: moreOpen) { toggleMore() }
+                if moreOpen {
+                    // 就地展开：条目直接接在「更多」行下面，后面的分组线、断开行被往下推，
+                    // 整组高度变大后由 yOffset 自动上移，保证整块卡片还在屏幕里
+                    more
+                        .transition(.opacity)
+                }
 
                 divider
 
@@ -240,6 +252,23 @@ struct OrbToolbar: View {
 
     private func select(_ p: OrbPage) {
         page = page == p ? nil : p
+    }
+
+    /// 「更多」就地展开 / 收起；顺便把已经开着的二级面板收掉（两块同时开着太挤）
+    private func toggleMore() {
+        withAnimation(.snappy(duration: 0.28, extraBounce: 0.08)) {
+            let open = !moreOpen
+            moreOpen = open
+            if open { page = nil }
+        }
+    }
+
+    /// 从展开的条目里进二级页：先把「更多」收起来，免得两套列表叠在一起
+    private func show(_ p: OrbPage) {
+        withAnimation(.snappy(duration: 0.28, extraBounce: 0.08)) {
+            moreOpen = false
+            page = p
+        }
     }
 
     // ── 二级面板 ──
@@ -292,7 +321,6 @@ struct OrbToolbar: View {
         case .clipboard: return L.t("menu_clipboard")
         case .displays: return L.t("menu_displays")
         case .privacy: return L.t("privacy_toggle")
-        case .more: return L.t("menu_more")
         }
     }
 
@@ -304,7 +332,6 @@ struct OrbToolbar: View {
         case .clipboard: clipboard
         case .displays: displays
         case .privacy: privacy
-        case .more: more
         }
     }
 
@@ -503,11 +530,11 @@ struct OrbToolbar: View {
             }
             if session.privacyState != nil, !session.viewOnly {
                 item("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false, chevron: true) {
-                    page = .privacy
+                    show(.privacy)
                 }
             }
             if session.displays.count > 1 {
-                item("display.2", L.t("menu_displays"), on: page == .displays, chevron: true) { page = .displays }
+                item("display.2", L.t("menu_displays"), on: page == .displays, chevron: true) { show(.displays) }
             }
 
             divider
@@ -539,7 +566,8 @@ struct OrbToolbar: View {
     /// 菜单里的一行：左侧 22pt 图标只上色、没有底色块也没有阴影，右侧可选箭头。
     /// 行高 50、水平内边距 18 / 14、图标与文字间距 14（文字左边缘 = 18 + 22 + 14 = 54）
     private func item(_ icon: String, _ title: String, on: Bool = false, danger: Bool = false,
-                      chevron: Bool = false, action: @escaping () -> Void) -> some View {
+                      chevron: Bool = false, expanded: Bool = false,
+                      action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
@@ -558,6 +586,8 @@ struct OrbToolbar: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.faint)
+                        // 「更多」展开时箭头转成朝下，收起时朝右
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
             }
             .padding(.leading, 18)
@@ -597,7 +627,7 @@ struct OrbToolbar: View {
 }
 
 enum OrbPage: String {
-    case quality, shortcuts, clipboard, displays, privacy, more
+    case quality, shortcuts, clipboard, displays, privacy
 }
 
 /// 量整组高度的 preference（子视图把自己高度往上抛，父视图据此夹取位置）

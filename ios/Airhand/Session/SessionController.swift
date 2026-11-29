@@ -1224,9 +1224,11 @@ enum SessionPresenter {
             host.present(vc, animated: true)
         } else if let current, !current.isBeingDismissed {
             current.presentingViewController?.dismiss(animated: true) {
-                AppDelegate.orientationLock = .all
-                UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.requestGeometryUpdate(.iOS(interfaceOrientations: .all)) { _ in }
+                // 退出远程画面（断开连接 / 最小化）直接回竖屏，别把横屏状态带进列表
+                PortraitRestore.start()
             }
+            // 会话页盖着的这一层先放开方向限制，dismiss 动画期间也能开始转
+            PortraitRestore.start()
         }
     }
 
@@ -1237,5 +1239,88 @@ enum SessionPresenter {
             v = c.presentedViewController
         }
         return nil
+    }
+}
+
+/// 回到会话列表时把界面掰回竖屏。
+///
+/// 做法是先把 `AppDelegate.orientationLock` 压成 `.portrait`：App 报告的受支持方向只剩竖屏，
+/// 系统就必须把界面转过来。这条路不依赖用户的屏幕旋转锁定（锁只管没被限定方向时的自动旋转），
+/// iPad 上同样有效（iPad 分屏这种系统不让转的情形请求会被拒，重试几次仍失败就只保留竖屏限制）。
+///
+/// 等界面转正、设备也不再横着拿之后，再把方向锁放回 `.all`——列表本来四个方向都支持，
+/// 用户接着想横着用还能转；设备还横着拿的时候不放，否则系统会立刻又转回横屏。
+final class PortraitRestore {
+    private static var retry: DispatchWorkItem?
+    private static var observer: NSObjectProtocol?
+    private static var attempt = 0
+
+    static func start() {
+        retry?.cancel()
+        retry = nil
+        attempt = 0
+        AppDelegate.orientationLock = .portrait
+        refreshRoot()
+        request()
+        watchDevice()
+    }
+
+    private static func scene() -> UIWindowScene? {
+        let all = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return all.first { $0.activationState == .foregroundActive } ?? all.first
+    }
+
+    /// 受支持方向变了要让系统重新问一遍，根控制器才会跟着转
+    private static func refreshRoot() {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+    }
+
+    /// 主动请求一次转屏：外面还盖着弹窗、设备还横着之类的场合系统会拒绝，稍后重试几次
+    private static func request() {
+        guard let scene = scene() else { return }
+        attempt += 1
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in
+            DispatchQueue.main.async {
+                guard attempt < 6 else { return }
+                let work = DispatchWorkItem { request() }
+                retry?.cancel()
+                retry = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+            }
+        }
+    }
+
+    /// 设备是不是横着拿的：只有真横着的时候才要继续压着方向锁，
+    /// 否则一转正（或者本来就是竖着 / 平放着）就立刻放开，免得系统马上又转回横屏
+    private static func heldSideways() -> Bool {
+        let o = UIDevice.current.orientation
+        return o == .landscapeLeft || o == .landscapeRight
+    }
+
+    /// 盯住设备物理方向：不横着拿了就放开方向锁
+    private static func watchDevice() {
+        if !heldSideways() {
+            finish()
+            return
+        }
+        guard observer == nil else { return }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        observer = NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification,
+                                                          object: nil, queue: .main) { _ in
+            if !heldSideways() { finish() }
+        }
+    }
+
+    /// 放开方向锁：界面已经竖着、设备也竖着了，之后再怎么转交给用户
+    private static func finish() {
+        retry?.cancel()
+        retry = nil
+        attempt = 0
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        AppDelegate.orientationLock = .all
+        refreshRoot()
     }
 }
