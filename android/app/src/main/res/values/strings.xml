@@ -294,6 +294,7 @@
     <string name="menu_to_landscape">To landscape</string>
     <string name="menu_to_portrait">To portrait</string>
     <string name="menu_help">Gestures</string>
+    <string name="menu_more">More</string>
     <string name="hide_keyboard">Hide keyboard</string>
     <string name="display_n">Display %1$d</string>
     <string name="display_primary">main</string>

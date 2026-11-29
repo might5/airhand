@@ -287,6 +287,7 @@
     <string name="menu_to_landscape">切到横屏</string>
     <string name="menu_to_portrait">切到竖屏</string>
     <string name="menu_help">手势说明</string>
+    <string name="menu_more">更多</string>
     <string name="hide_keyboard">收起键盘</string>
     <string name="display_n">显示器 %1$d</string>
     <string name="display_primary">主显示器</string>

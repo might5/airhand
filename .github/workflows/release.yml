@@ -108,6 +108,8 @@ jobs:
   windows:
     name: Windows x64
     needs: prepare
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -156,6 +158,8 @@ jobs:
   linux:
     name: Linux ${{ matrix.arch }}
     needs: prepare
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -215,6 +219,8 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }}
     needs: prepare
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -481,6 +487,8 @@ jobs:
   server-linux:
     name: Server linux-${{ matrix.arch }}
     needs: prepare
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -538,6 +546,8 @@ jobs:
   server-windows:
     name: Server windows-x64
     needs: prepare
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -571,6 +581,8 @@ jobs:
   release:
     name: Publish
     needs: [prepare, windows, linux, macos, android, ios, server-linux, server-windows]
+    # 其它平台被 [mobile] 跳过时仍要发布（skipped 的 needs 默认会拖死下游）
+    if: ${{ always() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -597,8 +609,20 @@ jobs:
 
       - name: Checksums
         working-directory: dist
+        env:
+          MOBILE_ONLY: ${{ contains(github.event.head_commit.message || '', '[mobile]') }}
         run: |
-          sha256sum * > SHA256SUMS.txt
+          # 只重编移动端时不能把其它平台的校验和抹掉：先取旧清单，算完再把新行合并进去
+          if [ "${MOBILE_ONLY}" = "true" ]; then
+            curl -fsSL "https://github.com/$GH_REPO/releases/download/$TAG/SHA256SUMS.txt" -o "$RUNNER_TEMP/old.list" || true
+          fi
+          sha256sum $(ls | grep -v '^SHA256SUMS.txt$') > SHA256SUMS.txt
+          if [ -s "${RUNNER_TEMP:-/nonexistent}/old.list" ]; then
+            awk 'NR==FNR { keep[$2]=1; next } ($2 in keep) { next } { print }' SHA256SUMS.txt "$RUNNER_TEMP/old.list" > "$RUNNER_TEMP/merged.list"
+            cat SHA256SUMS.txt >> "$RUNNER_TEMP/merged.list"
+            mv "$RUNNER_TEMP/merged.list" SHA256SUMS.txt
+            sort -k2 SHA256SUMS.txt -o SHA256SUMS.txt
+          fi
           cat SHA256SUMS.txt
 
       - name: Release notes
@@ -663,6 +687,8 @@ jobs:
   docker:
     name: Docker images
     needs: [prepare, release]
+    # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
+    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
     uses: ./.github/workflows/build-docker.yml
     permissions:
       contents: write
