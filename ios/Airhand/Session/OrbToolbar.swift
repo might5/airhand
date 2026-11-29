@@ -27,11 +27,11 @@ struct OrbToolbar: View {
 
                 HStack(alignment: .center, spacing: gap) {
                     if anchor.right {
-                        secondary(maxHeight: limit(geo))
+                        secondary(geo, maxHeight: limit(geo))
                         bar(maxHeight: limit(geo))
                     } else {
                         bar(maxHeight: limit(geo))
-                        secondary(maxHeight: limit(geo))
+                        secondary(geo, maxHeight: limit(geo))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -46,20 +46,26 @@ struct OrbToolbar: View {
 
     /// 面板最多能有多高：留出上下安全区，超了在面板里滚
     private func limit(_ geo: GeometryProxy) -> CGFloat {
-        max(180, geo.size.height - anchor.top - anchor.bottom - 44)
+        max(200, geo.size.height - anchor.top - anchor.bottom - 24)
     }
 
-    // 主栏 52、二级面板 220、两者间距 8：宽度都是定值，整组位置可以直接算出来
-    private let barWidth: CGFloat = 52
-    private let panelWidth: CGFloat = 220
+    // 主栏两列（图标 + 文字）、二级面板最宽 220、两者间距 8
+    private let barWidth: CGFloat = 148
     private let gap: CGFloat = 8
 
-    private var groupWidth: CGFloat { page == nil ? barWidth : barWidth + gap + panelWidth }
+    /// 面板宽度跟着屏幕走：手机竖屏时整组（主栏 + 间距 + 面板）不能宽过屏幕
+    private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
+        min(220, max(150, geo.size.width - barWidth - gap - 24))
+    }
+
+    private func groupWidth(_ geo: GeometryProxy) -> CGFloat {
+        page == nil ? barWidth : barWidth + gap + panelWidth(geo)
+    }
 
     /// 整组贴着球、往屏幕里侧展开：球在右侧时整组落在球左边（主栏紧贴球，面板再往左），
     /// 球在左侧时整组落在球右边。里侧放不下（球被拖到屏幕中间）才退回另一侧，最后夹在边距内。
     private func horizOffset(_ geo: GeometryProxy) -> CGFloat {
-        let w = groupWidth
+        let w = groupWidth(geo)
         let margin: CGFloat = 8
         let gapToBall: CGFloat = 6
         // 放在球左边 / 右边时，整组的起始 x
@@ -88,9 +94,10 @@ struct OrbToolbar: View {
 
     // ── 主栏 ──
 
+    /// 所有按钮一次全摆出来，两列图标 + 文字：不再只给图标（认不出来）也不再靠滚动藏一半（看不见）
     private func bar(maxHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 if !session.viewOnly {
                     key("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
                 }
@@ -111,39 +118,54 @@ struct OrbToolbar: View {
                 }
                 key("ellipsis.circle", L.t("menu_more"), on: page == .more) { select(.more) }
 
-                Divider().overlay(Theme.stroke).padding(.vertical, 2)
+                Divider().overlay(Theme.stroke).gridCellColumns(2).padding(.vertical, 1)
 
                 // 断开留在最外面：藏进「更多」里要点两次，容易着急
-                key("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad) { actions.disconnect() }
+                key("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad, wide: true) { actions.disconnect() }
             }
-            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: barWidth)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
+        .background { GlassSurface(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: Theme.card.opacity(0.5)) }
     }
 
+    /// 一个按钮：图标在上、文字在下。文字用接近纯白的实色并带一点压暗阴影，
+    /// 远程画面再花也读得出来（之前只有 10pt 半透明灰字，糊成一片）
     private func key(_ icon: String, _ title: String, on: Bool = false, tint: Color = Theme.text,
-                     action: @escaping () -> Void) -> some View {
+                     wide: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(on ? Theme.text : tint.opacity(0.92))
-                .frame(width: 44, height: 44)
-                .background {
-                    Circle().fill(Color.white.opacity(on ? 0.16 : 0.001))
-                }
-                .overlay {
-                    if on { Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 1) }
-                }
-                .contentShape(Circle())
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(on ? Theme.text : tint)
+                    .frame(height: 20)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.9))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(Color.white.opacity(on ? 0.2 : 0.06))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color.white.opacity(on ? 0.3 : 0.1), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .gridCellColumns(wide ? 2 : 1)
     }
 
     private func select(_ p: OrbPage) {
@@ -153,14 +175,14 @@ struct OrbToolbar: View {
     // ── 二级面板 ──
 
     @ViewBuilder
-    private func secondary(maxHeight: CGFloat) -> some View {
+    private func secondary(_ geo: GeometryProxy, maxHeight: CGFloat) -> some View {
         if let p = page {
-            panel(p, maxHeight: maxHeight)
+            panel(p, width: panelWidth(geo), maxHeight: maxHeight)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: anchor.right ? .trailing : .leading)))
         }
     }
 
-    private func panel(_ p: OrbPage, maxHeight: CGFloat) -> some View {
+    private func panel(_ p: OrbPage, width: CGFloat, maxHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.sub)
@@ -186,9 +208,9 @@ struct OrbToolbar: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: panelWidth)
+        .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+        .background { GlassSurface(RoundedRectangle(cornerRadius: 22, style: .continuous), tint: Theme.card.opacity(0.5)) }
     }
 
     private func title(_ p: OrbPage) -> String {
@@ -453,16 +475,22 @@ struct OrbToolbar: View {
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(on ? Theme.text : Theme.sub)
+                    .frame(height: 20)
                 Text(title)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(on ? Theme.text : Theme.faint)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.88))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
+                    .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
             }
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(on ? 0.14 : 0.001))
+                    .fill(Color.white.opacity(on ? 0.16 : 0.05))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(on ? 0.26 : 0.08), lineWidth: 1)
             }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
@@ -477,9 +505,10 @@ struct OrbToolbar: View {
         } label: {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.subheadline).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
+                        .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
                     if let sub {
-                        Text(sub).font(.caption2).foregroundStyle(Theme.faint).lineLimit(2)
+                        Text(sub).font(.caption2).foregroundStyle(Theme.sub).lineLimit(2)
                     }
                 }
                 Spacer(minLength: 4)

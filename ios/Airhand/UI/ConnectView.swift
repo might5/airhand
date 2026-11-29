@@ -73,7 +73,8 @@ struct ConnectView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                        // 和工具栏、状态胶囊同一套液态玻璃，不再是纯色圆底
+                        .background { GlassSurface(Circle()) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L.t("tab_settings"))

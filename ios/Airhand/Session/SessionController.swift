@@ -1085,7 +1085,7 @@ final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { picked(urls) }
 }
 
-/// 可以拖动的小圆钮（松手后贴到左 / 右边），点开是菜单
+/// 可以随意拖动的小圆钮：拖到哪停在哪（不再被吸到左右边），点开是菜单
 final class FloatingMenuButton: UIView {
     var onTap: () -> Void = {}
     /// 拖完松手：浮层跟着收起（球换了位置，浮层还留在原处看着乱）
@@ -1098,7 +1098,12 @@ final class FloatingMenuButton: UIView {
         }
     }
     private let icon = UIImageView(image: UIImage(systemName: "circle.grid.2x2.fill"))
-    private var right = UserDefaults.standard.object(forKey: "menu.right") as? Bool ?? true
+    /// 横向比例：老版本只记了「在左还是在右」，第一次跑到新版本时按那个换算出位置
+    private var xFraction: CGFloat = {
+        if let x = UserDefaults.standard.object(forKey: "menu.x") as? CGFloat { return x }
+        let right = UserDefaults.standard.object(forKey: "menu.right") as? Bool ?? true
+        return right ? 0.97 : 0.03
+    }()
     private var yFraction = UserDefaults.standard.object(forKey: "menu.y") as? CGFloat ?? 0.42
     private var area: CGRect = .zero
     private var dragging = false
@@ -1141,9 +1146,11 @@ final class FloatingMenuButton: UIView {
     func layoutIn(_ a: CGRect) {
         area = a
         guard !dragging else { return }
-        let x = right ? a.maxX - Self.size - 6 : a.minX + 6
-        let y = a.minY + (a.height - Self.size) * min(max(yFraction, 0), 1)
-        frame = CGRect(x: x, y: y, width: Self.size, height: Self.size)
+        let spanX = max(a.width - Self.size, 1)
+        let spanY = max(a.height - Self.size, 1)
+        frame = CGRect(x: a.minX + spanX * min(max(xFraction, 0), 1),
+                       y: a.minY + spanY * min(max(yFraction, 0), 1),
+                       width: Self.size, height: Self.size)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1157,18 +1164,25 @@ final class FloatingMenuButton: UIView {
         let p = t.location(in: sv)
         if !dragging, hypot(p.x - center.x, p.y - center.y) < 10 { return }
         dragging = true
-        frame.origin = CGPoint(x: p.x - grab.x, y: p.y - grab.y)
+        // 拖动时就跟手，但夹在画面范围内（别被拖到屏幕外面拿不回来）
+        let spanX = max(area.width - Self.size, 0)
+        let spanY = max(area.height - Self.size, 0)
+        frame.origin = CGPoint(x: min(max(p.x - grab.x, area.minX), area.minX + spanX),
+                               y: min(max(p.y - grab.y, area.minY), area.minY + spanY))
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         UIView.animate(withDuration: 0.12) { self.transform = .identity; self.alpha = self.open ? 1 : 0.9 }
         if dragging {
-            right = center.x > area.midX
+            // 停在哪就记在哪：比例存下来，转屏 / 重进会话都还原到同一个相对位置
+            xFraction = (frame.minX - area.minX) / max(area.width - Self.size, 1)
             yFraction = (frame.minY - area.minY) / max(area.height - Self.size, 1)
-            UserDefaults.standard.set(right, forKey: "menu.right")
+            UserDefaults.standard.set(xFraction, forKey: "menu.x")
             UserDefaults.standard.set(yFraction, forKey: "menu.y")
+            // 老键继续写：退回旧版本时球还在原来那侧
+            UserDefaults.standard.set(center.x > area.midX, forKey: "menu.right")
             dragging = false
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.75, initialSpringVelocity: 0.5) { self.layoutIn(self.area) }
+            layoutIn(area)
             onDragEnd?()
         } else {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
