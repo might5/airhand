@@ -126,10 +126,10 @@ struct OrbToolbar: View {
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
     /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
     ///
-    /// 渲染与悬浮球**共用** `OrbGlassSurface`（同一段代码、同一个变体开关），差别只有染色浓度
-    /// `OrbGlass.cardTint`：大面卡片累积遮蔽比小球更实，所以略淡一档（要严格一致就把它改成 `tint`）。
+    /// 渲染与悬浮球**共用** `OrbGlassSurface`：同一段代码、同一个变体、同一个染色浓度 `OrbGlass.tint`，
+    /// 卡片不再单独调淡（之前的 `cardTint = 0.24` 已删除，避免卡片与球看着两套玻璃）。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        OrbGlassSurface(shape: shape, tint: OrbGlass.cardTint)
+        OrbGlassSurface(shape: shape)
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -678,55 +678,43 @@ struct OrbGroupHeightKey: PreferenceKey {
     }
 }
 
-/// 量卡片内容高度的 preference
-private struct OrbContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-private extension View {
-    /// 把视图自身高度抛给上层（量在背景里，不参与布局，不会撑大视图）
-    func measureOrbHeight(_ height: Binding<CGFloat>) -> some View {
-        background {
-            GeometryReader { g in
-                Color.clear.preference(key: OrbContentHeightKey.self, value: g.size.height)
-            }
-        }
-        .onPreferenceChange(OrbContentHeightKey.self) { height.wrappedValue = $0 }
-    }
-}
-
-/// 卡片内容区：内容多高卡片就多高，不再拿满可用高度把卡片撑开（竖屏时底下会空出一大截）；
-/// 只有内容确实超过 maxHeight 才受限，这时固定成 maxHeight 并在卡片里滚动。
+/// 卡片内容区：内容天然多高卡片就多高，不再拿满可用高度把卡片撑开（竖屏时底下会空出一大截）；
+/// 只有内容确实放不下 maxHeight 才受限，这时才换成卡片内滚动。
 ///
-/// 高度由内容自己量出来再回灌给 ScrollView 的 frame：量的是滚动内容的自然高度，
-/// 跟 viewport 高度无关，所以不会出现「量到的是被夹过的高度」导致的来回抖。
+/// 高度**不再靠测量**。之前用 GeometryReader + preference 量内容高度、再把结果回灌给 ScrollView 的
+/// frame，一旦那次测量拿到 0（首帧、切页、动画过程中都可能），`fitted` 就退回预算高度 `room`，
+/// 面板立刻被撑到整段预算高度、底部留出一大片空白 —— 这就是上下留白反复出现的根因。
+///
+/// 现在改用 `ViewThatFits(in: .vertical)`：先按内容自然高度试一次，放得下就直接用（高度严格等于内容高度、
+/// 顶部紧贴标题行），放不下才落到 ScrollView 分支滚动。整条路径没有任何「量不到就退回上限」的兜底。
 private struct OrbFitScroll<Content: View>: View {
     let maxHeight: CGFloat
     /// 卡片里滚动内容之外固定占掉的高度（面板标题栏），先从头寸预算里扣掉
     var overhead: CGFloat = 0
     @ViewBuilder var content: () -> Content
 
-    @State private var contentHeight: CGFloat = 0
-
     private var room: CGFloat { max(44, maxHeight - overhead) }
-    /// 量到之前先按上限给（跟旧行为一致，免得卡片先闪一帧 0 高度），量到后立刻按内容收拢
-    private var fitted: CGFloat { contentHeight <= 0 ? room : min(contentHeight, room) }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            content().measureOrbHeight($contentHeight)
+        ViewThatFits(in: .vertical) {
+            // ①理想分支：内容多高就是多高，上下都不留空
+            content()
+
+            // ②退路：内容超过预算高度时才用它，高度固定成预算并在卡片里滚动
+            ScrollView(.vertical, showsIndicators: false) {
+                content()
+            }
+            // 浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是会按安全区给自己算一份 content
+            // inset —— 顶部凭空多出约一行半、底部多半行。这里把滚动内容边距按竖直方向清零，
+            // 内容才真正顶着标题行 / 卡片底边。
+            .contentMargins(.vertical, 0, for: .scrollContent)
+            .defaultScrollAnchor(.top)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: room)
         }
-        // 留白的真凶：浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是按安全区给自己算了一份
-        // content inset —— 顶部凭空多出约一行半、底部多半行，看着像内容没贴上去。
-        // 这里把滚动内容边距按竖直方向清零（覆盖系统自动 inset），内容才真正顶着标题行 / 卡片底边。
-        .contentMargins(.vertical, 0, for: .scrollContent)
-        .defaultScrollAnchor(.top)
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: fitted)
-        .animation(.snappy(duration: 0.24, extraBounce: 0), value: fitted)
+        // 硬上限：给 ViewThatFits 的提议高度正好是可用预算，超预算它才会选上面那个滚动分支
+        .frame(maxHeight: room)
+        .animation(.snappy(duration: 0.24, extraBounce: 0), value: room)
     }
 }
 
