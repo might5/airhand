@@ -165,7 +165,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var orbHost: UIHostingController<OrbToolbar>?
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
-    private var navHost: UIHostingController<NavKeysBar>?
     private var accessory: UIHostingController<KeyBar>!
 
     private var zoom: CGFloat = 1
@@ -370,10 +369,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.videoSize
         _ = session.mouseLock
         _ = session.hello
-        _ = app.settings.navKeys
         updateMode()
         updateOrientation()
-        updateNavBar()
         updateOverlay()
         view.setNeedsLayout()
         if session.phase != .live {
@@ -410,18 +407,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let bannerSize = bannerHost.view.intrinsicContentSize
         let w = min(b.width - 32, max(bannerSize.width, 10))
         bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: view.safeAreaInsets.top + 8, width: w, height: max(bannerSize.height, 0))
-        if let nav = navHost {
-            let h: CGFloat = 52 + view.safeAreaInsets.bottom
-            nav.view.frame = CGRect(x: 0, y: b.height - h - keyboardHeight, width: b.width, height: h)
-        }
         layoutVideo()
     }
 
-    /// 画面能用的区域：去掉键盘和导航键
+    /// 画面能用的区域：去掉键盘
     private func availableRect() -> CGRect {
         var r = view.bounds
         r.size.height -= keyboardHeight
-        if let nav = navHost, !nav.view.isHidden { r.size.height -= 52 + (keyboardHeight > 0 ? 0 : view.safeAreaInsets.bottom) }
         return r
     }
 
@@ -512,28 +504,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         updateMode()
     }
 
-    private func updateNavBar() {
-        let show = session.os.isPhone && session.os != .ios && app.settings.navKeys
-            && (session.hello?.actions.contains(.back) ?? false)
-        if show, navHost == nil {
-            let h = UIHostingController(rootView: NavKeysBar(action: { [weak self] a in
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                self?.session.system(a)
-            }))
-            h.view.backgroundColor = .clear
-            addChild(h)
-            view.addSubview(h.view)
-            h.didMove(toParent: self)
-            navHost = h
-            view.bringSubviewToFront(menuButton)
-            view.bringSubviewToFront(overlayHost.view)
-        } else if !show, let h = navHost {
-            h.willMove(toParent: nil)
-            h.view.removeFromSuperview()
-            h.removeFromParent()
-            navHost = nil
-        }
-    }
 
     // ───────────────────────────── 光标 ─────────────────────────────
 

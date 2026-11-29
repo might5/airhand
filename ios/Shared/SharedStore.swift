@@ -73,7 +73,6 @@ struct AppSettings: Codable, Equatable {
     var touchMode: String = "auto"
     var audio: Bool = true
     var avSync: Bool = false
-    var navKeys: Bool = true
     var localCursor: Bool = true
     var tipsShown: Bool = false
 
@@ -93,7 +92,6 @@ struct AppSettings: Codable, Equatable {
         touchMode = (try? c.decode(String.self, forKey: .touchMode)) ?? d.touchMode
         audio = (try? c.decode(Bool.self, forKey: .audio)) ?? d.audio
         avSync = (try? c.decode(Bool.self, forKey: .avSync)) ?? d.avSync
-        navKeys = (try? c.decode(Bool.self, forKey: .navKeys)) ?? d.navKeys
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
     }

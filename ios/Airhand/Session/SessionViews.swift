@@ -112,34 +112,6 @@ struct SessionBanner: View {
     }
 }
 
-/// 控制手机时画面下方的返回 / 主页 / 最近任务
-struct NavKeysBar: View {
-    let action: (SystemAction) -> Void
-
-    var body: some View {
-        HStack {
-            Spacer()
-            key("arrowtriangle.backward.fill", .back)
-            Spacer()
-            key("circle", .home)
-            Spacer()
-            key("square", .recents)
-            Spacer()
-        }
-        .frame(height: 52)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black)
-    }
-
-    private func key(_ icon: String, _ a: SystemAction) -> some View {
-        Button { action(a) } label: {
-            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
-                .frame(width: 64, height: 44).contentShape(Rectangle())
-        }
-        .accessibilityLabel(L.t("action_\(a.rawValue)"))
-    }
-}
-
 /// 软键盘上面的一排特殊键：Esc、Tab、Ctrl、Alt、Shift、Win（Mac 上是 ⌘）、方向键、Home / End、PgUp / PgDn、Del、F1–F12
 struct KeyBar: View {
     let state: KeyboardState

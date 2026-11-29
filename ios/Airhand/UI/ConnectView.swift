@@ -49,12 +49,12 @@ struct ConnectView: View {
         }
     }
 
+    /// 和桌面端 .app 同一套底色：深蓝灰 #171b26 打底，顶部一道极淡的中性白光，不带彩色
     private var background: some View {
         ZStack(alignment: .top) {
-            Theme.bg.ignoresSafeArea()
-            RadialGradient(colors: [Theme.c1.opacity(0.35), .clear], center: .topLeading, startRadius: 0, endRadius: 420)
-                .ignoresSafeArea()
-            RadialGradient(colors: [Theme.c3.opacity(0.16), .clear], center: .topTrailing, startRadius: 0, endRadius: 360)
+            Theme.homeBg.ignoresSafeArea()
+            RadialGradient(colors: [Color.white.opacity(0.04), .clear],
+                           center: UnitPoint(x: 0.5, y: -0.02), startRadius: 0, endRadius: 420)
                 .ignoresSafeArea()
         }
     }
@@ -66,7 +66,18 @@ struct ConnectView: View {
                 Text("Airhand").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
             }
             Spacer()
-            ServerPill(app: app)
+            HStack(spacing: 10) {
+                ServerPill(app: app)
+                Button { app.showSettings = true } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L.t("tab_settings"))
+            }
         }
         .padding(.top, 12)
     }
@@ -76,7 +87,7 @@ struct ConnectView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label(L.t("setup_server_title"), systemImage: "server.rack").font(.headline).foregroundStyle(Theme.text)
                 Text(L.t("setup_server_body")).font(.subheadline).foregroundStyle(Theme.sub)
-                Button(L.t("go_settings")) { app.tab = .settings }.buttonStyle(SecondaryButtonStyle(tint: Theme.c3))
+                Button(L.t("go_settings")) { app.showSettings = true }.buttonStyle(SecondaryButtonStyle(tint: Theme.c3))
             }
         }
     }

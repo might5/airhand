@@ -35,9 +35,8 @@ final class AppModel {
     /// 广播扩展的实时状态
     var hostLive: HostLive?
     var toast: Toast?
-    var tab: Tab = .connect
-
-    enum Tab: Hashable { case connect, share, settings }
+    /// 首页右上角齿轮打开的设置页
+    var showSettings = false
 
     struct PairingRequest: Identifiable {
         var code: String

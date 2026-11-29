@@ -3,6 +3,7 @@ import SwiftUI
 /// 设置：服务器、本机、远程控制的默认值、数据、关于
 struct SettingsView: View {
     @Bindable var app: AppModel
+    @Environment(\.dismiss) private var dismiss
     @State private var server = ""
     @State private var fingerprint = ""
     @State private var name = ""
@@ -105,7 +106,6 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $app.settings.audio) { labeled("play_audio", "play_audio_desc") }
                     Toggle(isOn: $app.settings.avSync) { labeled("av_sync", "av_sync_desc") }
-                    Toggle(isOn: $app.settings.navKeys) { labeled("nav_keys", "nav_keys_desc") }
                     Toggle(isOn: $app.settings.localCursor) { labeled("local_cursor", "local_cursor_desc") }
                     Button(L.t("show_tips")) { showTips = true }
                 }
@@ -131,6 +131,11 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle(L.t("tab_settings"))
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L.t("done")) { dismiss() }
+                }
+            }
         }
         .onAppear(perform: load)
         .confirmationDialog(L.t("share_new_code_title"), isPresented: $confirmNewCode, titleVisibility: .visible) {

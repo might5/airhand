@@ -10,6 +10,8 @@ enum Theme {
     static let warn = Color(hex: 0xF5B84A)
     static let bad = Color(hex: 0xFF5D6C)
     static let bg = Color(hex: 0x0B0D14)
+    /// 首页底色：和桌面端 styles.css 的 --bg 一致（#171b26，深蓝灰）
+    static let homeBg = Color(hex: 0x171B26)
     static let card = Color(hex: 0x151925)
     static let cardHi = Color(hex: 0x1D2231)
     static let stroke = Color.white.opacity(0.07)

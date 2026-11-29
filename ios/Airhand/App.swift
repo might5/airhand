@@ -61,37 +61,30 @@ struct RootView: View {
     @Bindable var app: AppModel
 
     var body: some View {
-        TabView(selection: $app.tab) {
-            ConnectView(app: app)
-                .tabItem { Label(L.t("tab_connect"), systemImage: "display") }
-                .tag(AppModel.Tab.connect)
-            ShareView(app: app)
-                .tabItem { Label(L.t("tab_share"), systemImage: "dot.radiowaves.left.and.right") }
-                .tag(AppModel.Tab.share)
-            SettingsView(app: app)
-                .tabItem { Label(L.t("tab_settings"), systemImage: "gearshape") }
-                .tag(AppModel.Tab.settings)
-        }
-        .toasts(app)
-        .onOpenURL { url in app.open(url) }
-        #if DEBUG
-        .task {
-            // 开发用：xcrun simctl launch <模拟器> app.airhand.ios -AirhandConnect 123456 [-AirhandPairing 654321]
-            switch UserDefaults.standard.string(forKey: "AirhandTab") {
-            case "share": app.tab = .share
-            case "settings": app.tab = .settings
-            default: break
+        // 没有底部 Tab 栏：首页就是远程，设置从右上角齿轮进
+        ConnectView(app: app)
+            .toasts(app)
+            .onOpenURL { url in app.open(url) }
+            #if DEBUG
+            .task {
+                // 开发用：xcrun simctl launch <模拟器> app.airhand.ios -AirhandConnect 123456 [-AirhandPairing 654321]
+                switch UserDefaults.standard.string(forKey: "AirhandTab") {
+                case "settings": app.showSettings = true
+                default: break
+                }
+                if UserDefaults.standard.bool(forKey: "AirhandHostSelfTest") { DebugHost.start() }
+                if let code = UserDefaults.standard.string(forKey: "AirhandConnect") {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    app.connect(code: code, pairing: UserDefaults.standard.string(forKey: "AirhandPairing"))
+                }
             }
-            if UserDefaults.standard.bool(forKey: "AirhandHostSelfTest") { DebugHost.start() }
-            if let code = UserDefaults.standard.string(forKey: "AirhandConnect") {
-                try? await Task.sleep(for: .seconds(1.5))
-                app.connect(code: code, pairing: UserDefaults.standard.string(forKey: "AirhandPairing"))
+            #endif
+            .sheet(isPresented: $app.showSettings) {
+                SettingsView(app: app)
             }
-        }
-        #endif
-        .sheet(item: $app.pairingFor) { req in
-            PairingSheet(app: app, request: req)
-                .presentationDetents([.medium, .large])
-        }
+            .sheet(item: $app.pairingFor) { req in
+                PairingSheet(app: app, request: req)
+                    .presentationDetents([.medium, .large])
+            }
     }
 }
