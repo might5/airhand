@@ -27,15 +27,7 @@ struct OrbToolbar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                HStack(alignment: .center, spacing: gap) {
-                    if anchor.right {
-                        secondary(geo, maxHeight: limit(geo))
-                        bar(maxHeight: limit(geo))
-                    } else {
-                        bar(maxHeight: limit(geo))
-                        secondary(geo, maxHeight: limit(geo))
-                    }
-                }
+                group(geo)
                 // 量一下整组实际高度：只有知道多高，才能把它整体挪进屏幕里
                 .background {
                     GeometryReader { g in
@@ -44,7 +36,7 @@ struct OrbToolbar: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onPreferenceChange(OrbGroupHeightKey.self) { groupHeight = $0 }
-                .offset(x: horizOffset(geo), y: vertOffset(geo, h: groupHeight))
+                .offset(x: xOffset(geo), y: yOffset(geo))
             }
         }
         .ignoresSafeArea()
@@ -53,7 +45,7 @@ struct OrbToolbar: View {
         .animation(.easeOut(duration: 0.16), value: anchor.right)
     }
 
-    /// 面板最多能有多高：整组（主栏 / 面板里更高的那个）不能高过屏幕可用区
+    /// 屏幕可用高度（扣掉上下安全区与边距）
     private func limit(_ geo: GeometryProxy) -> CGFloat {
         max(180, geo.size.height - anchor.top - anchor.bottom - 16)
     }
@@ -63,25 +55,83 @@ struct OrbToolbar: View {
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
 
+    /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
+    /// 改成上下弹——竖向空间长得多
+    private func stacked(_ geo: GeometryProxy) -> Bool {
+        geo.size.width < 640 && geo.size.height > geo.size.width
+    }
+
     /// 面板宽度跟着屏幕走：整组（主栏 + 间距 + 面板）连同两侧边距一定要塞进屏幕
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
+        if stacked(geo) {
+            return min(220, max(150, geo.size.width - margin * 2 - 24))
+        }
         let room = geo.size.width - barWidth - gap - margin * 2
         return min(220, max(130, room))
     }
 
-    private func groupWidth(_ geo: GeometryProxy) -> CGFloat {
-        page == nil ? barWidth : barWidth + gap + panelWidth(geo)
+    /// 上下弹时主栏和面板同宽、左边缘对齐才好看
+    private func columnWidth(_ geo: GeometryProxy) -> CGFloat {
+        max(barWidth, page == nil ? barWidth : panelWidth(geo))
     }
 
-    /// 整组贴着球、往屏幕里侧展开：球在右侧时整组落在球左边（主栏紧贴球，面板再往左），
-    /// 球在左侧时整组落在球右边。里侧放不下（球被拖到屏幕中间）才退回另一侧，
-    /// 最后无论如何都夹在 [margin, 屏宽-margin] 里——球贴到屏幕边缘也不会把面板顶出去。
-    private func horizOffset(_ geo: GeometryProxy) -> CGFloat {
+    private func groupWidth(_ geo: GeometryProxy) -> CGFloat {
+        if stacked(geo) { return columnWidth(geo) }
+        return page == nil ? barWidth : barWidth + gap + panelWidth(geo)
+    }
+
+    /// 上下弹时到底能有多高：球上方或下方能让出来的那段空间（留一点余量给球本身）
+    private func stackedRoom(_ geo: GeometryProxy) -> CGFloat {
+        let above = anchor.y - anchor.radius - 6 - (anchor.top + margin)
+        let below = (geo.size.height - anchor.bottom - margin) - (anchor.y + anchor.radius + 6)
+        let room = anchor.y > geo.size.height / 2 ? above : below
+        return max(280, min(room, limit(geo)))
+    }
+
+    /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
+    /// 上下弹只占一列宽度，怎么拖都不会被球压住。
+    @ViewBuilder
+    private func group(_ geo: GeometryProxy) -> some View {
+        if stacked(geo) {
+            let w = columnWidth(geo)
+            let room = stackedRoom(geo) - gap
+            VStack(spacing: gap) {
+                if anchor.y > geo.size.height / 2 {
+                    secondary(geo, width: w, maxHeight: room * 0.40)
+                    bar(width: w, maxHeight: room * 0.54)
+                } else {
+                    bar(width: w, maxHeight: room * 0.54)
+                    secondary(geo, width: w, maxHeight: room * 0.40)
+                }
+            }
+        } else {
+            HStack(alignment: .center, spacing: gap) {
+                if anchor.right {
+                    secondary(geo, width: panelWidth(geo), maxHeight: limit(geo))
+                    bar(width: barWidth, maxHeight: limit(geo))
+                } else {
+                    bar(width: barWidth, maxHeight: limit(geo))
+                    secondary(geo, width: panelWidth(geo), maxHeight: limit(geo))
+                }
+            }
+        }
+    }
+
+    /// 水平位置：上下弹时以球心为中心夹进屏幕；并排时贴着球往屏幕里侧展开
+    /// （球在右侧整组落球左边，球在左侧落球右边，里侧放不下才退回另一侧），
+    /// 最后无论如何都夹在 [margin, 屏宽-margin] 里
+    private func xOffset(_ geo: GeometryProxy) -> CGFloat {
         let w = min(groupWidth(geo), geo.size.width - margin * 2)
+        let maxLeft = max(margin, geo.size.width - w - margin)
+
+        if stacked(geo) {
+            let left = min(max(anchor.x - w / 2, margin), maxLeft)
+            return left + w / 2 - geo.size.width / 2
+        }
+
         let gapToBall: CGFloat = 6
         let atLeft = anchor.x - anchor.radius - gapToBall - w
         let atRight = anchor.x + anchor.radius + gapToBall
-        let maxLeft = geo.size.width - w - margin
 
         let fitsLeft = atLeft >= margin && atLeft <= maxLeft
         let fitsRight = atRight >= margin && atRight <= maxLeft
@@ -92,15 +142,26 @@ struct OrbToolbar: View {
         } else {
             x = fitsRight ? atRight : (fitsLeft ? atLeft : atRight)
         }
-        return min(max(x, margin), max(margin, maxLeft)) + w / 2 - geo.size.width / 2
+        return min(max(x, margin), maxLeft) + w / 2 - geo.size.width / 2
     }
 
-    /// 让整组贴着球心垂直居中；一旦会顶出上 / 下安全区，就整体往里挪，
-    /// 保证菜单完整落在屏幕里（球拖到最上 / 最下也不会被裁）
-    private func vertOffset(_ geo: GeometryProxy, h: CGFloat) -> CGFloat {
+    /// 垂直位置：上下弹时整块贴在球的上方 / 下方，跟球彻底错开；
+    /// 并排时贴着球心居中，会顶出上下安全区就整体往里挪
+    private func yOffset(_ geo: GeometryProxy) -> CGFloat {
+        let h = groupHeight
         let top = anchor.top + margin
         let bottom = geo.size.height - anchor.bottom - margin
         let half = h > 0 ? h / 2 : 0
+
+        if stacked(geo) {
+            if anchor.y > geo.size.height / 2 {
+                let want = anchor.y - anchor.radius - 6 - half   // 底边贴着球的上沿
+                return max(top + half, want) - geo.size.height / 2
+            }
+            let want = anchor.y + anchor.radius + 6 + half       // 顶边贴着球的下沿
+            return min(bottom - half, want) - geo.size.height / 2
+        }
+
         let lo = top + half
         let hi = bottom - half
         let y = lo <= hi ? min(max(anchor.y, lo), hi) : top + half
@@ -110,7 +171,7 @@ struct OrbToolbar: View {
     // ── 主栏 ──
 
     /// 所有按钮一次全摆出来：单列、图标在左文字在右，认得出、也不用滚
-    private func bar(maxHeight: CGFloat) -> some View {
+    private func bar(width: CGFloat, maxHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 4) {
                 if !session.viewOnly {
@@ -141,7 +202,7 @@ struct OrbToolbar: View {
             .padding(6)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: barWidth)
+        .frame(width: width)
         .frame(maxHeight: maxHeight)
         .background { GlassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous), tint: Theme.card.opacity(0.5)) }
     }
@@ -189,10 +250,12 @@ struct OrbToolbar: View {
     // ── 二级面板 ──
 
     @ViewBuilder
-    private func secondary(_ geo: GeometryProxy, maxHeight: CGFloat) -> some View {
+    private func secondary(_ geo: GeometryProxy, width: CGFloat, maxHeight: CGFloat) -> some View {
         if let p = page {
-            panel(p, width: panelWidth(geo), maxHeight: maxHeight)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: anchor.right ? .trailing : .leading)))
+            panel(p, width: width, maxHeight: maxHeight)
+                .transition(.opacity.combined(with: .scale(scale: 0.96,
+                                                           anchor: stacked(geo) ? (anchor.y > geo.size.height / 2 ? .bottom : .top)
+                                                                                : (anchor.right ? .trailing : .leading))))
         }
     }
 
