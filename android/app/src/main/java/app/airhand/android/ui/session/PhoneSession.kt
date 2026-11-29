@@ -346,7 +346,7 @@ fun PhoneSession(
                 val panelW = minOf(maxWidth * 0.86f, 360.dp)
                 val panelMaxH = maxHeight * 0.72f
                 val ball = 48.dp
-                val ballY = (orbFy * (maxHeight - ball)).coerceIn(0.dp, (maxHeight - ball).coerceAtLeast(0.dp))
+                val ballY = ((maxHeight - ball) * orbFy).coerceIn(0.dp, (maxHeight - ball).coerceAtLeast(0.dp))
                 // 面板跟着球的中心上下走，但不许顶出安全区
                 val room = (maxHeight - panelMaxH) / 2
                 val dy = (ballY + ball / 2 - maxHeight / 2).coerceIn(-room, room)
