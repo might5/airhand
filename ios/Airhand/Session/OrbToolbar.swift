@@ -333,10 +333,9 @@ struct OrbToolbar: View {
             }
         }
         .frame(width: width)
-        // 只按内容收拢：卡片高度 = 标题行 + 内容高度（内容超高时由 `OrbFitScroll` 的预算封顶）。
-        // `alignment: .top` 是把「卡片比内容高」这种情形彻底掐死 —— 多出来的高度只会落在底部，
-        // 顶部永远紧贴标题行，不会再把内容往下推出一块空白。
-        .frame(maxHeight: maxHeight, alignment: .top)
+        // 高度只由内容决定，这里**不能再挂 `.frame(maxHeight:)`**：弹性 frame 会把自身高度
+        // 撑到提议给它的大小（横屏时父级 HStack 提议的就是整屏高度），于是卡片高度 = 可用高度、
+        // 内容被顶到上部、底下留一大片空白。预算封顶只放在 `OrbFitScroll` 里做（内容真超高才封顶滚动）。
         .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
 
@@ -680,48 +679,83 @@ struct OrbGroupHeightKey: PreferenceKey {
     }
 }
 
-/// 卡片内容区：内容天然多高卡片就多高，不再拿满可用高度把卡片撑开（竖屏时底下会空出一大截）；
-/// 只有内容确实放不下 maxHeight 才受限，这时才换成卡片内滚动。
+/// 卡片内容区：高度 = min(内容自然高度 h, 预算 room)。h ≤ room 就是内容高度（顶部紧贴标题行、不留白）；
+/// h > room 才封顶成 room 并换成卡片内滚动 —— 「内容超高必须能滚」和「不留白」两件事同时成立。
 ///
-/// 高度**不再靠测量**。之前用 GeometryReader + preference 量内容高度、再把结果回灌给 ScrollView 的
-/// frame，一旦那次测量拿到 0（首帧、切页、动画过程中都可能），`fitted` 就退回预算高度 `room`，
-/// 面板立刻被撑到整段预算高度、底部留出一大片空白 —— 这就是上下留白反复出现的根因。
+/// 为什么不用 `ViewThatFits`：它判断「放不放得下」用的是**父级提议的高度**，横屏走并排分支时提议就是整屏，
+/// 主栏 20 项这种必然超预算的内容在它眼里「放得下」，于是选自然高度分支 —— 卡片伸出屏幕还不能滚。
 ///
-/// 现在改用 `ViewThatFits(in: .vertical)`：先按内容自然高度试一次，放得下就直接用（高度严格等于内容高度、
-/// 顶部紧贴标题行），放不下才落到 ScrollView 分支滚动。整条路径没有任何「量不到就退回上限」的兜底。
+/// 也不用任何 `.frame(maxHeight:)` 弹性上限：弹性 frame 的自身高度取「提议值（超上限才截断）」，
+/// 不会缩到内容高度，正是反复出现的「卡片=可用高度、内容贴顶、下方大片空白」的根因。
+///
+/// 所以高度显式定：先在 background 里放一份 `hidden()` 的内容副本量出自然高度 h
+/// （副本用 `fixedSize` 钉住竖直理想高度、宽度与真实内容一致，且作为 background 完全不参与布局），
+/// 拿到 h 之后：
+/// - h ≤ room：内容按自然高度铺开（`frame(height: h)` 定值，不是弹性上限）；
+/// - h > room：`ScrollView` + `frame(height: room)`，顶部对齐、可滚动。
+/// 首帧还没量到 h 时先按内容自然高度渲染（宁可一帧略微溢出，也不退回 `room` 留白）。
 private struct OrbFitScroll<Content: View>: View {
     let maxHeight: CGFloat
     /// 卡片里滚动内容之外固定占掉的高度（面板标题栏），先从头寸预算里扣掉
     var overhead: CGFloat = 0
     @ViewBuilder var content: () -> Content
 
+    /// 量到的内容自然高度；0 表示还没量到（首帧 / 内容刚好为空）
+    @State private var natural: CGFloat = 0
+
     private var room: CGFloat { max(44, maxHeight - overhead) }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            // ①理想分支：内容多高就是多高，上下都不留空。
-            // `fixedSize` 钉住竖直理想高度，别让 ViewThatFits 在提议高度很大时把内容摊开。
+        Group {
+            if natural > room {
+                // h > room：封顶成 room，并在卡片里滚动（内容超高必须能滚）
+                ScrollView(.vertical, showsIndicators: false) {
+                    content()
+                }
+                // 浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是会自己按安全区再避让一次，
+                // 滚动内容顶部凭空多出约一行半（面板顶部那块说不清来历的空白）。
+                // contentMargins 只清内容边距、清不掉这层安全区，所以让 ScrollView 自己也忽略安全区，
+                // 再由下面的 `.frame(height:)` 把高度钉回预算 —— 顺序不能换，先忽略再钉高。
+                .contentMargins(.vertical, 0, for: .scrollContent)
+                .defaultScrollAnchor(.top)
+                .scrollBounceBehavior(.basedOnSize)
+                .ignoresSafeArea(.container, edges: .vertical)
+                .frame(height: room, alignment: .top)
+            } else {
+                // h ≤ room（含首帧还没量到）：内容多高就多高，上下都不留空。
+                content()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(height: natural > 0 ? natural : nil, alignment: .top)
+            }
+        }
+        // 高度探针：隐藏的内容副本，只用来量自然高度，作为 background 不参与上面的布局。
+        // 副本比可见内容高（内容超高时）也绝不能挡点击、不能被读屏念第二遍，所以关掉命中测试与无障碍。
+        .background(alignment: .top) {
             content()
                 .fixedSize(horizontal: false, vertical: true)
-
-            // ②退路：内容超过预算高度时才用它，高度固定成预算并在卡片里滚动
-            ScrollView(.vertical, showsIndicators: false) {
-                content()
-            }
-            // 浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是会自己按安全区再避让一次，
-            // 滚动内容顶部凭空多出约一行半（就是面板顶部那块说不清来历的空白）。
-            // contentMargins 只清内容边距、清不掉这层安全区，所以这里让 ScrollView 自己也忽略安全区，
-            // 再由下面的 `.frame(height:)` 把高度钉回预算 —— 顺序不能换，先忽略再钉高。
-            .contentMargins(.vertical, 0, for: .scrollContent)
-            .defaultScrollAnchor(.top)
-            .scrollBounceBehavior(.basedOnSize)
-            .ignoresSafeArea(.container, edges: .vertical)
-            .frame(height: room, alignment: .top)
+                .hidden()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .background {
+                    GeometryReader { g in
+                        Color.clear.preference(key: OrbContentHeightKey.self, value: g.size.height)
+                    }
+                }
         }
-        // 硬上限：给 ViewThatFits 的提议高度正好是可用预算，超预算它才会选上面那个滚动分支。
-        // `alignment: .top` 兜住任何「分支尺寸小于提议」的情形：多出来的高度只能落在底部，绝不把内容往下推。
-        .frame(maxHeight: room, alignment: .top)
+        .onPreferenceChange(OrbContentHeightKey.self) { h in
+            // 内容高度变化（切页、「更多」展开）时跟着走；同值不写回，避免布局来回抖动
+            if h > 0, abs(h - natural) > 0.5 { natural = h }
+        }
         .animation(.snappy(duration: 0.24, extraBounce: 0), value: room)
+        .animation(.snappy(duration: 0.24, extraBounce: 0), value: natural)
+    }
+}
+
+/// `OrbFitScroll` 量内容自然高度用的 preference（隐藏副本把自己高度往上抛）
+private struct OrbContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }
 
