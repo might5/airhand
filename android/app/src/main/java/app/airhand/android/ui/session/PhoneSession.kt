@@ -760,6 +760,7 @@ private fun MainMenu(
     val video by session.videoSize.collectAsState()
     val encoder by session.encoder.collectAsState()
     val audioOn by session.audioOn.collectAsState()
+    val mouseLock by session.mouseLock.collectAsState()
     val hostOs by session.hostOs.collectAsState()
     val safety by session.safety.collectAsState()
 
@@ -796,7 +797,7 @@ private fun MainMenu(
         }
         IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
     }
-    // 4 个最高频单步快捷动作：竖着的列表行，图标只上色、没有圆形底色块
+    // 组一：最高频的单步动作 + 当前画面设置，图标只上色、没有圆形底色块
     MenuListRow(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), onClick = onKeyboard)
     MenuListRow(
         if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
@@ -808,18 +809,24 @@ private fun MainMenu(
         stringResource(if (landscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
         onClick = onRotate,
     )
-    MenuListRow(Icons.Outlined.LinkOff, stringResource(R.string.disconnect), danger = true, onClick = onDisconnect)
+    MenuListRow(Icons.Outlined.HighQuality, stringResource(R.string.cat_video), chevron = true) { onPage(Page.VIDEO) }
 
     MenuDivider()
 
-    // 6 个一级分类全部收进「更多」二级页，主菜单固定 4 个快捷动作 + 这 1 行；
-    // 右边箭头表示还会再弹一层，以后新增细分项只长长的那页
+    // 组二：还要再弹一层的二级页，右边箭头表示后面还有内容
+    MenuListRow(Icons.Outlined.Mouse, stringResource(R.string.cat_mouse_touch), active = mouseLock, chevron = true) { onPage(Page.MOUSE_TOUCH) }
+    MenuListRow(Icons.Outlined.KeyboardCommandKey, stringResource(R.string.cat_keyboard), chevron = true) { onPage(Page.KEYBOARD) }
     MenuListRow(Icons.Outlined.MoreHoriz, stringResource(R.string.menu_more), chevron = true) { onPage(Page.MORE) }
+
+    MenuDivider()
+
+    // 组三：断开留在最外面：藏进「更多」里要点两次，容易着急
+    MenuListRow(Icons.Outlined.LinkOff, stringResource(R.string.disconnect), danger = true, onClick = onDisconnect)
 }
 
 /**
- * 「更多」二级页：视频 / 音频 / 鼠标触控 / 键盘 / 屏幕按键 / 手势说明，顺序和图标与原来主菜单里的 6 行完全一致。
- * 这一页只是把入口搬了个地方，各分类页自身内容与以往一模一样，返回时退回这里而不是直接回主菜单
+ * 「更多」二级页：只留提不到主栏的三项——音频 / 屏幕按键 / 手势说明（与 iOS 端 more 面板同一套顺序）。
+ * 视频与画面、鼠标与触控、键盘与输入已经提到主栏第二组，各分类页内容与返回逻辑不变
  */
 @Composable
 private fun MoreMenu(
@@ -829,13 +836,8 @@ private fun MoreMenu(
 ) {
     val audioOn by session.audioOn.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
-    val mouseLock by session.mouseLock.collectAsState()
-    val privacy by session.privacyState.collectAsState()
 
-    MenuListRow(Icons.Outlined.HighQuality, stringResource(R.string.cat_video), active = privacy?.active == true, chevron = true) { onPage(Page.VIDEO) }
     MenuListRow(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.cat_audio), active = avSyncOn && audioOn, chevron = true) { onPage(Page.AUDIO) }
-    MenuListRow(Icons.Outlined.Mouse, stringResource(R.string.cat_mouse_touch), active = mouseLock, chevron = true) { onPage(Page.MOUSE_TOUCH) }
-    MenuListRow(Icons.Outlined.KeyboardCommandKey, stringResource(R.string.cat_keyboard), chevron = true) { onPage(Page.KEYBOARD) }
     MenuListRow(Icons.Outlined.SportsEsports, stringResource(R.string.cat_on_screen_keys), active = gameOn, chevron = true) { onPage(Page.ON_SCREEN_KEYS) }
     MenuListRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.menu_help), chevron = true) { onPage(Page.HELP) }
 }
@@ -915,7 +917,7 @@ private fun MenuListRow(
                 Icons.Outlined.ChevronRight,
                 null,
                 tint = c.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
         }
     }
@@ -925,7 +927,7 @@ private fun MenuListRow(
 @Composable
 private fun MenuDivider() {
     HorizontalDivider(
-        modifier = Modifier.padding(start = 56.dp, end = 18.dp),
+        modifier = Modifier.padding(start = 54.dp, end = 18.dp),
         thickness = 0.5.dp,
         color = Color.White.copy(alpha = 0.08f),
     )

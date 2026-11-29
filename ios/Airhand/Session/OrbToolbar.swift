@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 悬浮球旁的操作层：主栏是 iOS 家庭 App 长按控件那种两列方格，点开某格在里侧弹出二级面板。
+/// 悬浮球旁的操作层：主栏是 iOS 家庭 App 长按控件弹出的那种整块圆角卡片 + 纵向列表行，
+/// 点开某一行在里侧 / 上下弹出二级面板。
 ///
 /// 和桌面版专注模式的悬浮球同一套交互：点球叫出 / 收起，拖球时收起，点画面空白处收起。
 /// 原来那张整页弹出的菜单（`SessionMenu`）不再使用，功能和子页面都收进这里。
@@ -14,6 +15,8 @@ struct OrbToolbar: View {
     @State private var page: OrbPage?
     /// 量出来的整组高度：用来把它整体夹进屏幕
     @State private var groupHeight: CGFloat = 0
+    /// 玻璃形变用的命名空间：主栏与二级面板同处一个容器，切换页面时玻璃才按 Liquid Glass 规则长出来
+    @Namespace private var glass
 
     @Environment(\.verticalSizeClass) private var vSize
 
@@ -27,7 +30,7 @@ struct OrbToolbar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                group(geo)
+                grouped(geo)
                 // 量一下整组实际高度：只有知道多高，才能把它整体挪进屏幕里
                 .background {
                     GeometryReader { g in
@@ -41,7 +44,7 @@ struct OrbToolbar: View {
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
-        .animation(.easeOut(duration: 0.16), value: page)
+        .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: page)
         .animation(.easeOut(duration: 0.16), value: anchor.right)
     }
 
@@ -50,8 +53,8 @@ struct OrbToolbar: View {
         max(180, geo.size.height - anchor.top - anchor.bottom - 16)
     }
 
-    // 主栏两列控件网格（方形格子）、二级面板最宽 292、两者间距 8
-    private let barWidth: CGFloat = 190
+    // 主栏一列列表行、二级面板最宽 292、两者间距 8
+    private let barWidth: CGFloat = 212
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
 
@@ -86,6 +89,38 @@ struct OrbToolbar: View {
         let below = (geo.size.height - anchor.bottom - margin) - (anchor.y + anchor.radius + 6)
         let room = anchor.y > geo.size.height / 2 ? above : below
         return max(280, min(room, limit(geo)))
+    }
+
+    /// 整组外面那层玻璃容器：iOS 26 上让主栏与二级面板两块玻璃互相融合（间距就是两者之间的 gap），
+    /// 老系统 / 老编译器没有这个 API，原样输出，布局与动画都由 group(_:) 自己决定
+    @ViewBuilder
+    private func grouped(_ geo: GeometryProxy) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: gap) { group(geo) }
+            } else {
+                group(geo)
+            }
+        #else
+            group(geo)
+        #endif
+    }
+
+    /// 卡片背景玻璃：iOS 26 上染色从 0.5 压到 0.18，远程画面能透出来，玻璃感由系统层负责；
+    /// 并挂上形变标识（主栏固定 "bar"，二级面板用页名），开合与切页时两块玻璃才会连成一片地变形。
+    /// 老系统没有可融合的玻璃，继续用 0.5 的染色托住文字可读性
+    @ViewBuilder
+    private func card<S: InsettableShape>(_ shape: S, id: String) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassSurface(shape, tint: Theme.card.opacity(0.18))
+                    .glassEffectID(id, in: glass)
+            } else {
+                GlassSurface(shape, tint: Theme.card.opacity(0.5))
+            }
+        #else
+            GlassSurface(shape, tint: Theme.card.opacity(0.5))
+        #endif
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -170,44 +205,56 @@ struct OrbToolbar: View {
 
     // ── 主栏 ──
 
-    /// 主栏：iOS 家庭 App 长按控件弹出的那种网格——两列方格，常按项直接摆在面上，
-    /// 开着的格子高亮；分类页收进「更多」，不再一列长条排到底
+    /// 主栏：整块圆角卡片里一串纵向列表行（iOS 家庭 App 长按图标弹出的那种），
+    /// 三组之间用细分隔线断开，行与行之间不加框线、不加底色块
     private func bar(width: CGFloat, maxHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: gridColumns(2), spacing: 8) {
+            VStack(spacing: 0) {
+                // 组一：最高频的开关与当前画质
                 if !session.viewOnly {
-                    tile("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
+                    item("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
                 }
-                tile(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
+                item(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
                     session.setAudio(!session.audioOn)
                 }
                 if computer {
-                    tile(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
+                    item(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
                          ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
                          on: ui.effectiveMode == "touch") {
                         actions.mode(ui.effectiveMode == "touch" ? "trackpad" : "touch")
                     }
                 }
-                tile("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
-                if !session.viewOnly {
-                    tile("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
-                    tile("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard) { select(.clipboard) }
-                }
-                tile("ellipsis.circle", L.t("menu_more"), on: page == .more) { select(.more) }
+                item("sparkles.tv", L.t("menu_quality"), on: page == .quality, chevron: true) { select(.quality) }
 
-                // 断开留在最外面：藏进「更多」里要点两次，容易着急
-                tile("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad) { actions.disconnect() }
+                divider
+
+                // 组二：要再弹一层的二级页
+                if !session.viewOnly {
+                    item("command", L.t("menu_shortcuts"), on: page == .shortcuts, chevron: true) { select(.shortcuts) }
+                    item("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard, chevron: true) { select(.clipboard) }
+                }
+                item("ellipsis.circle", L.t("menu_more"), on: page == .more, chevron: true) { select(.more) }
+
+                divider
+
+                // 组三：断开留在最外面：藏进「更多」里要点两次，容易着急
+                item("rectangle.portrait.and.arrow.forward", L.t("disconnect"), danger: true) { actions.disconnect() }
             }
-            .padding(8)
+            .padding(6)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: Theme.card.opacity(0.5)) }
+        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "bar") }
     }
 
-    private func gridColumns(_ n: Int) -> [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8), count: n)
+    /// 组与组之间的细线：左端缩进 54（18 + 22 + 14，正好对齐文字左边缘），右端缩进 14
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 1)
+            .padding(.leading, 54)
+            .padding(.trailing, 14)
     }
 
     private func select(_ p: OrbPage) {
@@ -254,7 +301,7 @@ struct OrbToolbar: View {
         }
         .frame(width: width)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 22, style: .continuous), tint: Theme.card.opacity(0.5)) }
+        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: p.rawValue) }
     }
 
     private func title(_ p: OrbPage) -> String {
@@ -455,89 +502,90 @@ struct OrbToolbar: View {
         }
     }
 
-    // 更多：其余能用的都在这儿，两列格子（跟主栏同一套格子，视觉上是一体的）
+    // 更多：其余能用的都在这儿，跟主栏同一套纵向列表行，分两组
     private var more: some View {
-        VStack(spacing: 2) {
-            LazyVGrid(columns: gridColumns(2), spacing: 8) {
-                if let st = session.micState, !session.viewOnly {
-                    tile(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
-                        session.setMic(!session.micOn)
-                    }
+        VStack(spacing: 0) {
+            if session.micState != nil, !session.viewOnly {
+                item(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
+                    session.setMic(!session.micOn)
                 }
-                if computer {
-                    tile(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
-                        session.mouseLock.toggle()
-                    }
-                    tile("arrow.clockwise", L.t("menu_restart_capture")) {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        session.system(.restartCapture)
-                        page = nil
-                    }
+            }
+            if computer {
+                item(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
+                    session.mouseLock.toggle()
                 }
-                if session.privacyState != nil, !session.viewOnly {
-                    tile("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false) {
-                        page = .privacy
-                    }
-                }
-                if session.displays.count > 1 {
-                    tile("display.2", L.t("menu_displays")) { page = .displays }
-                }
-                if computer, !session.viewOnly {
-                    tile("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) {
-                        actions.game()
-                        page = nil
-                    }
-                }
-                if !session.viewOnly {
-                    tile("doc.badge.arrow.up", L.t("menu_files")) {
-                        actions.files()
-                        page = nil
-                    }
-                }
-                tile("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) {
-                    actions.fit()
+                item("arrow.clockwise", L.t("menu_restart_capture")) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    session.system(.restartCapture)
                     page = nil
                 }
-                if let r = actions.rotate {
-                    tile("rotate.right", L.t("menu_rotate"), action: r)
+            }
+            if session.privacyState != nil, !session.viewOnly {
+                item("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false, chevron: true) {
+                    page = .privacy
                 }
-                tile("hand.raised", L.t("menu_help")) { actions.tips() }
-                tile("rectangle.portrait.and.arrow.forward", L.t("menu_minimize")) {
-                    actions.minimize()
+            }
+            if session.displays.count > 1 {
+                item("display.2", L.t("menu_displays"), on: page == .displays, chevron: true) { page = .displays }
+            }
+
+            divider
+
+            if computer, !session.viewOnly {
+                item("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) {
+                    actions.game()
                     page = nil
                 }
+            }
+            if !session.viewOnly {
+                item("doc.badge.arrow.up", L.t("menu_files")) {
+                    actions.files()
+                    page = nil
+                }
+            }
+            item("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) {
+                actions.fit()
+                page = nil
+            }
+            if let r = actions.rotate {
+                item("rotate.right", L.t("menu_rotate"), action: r)
+            }
+            item("hand.raised", L.t("menu_help")) { actions.tips() }
+            item("rectangle.portrait.and.arrow.forward", L.t("menu_minimize")) {
+                actions.minimize()
+                page = nil
             }
         }
     }
 
-    private func tile(_ icon: String, _ title: String, on: Bool = false, tint: Color? = nil,
-                      action: @escaping () -> Void) -> some View {
+    /// 菜单里的一行：左侧 22pt 图标只上色、没有底色块也没有阴影，右侧可选箭头。
+    /// 行高 50、水平内边距 18 / 14、图标与文字间距 14（文字左边缘 = 18 + 22 + 14 = 54）
+    private func item(_ icon: String, _ title: String, on: Bool = false, danger: Bool = false,
+                      chevron: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: 6) {
+            HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : (tint ?? Theme.sub))
-                    .frame(height: 22)
+                    .font(.system(size: 22, weight: .regular))
+                    .frame(width: 22, height: 22)
+                    .foregroundStyle(danger ? Theme.bad : (on ? Theme.text : Theme.sub))
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : (tint ?? Theme.text.opacity(0.88)))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(danger ? Theme.bad : Theme.text)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+                Spacer(minLength: 6)
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.faint)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 76)
-            .background {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(on ? 0.2 : 0.08))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.white.opacity(on ? 0.3 : 0.1), lineWidth: 1)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.leading, 18)
+            .padding(.trailing, 14)
+            .frame(height: 50)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
