@@ -44,7 +44,10 @@ struct GameEditor: View {
                     itemView(item, size)
                 }
                 toolbar
-                    .offset(x: toolbarOffset.width + toolbarDrag.width, y: toolbarOffset.height + toolbarDrag.height)
+                    // 顶栏可以拖着走，但必须夹在屏幕里：向上不能出屏幕，
+                    // 横向最多到离边 40pt，纵向最多到离底 120pt —— 否则「取消 / 完成」被拖出去就再也点不到
+                    .offset(x: min(max(toolbarOffset.width + toolbarDrag.width, -(size.width / 2 - 40)), size.width / 2 - 40),
+                            y: min(max(toolbarOffset.height + toolbarDrag.height, 0), max(size.height - 120, 0)))
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 8)
                 if layout.items.isEmpty {
@@ -265,6 +268,7 @@ struct ItemSettings: View {
     let delete: () -> Void
     let willChange: () -> Void
     @State private var picking = false
+    @Environment(\.dismiss) private var dismiss
 
     private let sprintKeys = ["", "ShiftLeft", "ControlLeft", "AltLeft", "Space"]
 
@@ -326,6 +330,13 @@ struct ItemSettings: View {
             .background(Theme.bg)
             .navigationTitle(item.kind == .stick ? L.t("game_stick") : L.t("game_key"))
             .navigationBarTitleDisplayMode(.inline)
+            // 这一层也是 sheet 弹出的，没有返回键、只能下滑关；补一个“完成”把出口摆明
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.t("done")) { dismiss() }.fontWeight(.semibold)
+                }
+            }
+            .contentMargins(.vertical, 0, for: .scrollContent)
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $picking) {
@@ -348,6 +359,7 @@ struct ItemSettings: View {
 struct LayoutSettings: View {
     @Binding var layout: GameLayout
     let willChange: () -> Void
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -367,6 +379,12 @@ struct LayoutSettings: View {
             .background(Theme.bg)
             .navigationTitle(L.t("game_layout_settings"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L.t("done")) { dismiss() }.fontWeight(.semibold)
+                }
+            }
+            .contentMargins(.vertical, 0, for: .scrollContent)
         }
         .preferredColorScheme(.dark)
     }

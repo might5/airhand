@@ -333,8 +333,10 @@ struct OrbToolbar: View {
             }
         }
         .frame(width: width)
-        // 只是硬上限：面板永远不超预算高度，正常情况按内容收拢，够不上这条
-        .frame(maxHeight: maxHeight)
+        // 只按内容收拢：卡片高度 = 标题行 + 内容高度（内容超高时由 `OrbFitScroll` 的预算封顶）。
+        // `alignment: .top` 是把「卡片比内容高」这种情形彻底掐死 —— 多出来的高度只会落在底部，
+        // 顶部永远紧贴标题行，不会再把内容往下推出一块空白。
+        .frame(maxHeight: maxHeight, alignment: .top)
         .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
 
@@ -697,23 +699,28 @@ private struct OrbFitScroll<Content: View>: View {
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            // ①理想分支：内容多高就是多高，上下都不留空
+            // ①理想分支：内容多高就是多高，上下都不留空。
+            // `fixedSize` 钉住竖直理想高度，别让 ViewThatFits 在提议高度很大时把内容摊开。
             content()
+                .fixedSize(horizontal: false, vertical: true)
 
             // ②退路：内容超过预算高度时才用它，高度固定成预算并在卡片里滚动
             ScrollView(.vertical, showsIndicators: false) {
                 content()
             }
-            // 浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是会按安全区给自己算一份 content
-            // inset —— 顶部凭空多出约一行半、底部多半行。这里把滚动内容边距按竖直方向清零，
-            // 内容才真正顶着标题行 / 卡片底边。
+            // 浮层整体 `.ignoresSafeArea()`，但里面的 ScrollView 还是会自己按安全区再避让一次，
+            // 滚动内容顶部凭空多出约一行半（就是面板顶部那块说不清来历的空白）。
+            // contentMargins 只清内容边距、清不掉这层安全区，所以这里让 ScrollView 自己也忽略安全区，
+            // 再由下面的 `.frame(height:)` 把高度钉回预算 —— 顺序不能换，先忽略再钉高。
             .contentMargins(.vertical, 0, for: .scrollContent)
             .defaultScrollAnchor(.top)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: room)
+            .ignoresSafeArea(.container, edges: .vertical)
+            .frame(height: room, alignment: .top)
         }
-        // 硬上限：给 ViewThatFits 的提议高度正好是可用预算，超预算它才会选上面那个滚动分支
-        .frame(maxHeight: room)
+        // 硬上限：给 ViewThatFits 的提议高度正好是可用预算，超预算它才会选上面那个滚动分支。
+        // `alignment: .top` 兜住任何「分支尺寸小于提议」的情形：多出来的高度只能落在底部，绝不把内容往下推。
+        .frame(maxHeight: room, alignment: .top)
         .animation(.snappy(duration: 0.24, extraBounce: 0), value: room)
     }
 }

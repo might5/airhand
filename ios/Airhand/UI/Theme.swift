@@ -81,9 +81,11 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     #endif
 
     /// 老系统兜底：材质 + 染色 + 高光描边（材质本身也会跟随「降低透明度」）。
-    /// iOS 17/18 没有系统玻璃可调，统一走 0.5 这档，`tint` 只对 iOS 26 的 Liquid Glass 生效。
+    /// iOS 17/18 没有系统玻璃可调，这里同样吃 `tint`（不再硬编码 0.5）：
+    /// 一是球与卡片在旧系统上也是同一浓度，二是大面积的卡片不再被 0.5 压成实心板，
+    /// 观感才和悬浮球对得上。
     private var fallback: some View {
-        GlassSurface(shape, tint: Theme.card.opacity(0.5))
+        GlassSurface(shape, tint: Theme.card.opacity(tint))
     }
 }
 

@@ -1037,9 +1037,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     private func editGame(_ layout: GameLayout) {
+        // 进编辑页前先把手里的按键全松掉：编辑期间画面被压暗、按键层也藏起来了，
+        // 不松的话远端会一直收到「按住」的状态，退出后还按着
+        game.releaseAll()
         game.isHidden = true
         let editor = GameEditor(app: app, original: layout, os: session.os, done: { [weak self] in
             guard let self else { return }
+            // 退出编辑（点“完成”或“取消”）同样先松键再恢复按键层
+            self.game.releaseAll()
             self.dismiss(animated: true)
             self.game.isHidden = self.keyboardHeight > 0
         })

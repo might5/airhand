@@ -29,6 +29,7 @@ struct GamePage: View {
     @State private var renaming: GameLayout?
     @State private var name = ""
     @State private var deleting: GameLayout?
+    @Environment(\.dismiss) private var dismiss
 
     private var store: GameStore { app.games }
 
@@ -82,6 +83,14 @@ struct GamePage: View {
         .navigationTitle(L.t("menu_game"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        // 这一页是从会话浮层弹出来的 sheet，原来只有下滑手势能关，界面上找不到出口，
+        // 用户会以为进来就出不去了（只能划掉后台）。这里补一个明确的“完成”按钮。
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L.t("done")) { dismiss() }.fontWeight(.semibold)
+            }
+        }
+        .contentMargins(.vertical, 0, for: .scrollContent)
         .confirmationDialog(L.t("game_new_title"), isPresented: $newSheet, titleVisibility: .visible) {
             Button(L.t("game_tpl_shooter")) { create(GameTemplates.shooter()) }
             Button(L.t("game_tpl_skills")) { create(GameTemplates.skills()) }
