@@ -1109,6 +1109,13 @@ final class FloatingMenuButton: UIView {
     private var dragging = false
     private var grab = CGPoint.zero
     static let size: CGFloat = 46
+    /// 左右两侧留出的最小空隙：球不能贴到屏幕边上（贴边时浮层就没地方展开了）
+    static let edgeInset: CGFloat = 16
+
+    /// 球心横向可移动的行程（已扣掉球直径与两侧空隙）
+    private func xSpan(in a: CGRect) -> CGFloat {
+        max(a.width - Self.size - Self.edgeInset * 2, 1)
+    }
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
@@ -1146,9 +1153,8 @@ final class FloatingMenuButton: UIView {
     func layoutIn(_ a: CGRect) {
         area = a
         guard !dragging else { return }
-        let spanX = max(a.width - Self.size, 1)
         let spanY = max(a.height - Self.size, 1)
-        frame = CGRect(x: a.minX + spanX * min(max(xFraction, 0), 1),
+        frame = CGRect(x: a.minX + Self.edgeInset + xSpan(in: a) * min(max(xFraction, 0), 1),
                        y: a.minY + spanY * min(max(yFraction, 0), 1),
                        width: Self.size, height: Self.size)
     }
@@ -1164,10 +1170,11 @@ final class FloatingMenuButton: UIView {
         let p = t.location(in: sv)
         if !dragging, hypot(p.x - center.x, p.y - center.y) < 10 { return }
         dragging = true
-        // 拖动时就跟手，但夹在画面范围内（别被拖到屏幕外面拿不回来）
-        let spanX = max(area.width - Self.size, 0)
+        // 拖动时就跟手，但左右各留 edgeInset、上下夹在画面内（别被拖到屏幕边缘拿不回来）
         let spanY = max(area.height - Self.size, 0)
-        frame.origin = CGPoint(x: min(max(p.x - grab.x, area.minX), area.minX + spanX),
+        let minX = area.minX + Self.edgeInset
+        let maxX = max(minX, area.maxX - Self.size - Self.edgeInset)
+        frame.origin = CGPoint(x: min(max(p.x - grab.x, minX), maxX),
                                y: min(max(p.y - grab.y, area.minY), area.minY + spanY))
     }
 
@@ -1175,7 +1182,7 @@ final class FloatingMenuButton: UIView {
         UIView.animate(withDuration: 0.12) { self.transform = .identity; self.alpha = self.open ? 1 : 0.9 }
         if dragging {
             // 停在哪就记在哪：比例存下来，转屏 / 重进会话都还原到同一个相对位置
-            xFraction = (frame.minX - area.minX) / max(area.width - Self.size, 1)
+            xFraction = (frame.minX - area.minX - Self.edgeInset) / xSpan(in: area)
             yFraction = (frame.minY - area.minY) / max(area.height - Self.size, 1)
             UserDefaults.standard.set(xFraction, forKey: "menu.x")
             UserDefaults.standard.set(yFraction, forKey: "menu.y")

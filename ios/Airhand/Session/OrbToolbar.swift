@@ -12,6 +12,8 @@ struct OrbToolbar: View {
     @ObservedObject var anchor: OrbAnchor
     let actions: SessionMenuActions
     @State private var page: OrbPage?
+    /// 量出来的整组高度：用来把它整体夹进屏幕
+    @State private var groupHeight: CGFloat = 0
 
     @Environment(\.verticalSizeClass) private var vSize
 
@@ -34,8 +36,15 @@ struct OrbToolbar: View {
                         secondary(geo, maxHeight: limit(geo))
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .offset(x: horizOffset(geo), y: vertOffset(geo))
+                // 量一下整组实际高度：只有知道多高，才能把它整体挪进屏幕里
+                .background {
+                    GeometryReader { g in
+                        Color.clear.preference(key: OrbGroupHeightKey.self, value: g.size.height)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onPreferenceChange(OrbGroupHeightKey.self) { groupHeight = $0 }
+                .offset(x: horizOffset(geo), y: vertOffset(geo, h: groupHeight))
             }
         }
         .ignoresSafeArea()
@@ -44,18 +53,20 @@ struct OrbToolbar: View {
         .animation(.easeOut(duration: 0.16), value: anchor.right)
     }
 
-    /// 面板最多能有多高：留出上下安全区，超了在面板里滚
+    /// 面板最多能有多高：整组（主栏 / 面板里更高的那个）不能高过屏幕可用区
     private func limit(_ geo: GeometryProxy) -> CGFloat {
-        max(200, geo.size.height - anchor.top - anchor.bottom - 24)
+        max(180, geo.size.height - anchor.top - anchor.bottom - 16)
     }
 
-    // 主栏两列（图标 + 文字）、二级面板最宽 220、两者间距 8
-    private let barWidth: CGFloat = 148
+    // 主栏单列（图标 + 右侧文字）、二级面板最宽 220、两者间距 8
+    private let barWidth: CGFloat = 132
     private let gap: CGFloat = 8
+    private let margin: CGFloat = 8
 
-    /// 面板宽度跟着屏幕走：手机竖屏时整组（主栏 + 间距 + 面板）不能宽过屏幕
+    /// 面板宽度跟着屏幕走：整组（主栏 + 间距 + 面板）连同两侧边距一定要塞进屏幕
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
-        min(220, max(150, geo.size.width - barWidth - gap - 24))
+        let room = geo.size.width - barWidth - gap - margin * 2
+        return min(220, max(130, room))
     }
 
     private func groupWidth(_ geo: GeometryProxy) -> CGFloat {
@@ -63,12 +74,11 @@ struct OrbToolbar: View {
     }
 
     /// 整组贴着球、往屏幕里侧展开：球在右侧时整组落在球左边（主栏紧贴球，面板再往左），
-    /// 球在左侧时整组落在球右边。里侧放不下（球被拖到屏幕中间）才退回另一侧，最后夹在边距内。
+    /// 球在左侧时整组落在球右边。里侧放不下（球被拖到屏幕中间）才退回另一侧，
+    /// 最后无论如何都夹在 [margin, 屏宽-margin] 里——球贴到屏幕边缘也不会把面板顶出去。
     private func horizOffset(_ geo: GeometryProxy) -> CGFloat {
-        let w = groupWidth(geo)
-        let margin: CGFloat = 8
+        let w = min(groupWidth(geo), geo.size.width - margin * 2)
         let gapToBall: CGFloat = 6
-        // 放在球左边 / 右边时，整组的起始 x
         let atLeft = anchor.x - anchor.radius - gapToBall - w
         let atRight = anchor.x + anchor.radius + gapToBall
         let maxLeft = geo.size.width - w - margin
@@ -85,19 +95,24 @@ struct OrbToolbar: View {
         return min(max(x, margin), max(margin, maxLeft)) + w / 2 - geo.size.width / 2
     }
 
-    /// 让整组贴着球心垂直居中，但不许顶出安全区
-    private func vertOffset(_ geo: GeometryProxy) -> CGFloat {
-        let dy = anchor.y - geo.size.height / 2
-        let half = max(0, (geo.size.height - anchor.top - anchor.bottom) / 2 - 22)
-        return min(max(dy, -half), half)
+    /// 让整组贴着球心垂直居中；一旦会顶出上 / 下安全区，就整体往里挪，
+    /// 保证菜单完整落在屏幕里（球拖到最上 / 最下也不会被裁）
+    private func vertOffset(_ geo: GeometryProxy, h: CGFloat) -> CGFloat {
+        let top = anchor.top + margin
+        let bottom = geo.size.height - anchor.bottom - margin
+        let half = h > 0 ? h / 2 : 0
+        let lo = top + half
+        let hi = bottom - half
+        let y = lo <= hi ? min(max(anchor.y, lo), hi) : top + half
+        return y - geo.size.height / 2
     }
 
     // ── 主栏 ──
 
-    /// 所有按钮一次全摆出来，两列图标 + 文字：不再只给图标（认不出来）也不再靠滚动藏一半（看不见）
+    /// 所有按钮一次全摆出来：单列、图标在左文字在右，认得出、也不用滚
     private func bar(maxHeight: CGFloat) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+            VStack(spacing: 4) {
                 if !session.viewOnly {
                     key("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
                 }
@@ -118,54 +133,53 @@ struct OrbToolbar: View {
                 }
                 key("ellipsis.circle", L.t("menu_more"), on: page == .more) { select(.more) }
 
-                Divider().overlay(Theme.stroke).gridCellColumns(2).padding(.vertical, 1)
+                Divider().overlay(Theme.stroke).padding(.vertical, 2)
 
                 // 断开留在最外面：藏进「更多」里要点两次，容易着急
-                key("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad, wide: true) { actions.disconnect() }
+                key("rectangle.portrait.and.arrow.forward", L.t("disconnect"), tint: Theme.bad) { actions.disconnect() }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(6)
         }
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: barWidth)
         .frame(maxHeight: maxHeight)
-        .background { GlassSurface(RoundedRectangle(cornerRadius: 26, style: .continuous), tint: Theme.card.opacity(0.5)) }
+        .background { GlassSurface(RoundedRectangle(cornerRadius: 24, style: .continuous), tint: Theme.card.opacity(0.5)) }
     }
 
-    /// 一个按钮：图标在上、文字在下。文字用接近纯白的实色并带一点压暗阴影，
-    /// 远程画面再花也读得出来（之前只有 10pt 半透明灰字，糊成一片）
+    /// 一个按钮：图标在左、文字在右。文字接近纯白并带一点压暗阴影，远程画面再花也读得出来
     private func key(_ icon: String, _ title: String, on: Bool = false, tint: Color = Theme.text,
-                     wide: Bool = false, action: @escaping () -> Void) -> some View {
+                     action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: 3) {
+            HStack(spacing: 8) {
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(on ? Theme.text : tint)
-                    .frame(height: 20)
+                    .frame(width: 22)
                 Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.9))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(on ? Theme.text : Theme.text.opacity(0.92))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.8)
                     .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .padding(.horizontal, 9)
+            .frame(height: 38)
             .background {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(Color.white.opacity(on ? 0.2 : 0.06))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(Color.white.opacity(on ? 0.3 : 0.1), lineWidth: 1)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
-        .gridCellColumns(wide ? 2 : 1)
     }
 
     private func select(_ p: OrbPage) {
@@ -526,6 +540,14 @@ struct OrbToolbar: View {
 
 enum OrbPage: String {
     case quality, shortcuts, clipboard, displays, privacy, more
+}
+
+/// 量整组高度的 preference（子视图把自己高度往上抛，父视图据此夹取位置）
+struct OrbGroupHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
 }
 
 /// 悬浮球在屏幕上的位置（球贴在左边还是右边、球心的高度、安全区）：球被拖动或转屏后刷新，浮层跟着重排
