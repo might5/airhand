@@ -18,8 +18,6 @@ struct OrbToolbar: View {
     /// 量出来的整组高度：用来把它整体夹进屏幕
     @State private var groupHeight: CGFloat = 0
     @Environment(\.verticalSizeClass) private var vSize
-    /// 设置 → 辅助功能 → 显示与文字大小 → 降低透明度：开启时卡片改实色，不再透出远程画面
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
     @Environment(\.accessibilityContrast) private var contrast
 
@@ -71,17 +69,15 @@ struct OrbToolbar: View {
     // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（只在这里调） ─────────────
     /// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
     /// 并不控制系统玻璃本身的厚度 / 不透明度——所以把染色 0.5 降到 0.3，实机看不出任何变化。
-    /// 现在透明度交回系统：iOS 26 的 Liquid Glass 自身会跟随
-    /// 「设置 → 辅助功能 → 显示与文字大小 → 降低透明度 / 增强对比度」，这里不再手写 opacity
-    /// 把系统行为削平（之前 `body: 0.62` 那一层 opacity 就是这么把系统效果压掉的）。
-    /// 「降低透明度」开启时整块卡片直接改实色兜底（见 `card`），完全不透出远程画面。
+    /// 透明度完全交回系统：iOS 26 的卡片玻璃由系统 Liquid Glass 渲染，跟随
+    /// 「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的用户偏好（选「透明」更通透，
+    /// 选「色调」系统自己加不透明度）。这里不手写任何 opacity、也不再自行判断辅助功能开关
+    /// 去切实色，否则就是拿手写的常量把系统偏好削平。
     private enum OrbGlass {
-        /// 卡片染色浓度（只影响着色深浅，不影响玻璃厚度）
+        /// 卡片染色浓度（只影响着色深浅，只着色不压透明度：alpha 越小越接近无染色玻璃）
         static let tint: Double = 0.30
         /// iOS 26 是否用 `Glass.clear` 薄变体（更透、更吃背景）。默认 regular：有底、文字可读
         static let clearVariant: Bool = false
-        /// 「降低透明度」开启时的实色卡片：底色 + 描边（描边在增强对比度时再加粗加深）
-        static let solidFill: Color = Theme.card
     }
 
     // ── 跟随系统辅助功能的配色 ──
@@ -95,8 +91,6 @@ struct OrbToolbar: View {
     private var inkFaint: Color { strong ? Theme.sub : Theme.faint }
     /// 分隔线与卡片描边：增强对比度时更亮更实
     private var hairline: Color { strong ? Color.white.opacity(0.28) : Theme.stroke }
-    /// 实色卡片的描边（实色底上比分隔线要亮一点，否则边界看不出来）
-    private var edge: Color { strong ? Color.white.opacity(0.34) : Color.white.opacity(0.12) }
 
     /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
     /// 改成上下弹——竖向空间长得多
@@ -133,39 +127,26 @@ struct OrbToolbar: View {
     ///
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
     /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
-    /// 三条分支：①「降低透明度」开启 → 实色兜底；②iOS 26 → 系统 Liquid Glass（自身跟随辅助功能设置）；
-    /// ③老系统 → GlassSurface 材质兜底。
+    /// 两条分支：①iOS 26 → 系统 Liquid Glass（透明度由系统「透明 / 色调」偏好决定）；
+    /// ②老系统 → GlassSurface 材质兜底。
     @ViewBuilder
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        if reduceTransparency {
-            solidCard(shape)
-        } else {
-            #if compiler(>=6.2)
-                if #available(iOS 26.0, *) {
-                    liquidGlass(shape)
-                } else {
-                    legacyGlass(shape)
-                }
-            #else
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                liquidGlass(shape)
+            } else {
                 legacyGlass(shape)
-            #endif
-        }
-    }
-
-    /// 「降低透明度」：不铺玻璃，直接满不透明实色底 + 细描边，卡片背后的远程画面一点都不透
-    /// （描边在「增强对比度」下加粗加深，保证边界在实色上也看得清）
-    private func solidCard<S: InsettableShape>(_ shape: S) -> some View {
-        shape
-            .fill(OrbGlass.solidFill)
-            .overlay {
-                shape.strokeBorder(edge, lineWidth: strong ? 1 : 0.75)
             }
+        #else
+            legacyGlass(shape)
+        #endif
     }
 
     #if compiler(>=6.2)
         /// iOS 26 液态玻璃：regular 变体（有底、文字可读）。
-        /// 不再手写 opacity —— 系统 Liquid Glass 自身跟随「降低透明度 / 增强对比度」，
-        /// 手动淡出只会把系统行为削平；要整体更透就换 `OrbGlass.clearVariant`。
+        /// 不手写 opacity —— 玻璃的透明度由系统 Liquid Glass 渲染，
+        /// 跟随「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的系统偏好，
+        /// 手动叠 opacity 或改实色都只会把这个偏好削平；自定义只保留 `OrbGlass.tint` 染色。
         @available(iOS 26.0, *)
         private func liquidGlass<S: InsettableShape>(_ shape: S) -> some View {
             let glass: Glass = OrbGlass.clearVariant
