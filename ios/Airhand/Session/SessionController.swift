@@ -1002,6 +1002,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 把球现在的落点告诉浮层：浮层贴在同一侧，并且以球心上下居中
     private func syncOrbAnchor() {
         let f = menuButton.frame
+        orbAnchor.x = f.midX
+        orbAnchor.radius = f.width / 2
         orbAnchor.y = f.midY
         orbAnchor.right = f.midX > view.bounds.midX
         orbAnchor.top = view.safeAreaInsets.top

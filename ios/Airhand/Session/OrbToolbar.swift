@@ -25,7 +25,7 @@ struct OrbToolbar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .center, spacing: gap) {
                     if anchor.right {
                         secondary(maxHeight: limit(geo))
                         bar(maxHeight: limit(geo))
@@ -34,9 +34,8 @@ struct OrbToolbar: View {
                         secondary(maxHeight: limit(geo))
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchor.right ? .trailing : .leading)
-                .padding(.horizontal, 8)
-                .offset(y: vertOffset(geo))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .offset(x: horizOffset(geo), y: vertOffset(geo))
             }
         }
         .ignoresSafeArea()
@@ -48,6 +47,36 @@ struct OrbToolbar: View {
     /// 面板最多能有多高：留出上下安全区，超了在面板里滚
     private func limit(_ geo: GeometryProxy) -> CGFloat {
         max(180, geo.size.height - anchor.top - anchor.bottom - 44)
+    }
+
+    // 主栏 52、二级面板 220、两者间距 8：宽度都是定值，整组位置可以直接算出来
+    private let barWidth: CGFloat = 52
+    private let panelWidth: CGFloat = 220
+    private let gap: CGFloat = 8
+
+    private var groupWidth: CGFloat { page == nil ? barWidth : barWidth + gap + panelWidth }
+
+    /// 整组贴着球、往屏幕里侧展开：球在右侧时整组落在球左边（主栏紧贴球，面板再往左），
+    /// 球在左侧时整组落在球右边。里侧放不下（球被拖到屏幕中间）才退回另一侧，最后夹在边距内。
+    private func horizOffset(_ geo: GeometryProxy) -> CGFloat {
+        let w = groupWidth
+        let margin: CGFloat = 8
+        let gapToBall: CGFloat = 6
+        // 放在球左边 / 右边时，整组的起始 x
+        let atLeft = anchor.x - anchor.radius - gapToBall - w
+        let atRight = anchor.x + anchor.radius + gapToBall
+        let maxLeft = geo.size.width - w - margin
+
+        let fitsLeft = atLeft >= margin && atLeft <= maxLeft
+        let fitsRight = atRight >= margin && atRight <= maxLeft
+
+        let x: CGFloat
+        if anchor.right {
+            x = fitsLeft ? atLeft : (fitsRight ? atRight : atLeft)
+        } else {
+            x = fitsRight ? atRight : (fitsLeft ? atLeft : atRight)
+        }
+        return min(max(x, margin), max(margin, maxLeft)) + w / 2 - geo.size.width / 2
     }
 
     /// 让整组贴着球心垂直居中，但不许顶出安全区
@@ -90,7 +119,7 @@ struct OrbToolbar: View {
             .padding(.vertical, 6)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 52)
+        .frame(width: barWidth)
         .frame(maxHeight: maxHeight)
         .background { GlassSurface(RoundedRectangle(cornerRadius: 28, style: .continuous)) }
     }
@@ -157,7 +186,7 @@ struct OrbToolbar: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: 220)
+        .frame(width: panelWidth)
         .frame(maxHeight: maxHeight)
         .background { GlassSurface(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
@@ -473,6 +502,9 @@ enum OrbPage: String {
 /// 悬浮球在屏幕上的位置（球贴在左边还是右边、球心的高度、安全区）：球被拖动或转屏后刷新，浮层跟着重排
 final class OrbAnchor: ObservableObject {
     @Published var y: CGFloat = 0
+    /// 球心横坐标与球半径：浮层按它贴到球的里侧，球拖到哪里浮层就跟到哪里
+    @Published var x: CGFloat = 0
+    @Published var radius: CGFloat = 23
     @Published var right = true
     @Published var top: CGFloat = 0
     @Published var bottom: CGFloat = 0

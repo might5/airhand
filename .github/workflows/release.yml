@@ -643,3 +643,13 @@ jobs:
           gh release upload "$TAG" dist/* --clobber
           if [ "$PRERELEASE" = true ]; then latest=false; else latest=true; fi
           gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE" --latest="$latest"
+
+  # 网页控制台 + 中转服务器的 docker 镜像：每次打 tag 都一起构建并挂进同一个 Release。
+  # 排在 release 之后跑——Release 的说明由 release job 定稿，这里只往里补 tar.gz。
+  docker:
+    name: Docker images
+    needs: [prepare, release]
+    uses: ./.github/workflows/build-docker.yml
+    permissions:
+      contents: write
+      packages: write

@@ -1,0 +1,31 @@
+name: Build docker images
+
+# 网页控制台 + 中转服务器两个 docker 镜像一起构建：一条入口同时跑两条镜像流水线，
+# 产物都推到 ghcr.io，并把 tar.gz（离线 docker load 用）挂到同一个 Release。
+#
+# 触发入口：
+#   - 打 vX.Y.Z(-rc.N) tag：release.yml 的 docker job 调用本文件（Release 建好后补镜像 tar.gz）
+#   - build-all.yml 的一键构建：调本文件
+#   - Actions 页面手动 Run workflow
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  web:
+    name: Web console image
+    uses: ./.github/workflows/build-web.yml
+    permissions:
+      contents: write
+      packages: write
+
+  server:
+    name: Relay server image
+    uses: ./.github/workflows/build-server.yml
+    permissions:
+      contents: write
+      packages: write

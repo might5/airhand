@@ -45,13 +45,13 @@ jobs:
     needs: version
     uses: ./.github/workflows/build-clients.yml
 
-  web:
+  # 网页控制台 + 中转服务器两个镜像一起构建（build-docker.yml 里两条并行）
+  docker:
     needs: version
-    uses: ./.github/workflows/build-web.yml
-
-  server:
-    needs: version
-    uses: ./.github/workflows/build-server.yml
+    uses: ./.github/workflows/build-docker.yml
+    permissions:
+      contents: write
+      packages: write
 
   # 移动端两条都慢（Rust 核心要按 ABI / SDK 各编一遍），只要桌面端时单独跑上面那三条就行
   mobile:
