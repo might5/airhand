@@ -499,7 +499,19 @@ jobs:
     steps:
       - name: Install build dependencies
         run: |
-          apt-get update
+          # ubuntu:20.04 的 archive/security 源在部分 runner 上连不通（apt-get update 全部 Err，
+          # 随后 ca-certificates/curl/git/build-essential 都装不上）。换 kernel.org 镜像并允许重试；
+          # 容器里还没有 ca-certificates，所以镜像走 http。
+          sed -i -e 's|http://archive.ubuntu.com/ubuntu|http://mirrors.edge.kernel.org/ubuntu|g' \
+                 -e 's|http://security.ubuntu.com/ubuntu|http://mirrors.edge.kernel.org/ubuntu|g' \
+                 /etc/apt/sources.list
+          ok=0
+          for i in 1 2 3; do
+            if apt-get update; then ok=1; break; fi
+            echo "::warning::apt-get update 第 $i 次失败，10 秒后重试" >&2
+            sleep 10
+          done
+          [ "$ok" = 1 ] || { echo "::error::apt-get update 三次都失败"; exit 1; }
           apt-get install -y --no-install-recommends ca-certificates curl git build-essential
 
       - uses: actions/checkout@v6
