@@ -61,6 +61,8 @@ struct OrbToolbar: View {
     private let barWidth: CGFloat = 212
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
+    /// 面板标题栏固定占掉的高度（上 10 + 关闭按钮 26 + 下 2）：算面板内容预算时先扣掉它
+    private let panelHeaderHeight: CGFloat = 38
 
     /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
     /// 改成上下弹——竖向空间长得多
@@ -96,10 +98,10 @@ struct OrbToolbar: View {
     /// 卡片背景玻璃：只做「一层玻璃垫在内容后面」，不再套 GlassEffectContainer / 挂 glassEffectID。
     ///
     /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
-    /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层，
-    /// 染色保持 0.5 —— 深色卡片把文字托住，远程画面照样从边上透出来。
+    /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
+    /// 染色从 0.5 降到 0.3：远程画面要能明显透出来，文字图标靠玻璃自身的模糊 + 一层很淡的投影托底。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        GlassSurface(shape, tint: Theme.card.opacity(0.5))
+        GlassSurface(shape, tint: Theme.card.opacity(0.3))
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -189,7 +191,7 @@ struct OrbToolbar: View {
     /// 主栏：整块圆角卡片里一串纵向列表行（iOS 家庭 App 长按图标弹出的那种），
     /// 三组之间用细分隔线断开，行与行之间不加框线、不加底色块
     private func bar(width: CGFloat, maxHeight: CGFloat) -> some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        OrbFitScroll(maxHeight: maxHeight) {
             VStack(spacing: 0) {
                 // 组一：最高频的开关与当前画质
                 if !session.viewOnly {
@@ -235,9 +237,7 @@ struct OrbToolbar: View {
             }
             .padding(6)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .frame(width: width)
-        .frame(maxHeight: maxHeight)
         .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
 
@@ -287,6 +287,7 @@ struct OrbToolbar: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(Theme.sub)
+                    .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
                 Spacer(minLength: 0)
                 Button { page = nil } label: {
                     Image(systemName: "xmark")
@@ -302,14 +303,14 @@ struct OrbToolbar: View {
             .padding(.top, 10)
             .padding(.bottom, 2)
 
-            ScrollView(.vertical, showsIndicators: false) {
+            OrbFitScroll(maxHeight: maxHeight, overhead: panelHeaderHeight) {
                 content(p)
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: width)
+        // 只是硬上限：面板永远不超预算高度，正常情况按内容收拢，够不上这条
         .frame(maxHeight: maxHeight)
         .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
     }
@@ -594,6 +595,8 @@ struct OrbToolbar: View {
             .padding(.trailing, 14)
             .frame(height: 50)
             .contentShape(Rectangle())
+            // 玻璃更透之后，靠一层很淡的投影把图标文字从明亮的远程画面里托出来
+            .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -611,6 +614,7 @@ struct OrbToolbar: View {
                         .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
                     if let sub {
                         Text(sub).font(.caption2).foregroundStyle(Theme.sub).lineLimit(2)
+                            .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
                     }
                 }
                 Spacer(minLength: 4)
@@ -635,6 +639,53 @@ struct OrbGroupHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = max(value, nextValue())
+    }
+}
+
+/// 量卡片内容高度的 preference
+private struct OrbContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private extension View {
+    /// 把视图自身高度抛给上层（量在背景里，不参与布局，不会撑大视图）
+    func measureOrbHeight(_ height: Binding<CGFloat>) -> some View {
+        background {
+            GeometryReader { g in
+                Color.clear.preference(key: OrbContentHeightKey.self, value: g.size.height)
+            }
+        }
+        .onPreferenceChange(OrbContentHeightKey.self) { height.wrappedValue = $0 }
+    }
+}
+
+/// 卡片内容区：内容多高卡片就多高，不再拿满可用高度把卡片撑开（竖屏时底下会空出一大截）；
+/// 只有内容确实超过 maxHeight 才受限，这时固定成 maxHeight 并在卡片里滚动。
+///
+/// 高度由内容自己量出来再回灌给 ScrollView 的 frame：量的是滚动内容的自然高度，
+/// 跟 viewport 高度无关，所以不会出现「量到的是被夹过的高度」导致的来回抖。
+private struct OrbFitScroll<Content: View>: View {
+    let maxHeight: CGFloat
+    /// 卡片里滚动内容之外固定占掉的高度（面板标题栏），先从头寸预算里扣掉
+    var overhead: CGFloat = 0
+    @ViewBuilder var content: () -> Content
+
+    @State private var contentHeight: CGFloat = 0
+
+    private var room: CGFloat { max(44, maxHeight - overhead) }
+    /// 量到之前先按上限给（跟旧行为一致，免得卡片先闪一帧 0 高度），量到后立刻按内容收拢
+    private var fitted: CGFloat { contentHeight <= 0 ? room : min(contentHeight, room) }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            content().measureOrbHeight($contentHeight)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: fitted)
+        .animation(.snappy(duration: 0.24, extraBounce: 0), value: fitted)
     }
 }
 
