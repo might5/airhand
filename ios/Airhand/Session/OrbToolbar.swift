@@ -68,14 +68,17 @@ struct OrbToolbar: View {
     /// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
     /// 并不控制系统玻璃本身的厚度 / 不透明度——所以上次把染色 0.5 降到 0.3，实机看不出任何变化。
     /// 真能把玻璃调透的只有两条路：①换成更通透的 `Glass.clear` 变体；②把整块玻璃层按 opacity 淡出。
-    /// 下面两个都开着，`body` 是主力旋钮：越小越透，远程画面越明显。
+    /// 上次两条都开到最透（clear + 0.62），实机直接读不清文字；现在退回 regular + 0.9，
+    /// 只让远程画面微微透出。要更透就压 `body`，要更实就往 1.0 提。
     private enum OrbGlass {
-        /// 玻璃层整体不透明度（1 = 系统原样；0.62 ≈ 再透一档）
-        static let body: Double = 0.62
+        /// 玻璃层整体不透明度（1 = 系统原样）。0.62 实机太透、文字读不清，
+        /// 回到 0.9：玻璃感仍在、远程画面只微微透出，文字图标清晰可读
+        static let body: Double = 0.90
         /// 卡片染色浓度（只影响玻璃上的深色底，不影响厚度）
         static let tint: Double = 0.30
-        /// iOS 26 是否用 clear 变体（regular 太厚，底下的画面透不出来）
-        static let clearVariant: Bool = true
+        /// iOS 26 是否用 clear 变体。clear 薄得像没底，配合 0.9 仍读不清，
+        /// 退回 regular 拿到系统的磨砂厚度作为文字底色
+        static let clearVariant: Bool = false
     }
 
     /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
@@ -128,8 +131,8 @@ struct OrbToolbar: View {
     }
 
     #if compiler(>=6.2)
-        /// iOS 26 液态玻璃：clear 变体（更薄更透）+ 整层淡出。
-        /// 这两个才真的改玻璃的不透明度；只改 tint 的 alpha 只是着色变化，实机看不出区别。
+        /// iOS 26 液态玻璃：默认 regular 变体（有底、文字可读）+ 整层几乎不淡出。
+        /// 想调透改 `OrbGlass.body`（越小越透），想换薄款改 `OrbGlass.clearVariant`。
         @available(iOS 26.0, *)
         private func liquidGlass<S: InsettableShape>(_ shape: S) -> some View {
             let glass: Glass = OrbGlass.clearVariant
@@ -508,7 +511,7 @@ struct OrbToolbar: View {
                     HStack(spacing: 10) {
                         Image(systemName: s.active ? "lock.shield.fill" : "lock.shield")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(s.active ? Theme.text : Theme.sub)
+                            .foregroundStyle(Theme.text)
                             .frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L.t("privacy_toggle")).foregroundStyle(Theme.text)
@@ -608,6 +611,7 @@ struct OrbToolbar: View {
 
     /// 菜单里的一行：左侧 22pt 图标只上色、没有底色块也没有阴影，右侧可选箭头。
     /// 行高 50、水平内边距 18 / 14、图标与文字间距 14（文字左边缘 = 18 + 22 + 14 = 54）
+    /// `on` 只保留作状态语义与将来恢复分色用，当前不参与配色：所有行图标一律 `Theme.text`。
     private func item(_ icon: String, _ title: String, on: Bool = false, danger: Bool = false,
                       chevron: Bool = false, expanded: Bool = false,
                       action: @escaping () -> Void) -> some View {
@@ -619,7 +623,9 @@ struct OrbToolbar: View {
                 Image(systemName: icon)
                     .font(.system(size: 22, weight: .regular))
                     .frame(width: 22, height: 22)
-                    .foregroundStyle(danger ? Theme.bad : (on ? Theme.text : Theme.sub))
+                    // 图标统一取亮色（同「声音」行），不再按 on/off 变灰；
+                    // 危险行只让文字变红，图标保持一致
+                    .foregroundStyle(Theme.text)
                 Text(title)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(danger ? Theme.bad : Theme.text)
