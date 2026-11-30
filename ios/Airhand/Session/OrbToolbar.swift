@@ -128,8 +128,14 @@ struct OrbToolbar: View {
     ///
     /// 渲染与悬浮球**共用** `OrbGlassSurface`：同一段代码、同一个变体、同一个染色浓度 `OrbGlass.tint`，
     /// 卡片不再单独调淡（之前的 `cardTint = 0.24` 已删除，避免卡片与球看着两套玻璃）。
+    ///
+    /// 但「同一段玻璃 + 同一组参数」并不等于「同一个观感」：球的通透是几何给的 —— 46pt 的胶囊，
+    /// 沿轮廓的折射带几乎吃满整个面；同一段玻璃整面铺到 212×300 的卡片上，边缘只剩周长一圈，
+    /// 剩下全是磨砂主体，系统还会按面积给材质加厚度，于是卡片永远比球闷一层。
+    /// 所以卡片侧只改一处：把玻璃的**生成区域**收成轮廓那一圈（`edge: OrbGlass.cardEdge`），
+    /// 变体、染色、形状、描边全部与球同参，中间不再铺任何材质。球与首页卡片不走这条。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        OrbGlassSurface(shape: shape)
+        OrbGlassSurface(shape: shape, edge: OrbGlass.cardEdge)
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
@@ -261,7 +267,9 @@ struct OrbToolbar: View {
                 divider
 
                 // 组三：断开留在最外面：藏进「更多」里要点两次，容易着急
-                item("rectangle.portrait.and.arrow.forward", L.t("disconnect"), danger: true) { actions.disconnect() }
+                // 图标用电源符号：和下面「回到首页」的 house 一眼能分开（之前两行都是
+                // rectangle.portrait.and.arrow.forward，看着像同一个动作）
+                item("power", L.t("disconnect"), danger: true) { actions.disconnect() }
             }
             .padding(6)
         }
@@ -634,7 +642,8 @@ struct OrbToolbar: View {
                 page = nil
             }
             item("hand.raised", L.t("menu_help")) { actions.tips() }
-            item("rectangle.portrait.and.arrow.forward", L.t("menu_minimize")) {
+            // 「回到首页」用 house：和上面「断开」的电源符号区分开，方向是回首页而不是断开会话
+            item("house", L.t("menu_minimize")) {
                 actions.minimize()
                 page = nil
             }
