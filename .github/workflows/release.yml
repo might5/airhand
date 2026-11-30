@@ -424,10 +424,9 @@ jobs:
     name: iOS
     needs: prepare
     # 本次只验证 iOS：手机横屏菜单改过，其余平台不动
-    # macos-26 镜像排队 15 分钟拿不到 runner 就被取消（连续 3 次），退回容量充足的 macos-15
-    # 液态玻璃（Liquid Glass）必须用 iOS 26 SDK 编：macos-15 镜像里同时装着 16.4 和 26.x，
-    # 默认是 16.4，写死版本号又可能对不上，所以这里自己挑镜像里版本最高的 Xcode，并校验 SDK ≥ 26
-    runs-on: macos-15
+    # 必须用 macos-26 镜像：液态玻璃（Liquid Glass）要 iOS 26 SDK，macos-15 上默认是 16.4，
+    # 即便挑到最高 Xcode 也不是用户要的那套观感。排队 15 分钟拿不到 runner 会被取消，重跑即可。
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
