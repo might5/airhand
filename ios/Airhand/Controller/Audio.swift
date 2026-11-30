@@ -23,7 +23,14 @@ final class AudioIO {
     private var renderLock = os_unfair_lock()
     private var render: Render?
     private var tap: Tap?
+    /// 起不来时把原因交出去：菜单上能看到原因，而不是只有一条 Console 日志
+    var onError: ((String) -> Void)?
     private var latencyNs: Int64 = 0
+    /// render 回调被调了几次（看门狗据此判断引擎是不是真的在跑）、看门狗的第几代、已经重启过几次
+    private var rendered: Int64 = 0
+    private var watched: Int64 = 0
+    private var watchGen = 0
+    private var watchTries = 0
     private let queue = DispatchQueue(label: "airhand.audio.io")
 
     private init() {
@@ -37,6 +44,7 @@ final class AudioIO {
             os_unfair_lock_lock(&self.renderLock)
             let f = self.render
             let lat = self.latencyNs
+            self.rendered &+= 1
             os_unfair_lock_unlock(&self.renderLock)
             if let f {
                 f(n, l, r, host + lat)
@@ -53,6 +61,17 @@ final class AudioIO {
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.updateLatency()
         }
+        // 来电、闹钟这些会打断 session：被打断就停，结束后（系统说可以接着放）重建一遍，否则会一直没声音
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
+            guard let raw = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began {
+                self?.queue.async { self?.engine.pause() }
+            } else {
+                let opts = AVAudioSession.InterruptionOptions(rawValue: (n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0)
+                if opts.contains(.shouldResume) { self?.queue.async { self?.restart() } }
+            }
+        }
     }
 
     func setPlayer(_ r: Render?) {
@@ -60,6 +79,36 @@ final class AudioIO {
         render = r
         os_unfair_lock_unlock(&renderLock)
         queue.async { self.restart() }
+        if r != nil {
+            watchGen += 1
+            watchTries = 0
+            watched = rendered
+            watch(watchGen)
+        } else {
+            watchGen += 1
+        }
+    }
+
+    /// 引擎有时候会静默地没跑起来（`start()` 没报错，但 render 回调一个都不来，听起来就是完全没声音）：
+    /// 起来两秒后看回调有没有在走，没在走就重启一次，最多两次
+    private func watch(_ gen: Int) {
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, gen == self.watchGen else { return }
+            os_unfair_lock_lock(&self.renderLock)
+            let playing = self.render != nil
+            let now = self.rendered
+            os_unfair_lock_unlock(&self.renderLock)
+            guard playing else { return }
+            if now != self.watched {
+                self.watched = now
+                self.watchTries = 0
+            } else if self.watchTries < 2 {
+                self.watchTries += 1
+                Log.warn("audio io: the engine isn't pulling anything, restarting it")
+                self.restart()
+            }
+            self.watch(gen)
+        }
     }
 
     func setMic(_ t: Tap?) throws {
@@ -71,7 +120,16 @@ final class AudioIO {
         if let err { throw err }
     }
 
-    private func restart() { try? configure() }
+    private func restart() {
+        do {
+            try configure()
+        } catch {
+            Log.error("audio io: can't configure (\(error))")
+            onError?("\(error)")
+            // 真的起不来就别让看门狗反复重启、反复报同一个错，等下一次开关声音再说
+            watchGen += 1
+        }
+    }
 
     private func updateLatency() {
         let s = AVAudioSession.sharedInstance()
@@ -87,12 +145,17 @@ final class AudioIO {
         os_unfair_lock_unlock(&renderLock)
         let mic = tap != nil
         engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        // 输入节点只在要录麦克风时才碰：category 是 .playback（不允许输入）时访问 inputNode，
+        // 引擎会带着无效的输入格式去 start，start 失败又被 restart() 吞掉——表现就是完全没声音
+        if mic { engine.inputNode.removeTap(onBus: 0) }
         let s = AVAudioSession.sharedInstance()
         guard playing || mic else {
             try? s.setActive(false, options: .notifyOthersOnDeactivation)
             return
         }
+        // 从 .playAndRecord 换回 .playback（或者反过来）时先把上一次的激活放开，否则新 category 可能不生效
+        let want: AVAudioSession.Category = mic ? .playAndRecord : .playback
+        if s.category != want { try? s.setActive(false, options: .notifyOthersOnDeactivation) }
         if mic {
             // allowBluetoothHFP 是 iOS 26 SDK 才有的选项；老 SDK（Swift < 6.2）回退到 allowBluetooth
             #if compiler(>=6.2)
@@ -112,11 +175,18 @@ final class AudioIO {
             engine.inputNode.installTap(onBus: 0, bufferSize: 480, format: fmt) { [weak self] buf, _ in
                 self?.tap?(buf)
             }
-        } else if engine.inputNode.isVoiceProcessingEnabled {
-            try? engine.inputNode.setVoiceProcessingEnabled(false)
         }
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            Log.error("audio io: engine can't start (\(error))")
+            throw error
+        }
+        #if DEBUG
+        let out = engine.outputNode.outputFormat(forBus: 0)
+        Log.info("audio io: running (\(out.sampleRate) Hz, \(out.channelCount) ch), playing \(playing), mic \(mic)")
+        #endif
         updateLatency()
     }
 }
@@ -148,6 +218,8 @@ final class AudioPlayer {
             running = false
             return
         }
+        // 声卡起不来（换 category 失败、被别的 App 占着）也要说出来，否则就是"一点声音都没有、也没有提示"
+        AudioIO.shared.onError = onFailure
         AudioIO.shared.setPlayer { [weak self] n, l, r, outNs in
             self?.render(n, l, r, outNs) ?? { for i in 0..<n { l[i] = 0; r[i] = 0 } }()
         }
@@ -161,6 +233,7 @@ final class AudioPlayer {
     func release() {
         running = false
         AudioIO.shared.setPlayer(nil)
+        AudioIO.shared.onError = nil
     }
 
     private func decode(_ p: AudioPacket) {
