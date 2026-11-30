@@ -15,7 +15,7 @@ class AudioBuffer(private val rate: Int = 48_000) {
     data class Clock(val hostUs: Long, val appliedMs: Double)
     private data class Anchor(val pos: Long, val hostUs: Long)
     private val perMs = rate / 1000.0
-    /** 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 1000 ms）+ 跳跃余量；不够会丢最旧的数据 */
+    /** 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 500 ms）+ 跳跃余量；不够会丢最旧的数据 */
     private val capacity = rate * 3
     private val samples = ShortArray(capacity * 2)
     private val anchors = ArrayDeque<Anchor>()

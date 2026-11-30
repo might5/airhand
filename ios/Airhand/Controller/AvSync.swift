@@ -19,7 +19,7 @@ final class AvSync {
 
     private static let ms: Int64 = 1_000_000
     private static let displayNs: Int64 = 8 * ms
-    /// 画面最多推迟这么久：必须容得下最大的缓冲档位（1000 ms）加自适应余量，
+    /// 画面最多推迟这么久：必须容得下最大的缓冲档位（500 ms）加自适应余量，
     /// 否则高延迟档下画面被这个上限截断、只能提前显示，音画差就露出来了
     static let maxVideoDelayNs: Int64 = 1500 * ms
     /// 声音最多为画面额外等这么久（≥ 最大的缓冲档位，不能把档位钳掉）
@@ -136,7 +136,7 @@ final class JitterBuffer {
 
     private let rate: Int
     private let perMs: Double
-    /// 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 1000 ms）+ 跳跃余量；不够会丢最旧的数据
+    /// 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 500 ms）+ 跳跃余量；不够会丢最旧的数据
     private let capacity: Int
     private var samples: [Int16]
     private var anchors: [Anchor] = []

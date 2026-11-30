@@ -121,7 +121,7 @@ class AvSync {
 
     companion object {
         /** 同步缓冲的档位（毫秒，0 = 关闭）：和控制台 avsync.ts 的 BUFFER_LEVELS、iOS 的 AvBuffer 一致 */
-        val BUFFER_LEVELS_MS = intArrayOf(0, 40, 80, 120, 150, 300, 500, 1000)
+        val BUFFER_LEVELS_MS = intArrayOf(0, 40, 80, 120, 150, 300, 500)
 
         /** 默认档位：80 ms（声音多缓冲 80 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐） */
         const val DEFAULT_BUFFER_MS = 80
@@ -132,11 +132,11 @@ class AvSync {
 
         private const val MS = 1_000_000L
         private const val DISPLAY_NS = 8 * MS
-        /** 声音最多为画面额外等这么久（≥ 最大的缓冲档位 1000 ms，不能把档位钳掉） */
+        /** 声音最多为画面额外等这么久（≥ 最大的缓冲档位 500 ms，不能把档位钳掉） */
         const val MAX_EXTRA_MS = 1200
 
         /**
-         * 画面最多推迟这么久：必须容得下最大的缓冲档位（1000 ms）加自适应余量，
+         * 画面最多推迟这么久：必须容得下最大的缓冲档位（500 ms）加自适应余量，
          * 否则高延迟档下画面被这个上限截断、只能提前显示，音画差就露出来了
          */
         const val MAX_VIDEO_DELAY_NS = 1500 * MS

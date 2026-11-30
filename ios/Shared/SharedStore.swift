@@ -60,7 +60,7 @@ enum SharedStore {
 
 /// 音画同步的缓冲档位（毫秒，0 = 关闭）：和控制台 avsync.ts 的 BUFFER_LEVELS、Android 的 BUFFER_LEVELS_MS 一致
 enum AvBuffer {
-    static let levelsMs = [0, 40, 80, 120, 150, 300, 500, 1000]
+    static let levelsMs = [0, 40, 80, 120, 150, 300, 500]
     /// 默认档位：80 ms（声音多缓冲 80 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐）
     static let defaultMs = 80
 

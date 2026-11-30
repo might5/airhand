@@ -160,7 +160,7 @@ test("同步缓冲：关掉音画同步时缓冲不生效", () => {
 });
 
 test("缓冲档位：任意值收成最近的档位", () => {
-  assert.deepEqual([...BUFFER_LEVELS], [0, 40, 80, 120, 150, 300, 500, 1000]);
+  assert.deepEqual([...BUFFER_LEVELS], [0, 40, 80, 120, 150, 300, 500]);
   assert.equal(clampBufferMs(0), 0);
   assert.equal(clampBufferMs(35), 40);
   assert.equal(clampBufferMs(100), 80);
@@ -168,29 +168,32 @@ test("缓冲档位：任意值收成最近的档位", () => {
   assert.equal(clampBufferMs(220), 150);
   assert.equal(clampBufferMs(260), 300);
   assert.equal(clampBufferMs(480), 500);
-  assert.equal(clampBufferMs(1000), 1000);
-  // 高出最高档的旧值 / 传错的值收成最高档，不会被 300 ms 的旧上限截断
-  assert.equal(clampBufferMs(1200), 1000);
-  assert.equal(clampBufferMs(10_000), 1000);
+  // 1000 ms 档已取消：历史写过的 1000（以及更高的旧值 / 传错的值）都收敛到最高档 500，
+  // 不会露出一个界面上不存在的档位
+  assert.equal(clampBufferMs(1000), 500);
+  assert.equal(clampBufferMs(1200), 500);
+  assert.equal(clampBufferMs(10_000), 500);
 });
 
-test("缓冲档位：最高档 1000 ms 撑得住，画面不被 MAX_VIDEO_DELAY_MS 截断", () => {
+test("缓冲档位：最高档 500 ms 撑得住，画面不被 MAX_VIDEO_DELAY_MS 截断", () => {
   const sync = new AvSync();
-  sync.setBufferMs(1000);
-  // applied 每 100 ms 追 20 ms，攒到 1000 ms 需要约 5 s
+  // 历史存下的 1000 先由收档逻辑收敛到 500，再下发给 AvSync
+  sync.setBufferMs(clampBufferMs(1000));
+  assert.equal(sync.bufferMs, 500);
+  // applied 每 100 ms 追 20 ms，攒到 500 ms 需要约 2.5 s
   const { sync: after, residuals, delays } = run({ seconds: 14, audioMs: 95, videoMs: () => 20, enabled: true }, sync);
-  assert.equal(after.bufferMs, 1000);
-  assert.ok(after.extraMs >= 1000, `extra ${after.extraMs}`);
+  assert.equal(after.bufferMs, 500);
+  assert.ok(after.extraMs >= 500, `extra ${after.extraMs}`);
   assert.ok(after.extraMs <= MAX_EXTRA_MS, "额外延迟不超过 MAX_EXTRA_MS");
   const r = tail(residuals, 12_000);
   assert.ok(maxAbs(r) < 1, `残差 ${maxAbs(r)} ms`);
-  // 画面推迟约 62（不缓冲时的音画差）+ 1000（档位），而且没被钳位截断
+  // 画面推迟约 62（不缓冲时的音画差）+ 500（档位），而且没被钳位截断
   const last = delays[delays.length - 1];
-  assert.ok(Math.abs(last - (62 + 1000)) < 4, `画面推迟 ${last} ms`);
+  assert.ok(Math.abs(last - (62 + 500)) < 4, `画面推迟 ${last} ms`);
   assert.ok(Math.max(...delays) <= MAX_VIDEO_DELAY_MS + 1e-6, "不超过画面最大推迟");
 });
 
-test("缓冲档位：超出最高档的值收成 MAX_EXTRA_MS，画面仍不被截断", () => {
+test("缓冲档位：直接传入超档值仍由保留的钳位常量兜住，画面不被截断", () => {
   const sync = new AvSync();
   sync.setBufferMs(5000);
   assert.equal(sync.bufferMs, MAX_EXTRA_MS);

@@ -50,19 +50,6 @@ enum OrbGlass {
     /// `Glass.regular` 是厚玻璃（自带更重的模糊与底色），大面积用在药丸和卡片上永远是一块闷板，
     /// 靠改染色 alpha 是调不动的（alpha 只影响着色浓淡，不改系统玻璃厚度）。
     static let clearVariant: Bool = true
-
-    /// 卡片玻璃**只铺在轮廓这一圈的宽度**（pt）。0 = 整面铺（球与首页卡片走这条，行为不变）。
-    ///
-    /// 为什么菜单卡片必须换成「只铺一圈」：球的通透不是参数调出来的，是**几何**给的。
-    /// 球直径 46pt，沿轮廓的折射带（Liquid Glass 里真正透光的那部分）几乎吃满整个面，
-    /// 整颗球基本就是一条「玻璃边」；同一段玻璃（同一个 `.clear` 变体、同一个 `tint = 0.12`）
-    /// 整面铺到 212×300 的卡片上时，边缘只剩周长那么一圈，剩下全是磨砂主体，
-    /// 而系统会按**面积**给材质加厚度 —— 所以卡片的每一层参数都和球一样，观感却永远比球闷一层。
-    /// 这也正是前面几轮改 tint（0.5→0.3→0.24→0.12）、改变体（regular→clear）、
-    /// 改老系统 fallback 叠层都无效的原因：差异不在这些参数上，在「玻璃元素有多大」上。
-    /// 把玻璃收回轮廓这一圈，卡片就回到与球同一档薄厚；中间保持通透、不再铺任何材质。
-    /// 想往回收一点（玻璃带更宽、更接近整面）就把这个值调大。
-    static let cardEdge: CGFloat = 24
 }
 
 /// 球与菜单卡片**共用**的同一段玻璃渲染：同一个变体判断、同一套 `OrbGlass` 参数、
@@ -72,9 +59,6 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     let shape: S
     /// 染色浓度（球与卡片统一取 `OrbGlass.tint`）
     var tint: Double = OrbGlass.tint
-    /// > 0：玻璃只生成在轮廓这一圈里（宽度 pt），中间不铺任何材质。
-    /// 只给大面积卡片用（`OrbGlass.cardEdge`）；球与首页卡片取默认 0，走的还是「整面一层玻璃」，行为不变。
-    var edge: CGFloat = 0
 
     var body: some View {
         #if compiler(>=6.2)
@@ -91,17 +75,11 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     #if compiler(>=6.2)
         /// iOS 26 液态玻璃：不手写 opacity，透明度由系统 Liquid Glass 渲染
         @available(iOS 26.0, *)
-        @ViewBuilder
         private var liquid: some View {
             let glass: Glass = OrbGlass.clearVariant
                 ? Glass.clear.tint(Theme.card.opacity(tint))
                 : Glass.regular.tint(Theme.card.opacity(tint))
-            if edge > 0 {
-                // 卡片：同一个 `Glass`、同一档染色，只把生成区域收成轮廓那一圈
-                Color.clear.glassEffect(glass, in: OrbGlassRing(base: shape, width: edge))
-            } else {
-                Color.clear.glassEffect(glass, in: shape)
-            }
+            return Color.clear.glassEffect(glass, in: shape)
         }
     #endif
 
@@ -110,37 +88,12 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     /// 之前这里转手交给 `GlassSurface`，而它会再叠两层：先垫一层自家深色 tint、又盖一层白色高光渐变，
     /// 底下才是材质 —— 球和菜单卡片放在远程画面上就是「两层磨砂叠着」，卡片面积一大，看着就比球更闷、
     /// 还多出一层说不清的模糊。这里不再叠着色层与高光层，材质之外只留描边（描边是线条，不是模糊层）。
-    @ViewBuilder
     private var fallback: some View {
-        if edge > 0 {
-            // 卡片：材质同样只铺在轮廓这一圈，中间通透
-            shape
-                .strokeBorder(.ultraThinMaterial, lineWidth: edge)
-                .overlay {
-                    shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-                }
-        } else {
-            shape
-                .fill(.ultraThinMaterial)
-                .overlay {
-                    shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
-                }
-        }
-    }
-}
-
-/// 只沿轮廓一圈生成玻璃的形状：路径 = 原形状按 `width` 描边后的环。
-/// 交给 `glassEffect(_:in:)` 之后，玻璃就只落在这一圈里，中间不铺任何东西。
-/// 目的见 `OrbGlass.cardEdge`：让大卡片的玻璃元素回到和球同量级的「薄边」，而不是一整块磨砂面。
-struct OrbGlassRing<S: InsettableShape>: Shape {
-    let base: S
-    let width: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        // 先内缩半个带宽，描边才是「贴着轮廓内沿」的一整圈（不会有一半画到卡片外面去）
-        let inset = rect.insetBy(dx: width / 2, dy: width / 2)
-        guard inset.width > 0, inset.height > 0, width > 0 else { return Path() }
-        return base.path(in: inset).strokedPath(StrokeStyle(lineWidth: width))
+        shape
+            .fill(.ultraThinMaterial)
+            .overlay {
+                shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+            }
     }
 }
 

@@ -322,7 +322,7 @@ private fun TvMenu(
         TvMenuItem(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(if (avSyncOn) R.string.on else R.string.off)) {
             session.setAvSync(!avSyncOn)
         }
-        // 同步缓冲档位：遥控器上不方便做一排按钮，按一下换下一档（关闭 → 40 → 80 → 120 → 150）
+        // 同步缓冲档位：遥控器上不方便做一排按钮，按一下换下一档（关闭 → 40 → 80 → 120 → 150 → 300 → 500，循环）
         if (avSyncOn) {
             val bufferMs by session.avBufferMs.collectAsState()
             val levels = AvSync.BUFFER_LEVELS_MS

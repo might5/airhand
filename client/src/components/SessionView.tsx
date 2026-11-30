@@ -612,7 +612,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     {t("session.avBuffer")}
                     <span className="muted small block">{t("session.avBufferHint")}</span>
                   </span>
-                  {/* 档位多（8 个）时分两行，窄窗口也放得下 */}
+                  {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
                   <div className="segmented wrap">
                     {BUFFER_LEVELS.map((ms) => (
                       <button

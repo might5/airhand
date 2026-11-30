@@ -180,11 +180,11 @@ final class VideoDecoder {
         }
         let arrival = Clock.nowNs
         _ = sync.onVideo(hostUs: p.ptsUs, arrivalNs: arrival, decodeNs: decodeAvgNs)
-        // 解码最迟期限：跟随画面最大推迟，否则 1000 ms 缓冲档下会被这个期限逼着提前解码/显示
+        // 解码最迟期限：跟随画面最大推迟，否则高延迟档下会被这个期限逼着提前解码/显示
         p.deadlineNs = arrival + AvSync.maxVideoDelayNs
         pending.append(p)
         pendingBytes += p.length
-        // 同步时排队的帧要装下最大的缓冲档位（1000 ms，120 fps 就是 120 帧），留余量到 300
+        // 同步时排队的帧要装下最大的缓冲档位（500 ms，120 fps 就是 60 帧）+ 画面最大推迟的自适应余量，留到 300
         if pending.count > (sync.enabled ? 300 : 12) || pendingBytes > 64 << 20 {
             Log.warn("decoder is not keeping up (\(pending.count) frames queued), waiting for a keyframe")
             dropPending()
