@@ -683,7 +683,10 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
     } else {
         st.controller == ServerState::Connected
     };
-    let _ = tray.set_icon(Some(icon_for(online)));
+    // macOS 必须用 set_icon_with_as_template：单独 set_icon 会把 NSImage 的模板标记重置成
+    // false（tray-icon 内部固定传 false），刷新一次之后图标就不再跟随菜单栏明暗反色，
+    // 深色壁纸下黑图标直接看不见。这一步把图标和模板标记一起设置，顺便避免闪一下。
+    let _ = tray.set_icon_with_as_template(Some(icon_for(online)), cfg!(target_os = "macos"));
     let code_line = |code: u32| {
         let code = airhand_proto::format_code(code);
         tr!("控制码 {code}", "Control code {code}")
