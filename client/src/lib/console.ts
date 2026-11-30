@@ -48,8 +48,8 @@ export interface ViewOutput {
 /** 主线程对一个会话的画面（在 Worker 里）的操作 */
 export interface MediaView {
   readonly id: number;
-  /** 音画同步是否生效（开关打开且正在播放声音） */
-  setSync(on: boolean): void;
+  /** 音画同步是否生效（开关打开且正在播放声音）、缓冲档位（毫秒，见 avsync.ts） */
+  setSync(on: boolean, bufferMs: number): void;
   /** 声音输出：音频线程的端口（见 audio.ts）；null = 不播放 */
   setAudio(port: MessagePort | null): void;
   /** 本机麦克风：采集它的音频线程的端口（见 mic.ts），Worker 编码之后发给被控端；null = 不发 */
@@ -391,7 +391,7 @@ export class ConsoleLink {
     this.post({ t: "view", id, canvas: offscreen }, [offscreen]);
     return {
       id,
-      setSync: (on) => this.post({ t: "sync", id, on }),
+      setSync: (on, bufferMs) => this.post({ t: "sync", id, on, bufferMs }),
       setAudio: (port) => this.post({ t: "audio", id, port }, port ? [port] : []),
       setMic: (port) => this.post({ t: "mic", id, port }, port ? [port] : []),
       // Worker 的 performance.now() 从它自己创建时算起：换成绝对时间交过去

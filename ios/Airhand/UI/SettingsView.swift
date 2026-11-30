@@ -106,6 +106,14 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $app.settings.audio) { labeled("play_audio", "play_audio_desc") }
                     Toggle(isOn: $app.settings.avSync) { labeled("av_sync", "av_sync_desc") }
+                    Picker(selection: $app.settings.avBufferMs) {
+                        ForEach(AvBuffer.levelsMs, id: \.self) { ms in
+                            Text(ms == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", ms)).tag(ms)
+                        }
+                    } label: {
+                        labeled("av_buffer", "av_buffer_desc")
+                    }
+                    .disabled(!app.settings.avSync)
                     Toggle(isOn: $app.settings.localCursor) { labeled("local_cursor", "local_cursor_desc") }
                     Button(L.t("show_tips")) { showTips = true }
                 }

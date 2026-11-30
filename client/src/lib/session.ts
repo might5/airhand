@@ -52,7 +52,7 @@ import { bestCodec, codecUsable } from "./codec";
 import type { MediaView } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
-import { store } from "./store";
+import { loadAvBuffer, loadAvSync, saveAvBuffer, saveAvSync, store } from "./store";
 import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area, type EnhanceLevel } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
@@ -160,8 +160,13 @@ export class RemoteSession {
   clipboardSync = true;
   /** 播放远程声音（用户开关；实际只在当前查看的会话上播放） */
   audioEnabled = true;
-  /** 音画同步开关（用户设置；实际只在播放声音时生效） */
-  avSync = false;
+  /** 音画同步开关（用户设置；实际只在播放声音时生效；记在本机，见 store.ts） */
+  avSync = loadAvSync();
+  /**
+   * 音画同步时的缓冲档位（毫秒，见 avsync.ts 的 BUFFER_LEVELS；0 = 关闭）。
+   * 声音多缓冲这么久，画面跟着推迟同样多：音画差不变，多出来的是吸收网络抖动的余量
+   */
+  avBufferMs = loadAvBuffer();
   /** 对方能不能接本机的麦克风（hello 之后对方会说）；对方的版本旧、还没说时为 null：不显示麦克风 */
   micState: MicState | null = null;
   /** 对方打不开虚拟麦克风的原因（英文技术信息） */
@@ -1300,6 +1305,19 @@ export class RemoteSession {
   /** 音画同步开关：打开后画面会推迟到与声音对齐（操作反馈也会跟着变慢） */
   setAvSync(v: boolean) {
     this.avSync = v;
+    saveAvSync(v);
+    this.applySyncState();
+    this.emit();
+  }
+
+  /**
+   * 音画同步的缓冲档位（毫秒，0 = 关闭）：声音多缓冲这么久吸收网络抖动，
+   * 画面 due 跟着后移同样多，所以音画仍然对齐，只是操作反馈再慢这么久
+   */
+  setAvBufferMs(ms: number) {
+    if (ms === this.avBufferMs) return;
+    this.avBufferMs = ms;
+    saveAvBuffer(ms);
     this.applySyncState();
     this.emit();
   }
@@ -1307,7 +1325,7 @@ export class RemoteSession {
   /** 同步只在开关打开且正在播放声音时生效；不生效时排队的画面立即显示，声音也不再为画面额外等待 */
   private applySyncState() {
     this.syncOn = this.avSync && this.audioOn;
-    this.view.setSync(this.syncOn);
+    this.view.setSync(this.syncOn, this.avBufferMs);
   }
 
   private syncAudio() {

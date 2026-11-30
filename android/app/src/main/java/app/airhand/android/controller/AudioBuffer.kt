@@ -15,7 +15,8 @@ class AudioBuffer(private val rate: Int = 48_000) {
     data class Clock(val hostUs: Long, val appliedMs: Double)
     private data class Anchor(val pos: Long, val hostUs: Long)
     private val perMs = rate / 1000.0
-    private val capacity = rate * 2
+    /** 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 1000 ms）+ 跳跃余量；不够会丢最旧的数据 */
+    private val capacity = rate * 3
     private val samples = ShortArray(capacity * 2)
     private val anchors = ArrayDeque<Anchor>()
     private var written = 0L
@@ -50,7 +51,7 @@ class AudioBuffer(private val rate: Int = 48_000) {
     private val goal: Double get() = target + extra
 
     fun setExtraDelay(ms: Int) {
-        val next = ms.coerceIn(0, 300) * perMs
+        val next = ms.coerceIn(0, AvSync.MAX_EXTRA_MS) * perMs
         if (playing && next - extra > 60 * perMs) rebuffer = true
         extra = next
     }

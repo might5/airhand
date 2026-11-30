@@ -46,7 +46,6 @@
     <!-- Remote tab -->
     <string name="connect_title">Connect to a device</string>
     <string name="connect_hint">Enter the 6-digit control code shown in Airhand on the other device</string>
-    <string name="connect_code_label">Control code</string>
     <string name="connect_paste">Paste code</string>
     <string name="connect_no_code_in_clipboard">There\'s no control code on the clipboard</string>
     <string name="my_devices">My devices</string>
@@ -189,6 +188,10 @@
     <string name="play_audio_desc">Turn on sound when connected</string>
     <string name="av_sync">A/V sync</string>
     <string name="av_sync_desc">Align picture and sound for videos, with extra control latency. Active while sound is playing.</string>
+    <string name="av_buffer">Sync buffer</string>
+    <string name="av_buffer_desc">Extra sound buffering to absorb network jitter; the picture waits the same amount, so sync is kept</string>
+    <string name="av_buffer_off">Off</string>
+    <string name="av_buffer_value">%1$d ms</string>
     <string name="show_stats">Show stats overlay</string>
     <string name="show_stats_desc">Show the path, codec, frame rate, resolution, bitrate, decoder, latency and stalled frames above the remote screen</string>
     <string name="auto_rotate">Auto-rotate screen</string>

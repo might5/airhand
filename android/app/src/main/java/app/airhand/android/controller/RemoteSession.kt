@@ -105,6 +105,7 @@ class RemoteSession(
     val cursor = MutableStateFlow(CursorState())
     val audioOn = MutableStateFlow(app.settings.value.audio)
     val avSyncOn = MutableStateFlow(app.settings.value.avSync)
+    val avBufferMs = MutableStateFlow(AvSync.clampBufferMs(app.settings.value.avBufferMs))
 
     /** 锁定鼠标：鼠标一直只发移动了多少、不发位置（被控端隐藏光标时会自动这样，这是手动打开的） */
     val mouseLock = MutableStateFlow(false)
@@ -711,6 +712,17 @@ class RemoteSession(
         decoder.refreshTiming()
     }
 
+    /** 同步缓冲档位（毫秒，0 = 关闭）：声音至少多缓冲这么久，画面跟着后移，音画仍然对齐 */
+    @Synchronized
+    fun setAvBufferMs(ms: Int) {
+        val next = AvSync.clampBufferMs(ms)
+        if (avBufferMs.value == next) return
+        avBufferMs.value = next
+        app.updateSettings { it.copy(avBufferMs = next) }
+        sync.setBufferMs(next)
+        decoder.refreshTiming()
+    }
+
     /** `tell`：告诉对方开始发声音（连上的时候对方已经按握手里说的开始了，不用） */
     @Synchronized
     private fun startAudio(tell: Boolean = true) {
@@ -719,6 +731,7 @@ class RemoteSession(
             audioError.value = null
             val token = sync.reset()
             audioToken = token
+            sync.setBufferMs(avBufferMs.value)
             sync.setEnabled(avSyncOn.value)
             audio = AudioPlayer(sync, token) { error ->
                 synchronized(this) {

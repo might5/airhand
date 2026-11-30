@@ -40,8 +40,8 @@ export type ToWorker =
   | { t: "sid"; ch: number; sid: number }
   /** 会话结束了：ch 的包不再要 */
   | { t: "unbind"; ch: number }
-  /** 音画同步开关 */
-  | { t: "sync"; id: number; on: boolean }
+  /** 音画同步开关 + 缓冲档位（见 avsync.ts 的 BUFFER_LEVELS） */
+  | { t: "sync"; id: number; on: boolean; bufferMs: number }
   /** 声音输出（音频线程的端口，见 audio.ts）；null = 不播放 */
   | { t: "audio"; id: number; port: MessagePort | null }
   /** 本机麦克风（采集它的音频线程的端口，见 mic.ts）；null = 不发 */
@@ -358,6 +358,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case "sync":
       // 不生效时排着的画面马上显示，声音也不再为画面额外等
       view.sync.enabled = m.on;
+      // 缓冲档位：声音至少多缓冲这么久，画面 due 跟着后移同样多（见 avsync.ts 的 update）
+      view.sync.setBufferMs(m.bufferMs);
       if (!m.on) for (const s of view.screens.values()) s.video.flush();
       view.updateSync();
       return;

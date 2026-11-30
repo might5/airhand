@@ -156,8 +156,13 @@ struct GlassBackdrop: View {
 }
 
 /// 圆角卡片
+///
+/// 只开了颜色口子（`fill` / `line`）：首页按桌面端的色板传实色 #252a36 + 细描边，
+/// 其它页面不传就还是原来的液态玻璃 + `Theme.stroke`，排版/圆角/内边距一处没动。
 struct Card<Content: View>: View {
     var padding: CGFloat = 16
+    var fill: Color?
+    var line: Color = Theme.stroke
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -165,15 +170,22 @@ struct Card<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             // iOS 26 上卡片也是液态玻璃（底下的画面/渐变透上来），老系统回退成深色卡片 + 材质
-            .background { GlassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.card.opacity(0.55)) }
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
+            .background {
+                if let fill {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill)
+                } else {
+                    GlassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.card.opacity(0.55))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(line))
     }
 }
 
 struct SectionTitle: View {
     let text: String
+    var color: Color = Theme.sub
     var body: some View {
-        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(Theme.sub).textCase(nil)
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(color).textCase(nil)
             .padding(.horizontal, 4)
     }
 }
@@ -181,12 +193,14 @@ struct SectionTitle: View {
 /// 渐变的主按钮
 struct PrimaryButtonStyle: ButtonStyle {
     var enabled = true
+    var fill: LinearGradient = Theme.gradient
+    var text: Color = .white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundStyle(.white)
+            .foregroundStyle(text)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(Theme.gradient.opacity(enabled ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(fill.opacity(enabled ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
             .animation(.spring(duration: 0.2), value: configuration.isPressed)
@@ -195,14 +209,16 @@ struct PrimaryButtonStyle: ButtonStyle {
 
 struct SecondaryButtonStyle: ButtonStyle {
     var tint: Color = Theme.text
+    var fill: Color = Theme.cardHi
+    var line: Color = Theme.stroke
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
-            .background(Theme.cardHi, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.stroke))
+            .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(line))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }
@@ -213,6 +229,9 @@ struct StatusPill: View {
     let color: Color
     let text: String
     var spinning = false
+    var fill: Color?
+    var line: Color = Theme.stroke
+    var textColor: Color = Theme.sub
 
     var body: some View {
         HStack(spacing: 6) {
@@ -222,11 +241,17 @@ struct StatusPill: View {
                 Circle().fill(color).frame(width: 7, height: 7)
                     .shadow(color: color.opacity(0.8), radius: 4)
             }
-            Text(text).font(.caption.weight(.medium)).foregroundStyle(Theme.sub).lineLimit(1)
+            Text(text).font(.caption.weight(.medium)).foregroundStyle(textColor).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background { GlassSurface(Capsule(), tint: Theme.card.opacity(0.6)) }
-        .overlay(Capsule().stroke(Theme.stroke))
+        .background {
+            if let fill {
+                Capsule().fill(fill)
+            } else {
+                GlassSurface(Capsule(), tint: Theme.card.opacity(0.6))
+            }
+        }
+        .overlay(Capsule().stroke(line))
     }
 }
 
@@ -234,12 +259,22 @@ struct StatusPill: View {
 struct DeviceIcon: View {
     let os: OsKind
     var size: CGFloat = 44
+    /// 首页按桌面端传：深色实底 + 细描边 + 中性灰图标；不传仍是原来的品牌渐变底
+    var solid: Color?
+    var lineColor: Color = Color.white.opacity(0.08)
+    var iconTint: Color = .white
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Theme.softGradient)
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).stroke(Color.white.opacity(0.08))
-            Image(systemName: os.symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(.white)
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                .fill(solid ?? Color.clear)
+                .overlay {
+                    if solid == nil {
+                        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).fill(Theme.softGradient)
+                    }
+                }
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous).stroke(lineColor)
+            Image(systemName: os.symbol).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(iconTint)
         }
         .frame(width: size, height: size)
     }
@@ -349,150 +384,4 @@ enum Home {
     // 图标底座（.avatar：rgba(0,0,0,0.28)）/ 头图（.hero-icon 的灰蓝竖向渐变）
     static let avatarFill = Color.black.opacity(0.28)
     static let hero = LinearGradient(colors: [Color(hex: 0x2C3140), Color(hex: 0x202431)], startPoint: .top, endPoint: .bottom)
-}
-
-/// 首页底色：和桌面端 `.newtab` 同一层——深蓝灰竖向渐变加上中上部散开的灰蓝光晕，
-/// 静态、无动效、不带紫青。
-struct HomeBackground: View {
-    var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(stops: [.init(color: Home.bgTop, location: 0),
-                                   .init(color: Home.bg, location: 0.7),
-                                   .init(color: Home.bg, location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [Home.glow.opacity(0.22), .clear],
-                           center: UnitPoint(x: 0.5, y: 0.16), startRadius: 0, endRadius: 420)
-        }
-        .ignoresSafeArea()
-    }
-}
-
-/// 首页卡片（`.nt-card`）：实色 #252a36、1px 细描边、16 圆角、顶部 1px 高光。
-/// 不再是半透明材质/玻璃——桌面端首页的卡片是实色块，移动端跟着走同一套。
-struct HomeCard<Content: View>: View {
-    var padding: CGFloat = 18
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Home.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(alignment: .top) {
-                // box-shadow 里的 inset 0 1px 0 rgba(255,255,255,0.05)
-                Capsule().fill(Color.white.opacity(0.05)).frame(height: 1).padding(.horizontal, 24)
-            }
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Home.cardLine))
-            .shadow(color: .black.opacity(0.38), radius: 22, y: 14)
-    }
-}
-
-/// 卡片里的字段标题（`.nt-label`）：12pt 半粗、次级灰
-struct HomeLabel: View {
-    let text: String
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(Home.text2)
-            .frame(minHeight: 18, alignment: .leading)
-    }
-}
-
-/// 主按钮（`.primary-btn`）：中性白金属渐变 + 黑字；不能点的时候是一块安静的玻璃，而不是发灰的渐变
-struct HomePrimaryButtonStyle: ButtonStyle {
-    var enabled = true
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(enabled ? Home.brandText : Home.text3)
-            .frame(maxWidth: .infinity, minHeight: 50)
-            .background {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(enabled ? AnyShapeStyle(Home.brand) : AnyShapeStyle(Home.soft))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(enabled ? Color.clear : Home.edge)
-            }
-            .shadow(color: enabled ? .black.opacity(0.45) : .clear, radius: 12, y: 6)
-            .scaleEffect(configuration.isPressed ? 0.99 : 1)
-            .opacity(configuration.isPressed ? 0.92 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
-    }
-}
-
-/// 卡片里的次要文字按钮（`.text-btn`）：没有底、没有框，只有次级灰
-struct HomeTextButtonStyle: ButtonStyle {
-    var tint: Color = Home.text2
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(minHeight: 34)
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
-    }
-}
-
-/// “我的设备”的段标题（`.section-title`）：小图标 + 12.5pt 半粗次级灰 + 数量角标
-struct HomeSectionTitle: View {
-    let text: String
-    var count: Int? = nil
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "desktopcomputer")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Home.text3)
-            Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Home.text2)
-            if let count {
-                Text("\(count)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Home.text3)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 28)
-        .padding(.horizontal, 4)
-    }
-}
-
-/// 设备图标（`.device-item .avatar` / `.avatar`）：深色实底 + 细描边，图标取中性白
-struct HomeAvatar: View {
-    let os: OsKind
-    var size: CGFloat = 36
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        ZStack {
-            shape.fill(Home.avatarFill)
-            shape.strokeBorder(Home.edge2)
-            Image(systemName: os.symbol).font(.system(size: size * 0.5, weight: .regular)).foregroundStyle(Home.text)
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-/// 顶栏的服务器状态胶囊：中性底 + 一根状态色圆点，和桌面端一样把彩色压到最小
-struct HomeStatusPill: View {
-    let color: Color
-    let text: String
-    var spinning = false
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if spinning {
-                ProgressView().controlSize(.mini).tint(color)
-            } else {
-                Circle().fill(color).frame(width: 7, height: 7)
-            }
-            Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Home.text2).lineLimit(1)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(Home.soft, in: Capsule())
-        .overlay(Capsule().strokeBorder(Home.edge))
-    }
 }

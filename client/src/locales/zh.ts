@@ -188,6 +188,10 @@ export default {
   "session.playSound": "播放远程声音",
   "session.avSync": "音画同步",
   "session.avSyncHint": "画面等声音对齐，适合看视频；操作会变慢",
+  "session.avBuffer": "同步缓冲",
+  "session.avBufferHint": "声音多缓冲这么久吸收网络抖动，画面跟着推迟同样多，仍然对齐；网络不好时调大",
+  "session.avBufferOff": "关闭",
+  "session.avBufferLevel": "{ms} ms",
   "session.mic": "麦克风",
   "session.micOn": "麦克风（正在发给对方）",
   "session.privacy": "防窥模式",
@@ -265,6 +269,7 @@ export default {
   "sync.wasAudioLate": "原本声音晚 {ms} ms",
   "sync.wasVideoLate": "原本画面晚 {ms} ms",
   "sync.audioDelayed": "已同步：声音多等 {ms} ms（{before}）",
+  "sync.buffered": "已同步：声音多缓冲 {ms} ms 吸收网络抖动（{before}）",
   "sync.videoDelayed": "已同步：画面推迟 {ms} ms（{before}）",
 
   // 麦克风：对方电脑上的程序从这个录音设备读到你的声音

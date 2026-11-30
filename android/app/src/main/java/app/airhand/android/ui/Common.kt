@@ -1,6 +1,5 @@
 package app.airhand.android.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +61,6 @@ import app.airhand.android.R
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.ServerState
 import app.airhand.android.ui.theme.Brand
-import app.airhand.android.ui.theme.Home
 import app.airhand.android.ui.theme.Mono
 import kotlin.math.roundToInt
 
@@ -89,32 +87,17 @@ fun osIcon(os: String?): ImageVector = when (OsKind.of(os)) {
     OsKind.UNKNOWN -> Icons.Outlined.Computer
 }
 
-/**
- * 设备图标（按系统），放在底色里。
- * [homeStyle] 为真时用首页那套（桌面端 `.device-item .avatar`）：圆角方、近黑底 + 细描边、图标走中性灰。
- */
+/** 设备图标（按系统），放在圆形的底色里 */
 @Composable
-fun OsAvatar(
-    os: String?,
-    size: Dp = 44.dp,
-    tint: Color = MaterialTheme.colorScheme.primary,
-    homeStyle: Boolean = false,
-) {
-    val shape = if (homeStyle) RoundedCornerShape(size * 0.28f) else CircleShape
+fun OsAvatar(os: String?, size: Dp = 44.dp, tint: Color = MaterialTheme.colorScheme.primary) {
     Box(
         Modifier
             .size(size)
-            .clip(shape)
-            .background(if (homeStyle) Color(0x47000000) else tint.copy(alpha = 0.14f))
-            .then(if (homeStyle) Modifier.border(1.dp, Home.edge2, shape) else Modifier),
+            .clip(CircleShape)
+            .background(tint.copy(alpha = 0.14f)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            osIcon(os),
-            null,
-            tint = if (homeStyle) Home.text2 else tint,
-            modifier = Modifier.size(size * (if (homeStyle) 0.5f else 0.52f)),
-        )
+        Icon(osIcon(os), null, tint = tint, modifier = Modifier.size(size * 0.52f))
     }
 }
 
@@ -124,15 +107,9 @@ fun serverColor(s: ServerState): Color = when (s) {
     is ServerState.Disconnected -> Brand.bad
 }
 
-private fun serverColorHome(s: ServerState): Color = when (s) {
-    ServerState.Connected -> Home.good
-    ServerState.Connecting -> Home.warn
-    is ServerState.Disconnected -> Home.bad
-}
-
-/** 与服务器的连接状态：小圆点 + 文字。[homeStyle] 为真时用首页那套浅玻璃 + 细描边、中性灰文字 */
+/** 与服务器的连接状态：小圆点 + 文字 */
 @Composable
-fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null, homeStyle: Boolean = false) {
+fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null) {
     val text = when (state) {
         ServerState.Connected -> stringResource(R.string.server_online)
         ServerState.Connecting -> stringResource(R.string.server_connecting)
@@ -140,18 +117,13 @@ fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null, homeStyle: Boo
     }
     Surface(
         shape = CircleShape,
-        color = if (homeStyle) Home.soft else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (homeStyle) BorderStroke(1.dp, Home.edge) else null,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier,
     ) {
-        Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(if (homeStyle) 7.dp else 8.dp).clip(CircleShape).background(if (homeStyle) serverColorHome(state) else serverColor(state)))
-            Spacer(Modifier.width(7.dp))
-            if (homeStyle) {
-                Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = Home.text2)
-            } else {
-                Text(text, style = MaterialTheme.typography.labelMedium)
-            }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(serverColor(state)))
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -159,48 +131,19 @@ fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null, homeStyle: Boo
 /** 百分比滑块的值：按 [step] 取整，限制在 [min]..[max] */
 fun snapPercent(raw: Float, min: Int, max: Int, step: Int): Int = ((raw / step).roundToInt() * step).coerceIn(min, max)
 
-/**
- * 分组标题。[homeStyle] 为真时跟桌面端 `.section-title` 一致：12.5sp / SemiBold / 中性灰
- * （不再用主题主色），右侧可以跟一枚条目数小徽标。
- */
 @Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier, count: Int? = null, homeStyle: Boolean = false) {
-    if (!homeStyle) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp),
-        )
-        return
-    }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Home.text2)
-        if (count != null && count > 0) {
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x14FFFFFF))
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-            ) {
-                Text("$count", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Home.text3)
-            }
-        }
-    }
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 8.dp),
+    )
 }
 
 /**
  * 6 位控制码输入框：六个格子，只能输入数字，可以粘贴"123 456"这样的文本。
  * 输满 6 位时调用 [onComplete]。
- *
- * [homeStyle] 为真时跟桌面端 `.code-box` 一致：深色输入槽 + 1px 细描边，填过的格子描边亮一档，
- * 当前格子一圈沙色；否则沿用主题色（主色描边、2dp 高亮）。
  */
 @Composable
 fun CodeInput(
@@ -211,7 +154,6 @@ fun CodeInput(
     enabled: Boolean = true,
     isError: Boolean = false,
     focusRequester: FocusRequester = remember { FocusRequester() },
-    homeStyle: Boolean = false,
 ) {
     var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (tfv.text != value) tfv = TextFieldValue(value, TextRange(value.length))
@@ -242,19 +184,18 @@ fun CodeInput(
                         if (i == 3) Spacer(Modifier.width(6.dp))
                         val c = value.getOrNull(i)
                         val active = i == value.length && enabled
-                        val shape = RoundedCornerShape(if (homeStyle) 14.dp else 12.dp)
                         val border = when {
-                            isError -> if (homeStyle) Home.bad.copy(alpha = 0.55f) else MaterialTheme.colorScheme.error
-                            active -> if (homeStyle) Home.accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.primary
-                            else -> if (homeStyle) (if (c != null) Home.edge3 else Home.edge2) else MaterialTheme.colorScheme.outlineVariant
+                            isError -> MaterialTheme.colorScheme.error
+                            active -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outlineVariant
                         }
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(if (homeStyle) 58.dp else 56.dp)
-                                .clip(shape)
-                                .background(if (homeStyle) Home.well else MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
-                                .border(if (homeStyle) 1.dp else if (active || isError) 2.dp else 1.dp, border, shape),
+                                .height(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
+                                .border(if (active || isError) 2.dp else 1.dp, border, RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -262,7 +203,7 @@ fun CodeInput(
                                 fontFamily = Mono,
                                 fontSize = 26.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (homeStyle) Home.text else MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }

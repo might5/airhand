@@ -13,10 +13,28 @@
 
 /** 画到 Canvas 之后到真正显示出来的平均时间（约半个刷新周期） */
 export const DISPLAY_MS = 8;
-/** 画面最多推迟这么久（声音缓冲异常大时不跟） */
-export const MAX_VIDEO_DELAY_MS = 500;
-/** 声音最多为画面额外等这么久 */
-export const MAX_EXTRA_MS = 300;
+/**
+ * 画面最多推迟这么久（声音缓冲异常大时不跟）。
+ * 必须容得下最大的缓冲档位（1000 ms）加上自适应余量，否则高延迟档下画面会被这个上限截断、
+ * 只能提前显示，音画差就露出来了。
+ */
+export const MAX_VIDEO_DELAY_MS = 1500;
+/** 声音最多为画面额外等这么久（≥ 最大的缓冲档位；同理不能把档位钳掉） */
+export const MAX_EXTRA_MS = 1200;
+/**
+ * 同步时声音至少多缓冲的档位（毫秒，0 = 关闭）。
+ * 多缓冲一点就有余量吸收网络抖动：声音晚听到 B，画面 due 也跟着后移 B，音画仍然对齐，
+ * 只是操作反馈变慢 B（用户已经接受这个延迟，见 SessionView 的音画同步开关）。
+ */
+export const BUFFER_LEVELS = [0, 40, 80, 120, 150, 300, 500, 1000] as const;
+/** 默认档位：80 ms */
+export const DEFAULT_BUFFER_MS = 80;
+/** 把任意值收成档位（设置里读出来的、旧版本存的、界面传错的值） */
+export function clampBufferMs(ms: number): number {
+  let best: number = BUFFER_LEVELS[0];
+  for (const level of BUFFER_LEVELS) if (Math.abs(level - ms) < Math.abs(best - ms)) best = level;
+  return Math.min(best, MAX_EXTRA_MS);
+}
 /** 统计画面偏移的时间窗口 */
 const WINDOW_MS = 3_000;
 /** 两次调整声音额外延迟的最短间隔 */
@@ -47,6 +65,12 @@ export class AvSync {
   enabled = false;
   /** 声音额外延迟（已下发给播放器的值） */
   extraMs = 0;
+  /**
+   * 声音至少额外缓冲这么久（会话里的档位，见 BUFFER_LEVELS；只在 enabled 时生效）。
+   * 它是 extraMs 的下限：声音多缓冲 B，画面 due 自然也跟着后移 B，音画差不变，
+   * 而网络抖动时有 B 的余量可用（不足时 update 会照旧自适应抬高）。
+   */
+  bufferMs = 0;
 
   /** 声音偏移 A（平滑后） */
   private audio: number | null = null;
@@ -59,10 +83,12 @@ export class AvSync {
 
   /** 声音时钟报告：被控端 `hostUs` 采集的声音在本地 `localMs` 被听到。`appliedMs` = 已生效的额外延迟 */
   onAudioClock(hostUs: number, localMs: number, appliedMs: number) {
-    const off = localMs - hostUs / 1000;
-    if (this.audio === null || Math.abs(off - this.audio) > SNAP_MS) this.audio = off;
-    else this.audio += (off - this.audio) * 0.1;
-    this.audioBase = this.audio - appliedMs;
+    // 平滑的是去掉额外延迟之后的偏移：延迟本身变了（例如换缓冲档位）是立刻生效的，
+    // 对齐不该跟着慢慢飘过去（平滑它会让声音换档位后有几秒的错位）
+    const base = localMs - hostUs / 1000 - appliedMs;
+    if (this.audioBase === null || Math.abs(base - this.audioBase) > SNAP_MS) this.audioBase = base;
+    else this.audioBase += (base - this.audioBase) * 0.1;
+    this.audio = this.audioBase + appliedMs;
   }
 
   /**
@@ -85,9 +111,19 @@ export class AvSync {
     return due;
   }
 
+  /** 换缓冲档位：下一帧起就按新下限算（不用等下一次调整窗口） */
+  setBufferMs(ms: number) {
+    const next = Math.min(Math.max(Math.round(ms), 0), MAX_EXTRA_MS);
+    if (next === this.bufferMs) return;
+    this.bufferMs = next;
+    this.lastUpdate = -Infinity;
+  }
+
   /** 定期调用。声音需要的额外延迟变化时返回新值，否则返回 null。 */
   update(nowMs: number): number | null {
     let next = this.extraMs;
+    // 缓冲档位：打开同步时声音至少多等这么久（关掉时立即归零，不让缓冲留着）
+    const floor = this.enabled ? this.bufferMs : 0;
     if (!this.enabled || this.audioBase === null) {
       next = 0;
     } else if (nowMs - this.lastUpdate >= UPDATE_MS && this.video.length >= 10) {
@@ -96,9 +132,13 @@ export class AvSync {
         this.video.map((s) => s.off),
         0.9,
       );
-      const want = Math.min(MAX_EXTRA_MS, Math.max(0, v - this.audioBase));
+      // 下限是缓冲档位：画面比声音快也至少多缓冲这么久（画面 due 跟着后移同样多，音画差不变）
+      const want = Math.min(MAX_EXTRA_MS, Math.max(floor, v - this.audioBase));
       if (want > this.extraMs + RAISE_MS) next = Math.round(want + 5);
       else if (want < this.extraMs - LOWER_MS) next = Math.round(want > 0 ? want + 5 : 0);
+    } else if (next < floor) {
+      // 还没测够（或者刚换了档位）：先按档位缓冲，画面照样对齐
+      next = floor;
     }
     if (next === this.extraMs) return null;
     this.lastUpdate = nowMs;

@@ -384,6 +384,9 @@ struct OrbToolbar: View {
             row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
                 session.setAvSync(!session.avSyncOn)
             }
+            if session.avSyncOn {
+                bufferRow
+            }
             if let e = session.encoder {
                 Text(L.t("encoder_info", e.codec.label, e.width, e.height, e.name, e.hardware ? L.t("hardware") : L.t("software")))
                     .font(.caption2)
@@ -393,6 +396,47 @@ struct OrbToolbar: View {
                     .padding(.top, 4)
             }
         }
+    }
+
+    /// 同步缓冲档位：打开同步后声音多缓冲这么久（画面跟着推迟同样多，音画仍对齐），
+    /// 一排小按钮，和桌面端喇叭菜单里的分段按钮一致
+    private var bufferRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L.t("av_buffer_desc")).font(.caption2).foregroundStyle(inkSub)
+                .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
+                .fixedSize(horizontal: false, vertical: true)
+            // 8 个档位一行放不下（窄机型会挤成一团），4 列网格自动折成两行
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+                ForEach(AvBuffer.levelsMs, id: \.self) { ms in
+                    let on = session.avBufferMs == ms
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        session.setAvBufferMs(ms)
+                    } label: {
+                        Text(ms == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", ms))
+                            .font(.caption.weight(on ? .semibold : .regular))
+                            .foregroundStyle(on ? ink : inkSub)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.white.opacity(on ? 0.22 : 0.07))
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(on ? 0.28 : 0), lineWidth: 0.5)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(ms == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", ms))
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 7)
     }
 
     // 快捷键：对方提供的能力 + 按系统给的常用组合

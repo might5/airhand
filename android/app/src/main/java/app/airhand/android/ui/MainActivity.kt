@@ -46,6 +46,7 @@ import app.airhand.android.ui.session.PortraitRestore
 import app.airhand.android.ui.session.SessionActivity
 import app.airhand.android.ui.theme.AirhandTheme
 import app.airhand.android.ui.theme.Home
+import app.airhand.android.ui.theme.HomePalette
 import app.airhand.android.ui.tv.TvActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -172,7 +173,8 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
         when (tab) {
             MainActivity.TAB_SHARE -> ShareTab(m, snackbar)
             MainActivity.TAB_SETTINGS -> SettingsTab(m, snackbar)
-            else -> ConnectTab(m, snackbar, onOpenSettings = { onTab(MainActivity.TAB_SETTINGS) })
+            // 「远程」页整页换成桌面端那套配色，其它页签不受影响
+            else -> HomePalette { ConnectTab(m, snackbar, onOpenSettings = { onTab(MainActivity.TAB_SETTINGS) }) }
         }
     }
 }

@@ -158,7 +158,8 @@ class VideoDecoder(
         }
         val arrivalNs = System.nanoTime()
         sync.onVideo(p.ptsUs, arrivalNs, decodeAvgNs)
-        p.decodeDeadlineNs = arrivalNs + 500_000_000L
+        // 解码最迟期限：跟随画面最大推迟，否则 1000 ms 缓冲档下会被这个期限逼着提前解码/显示
+        p.decodeDeadlineNs = arrivalNs + AvSync.MAX_VIDEO_DELAY_NS
         pending.addLast(p)
         pendingBytes += p.length
         if (pending.size > (if (sync.enabled) MAX_SYNC_PENDING else MAX_PENDING) || pendingBytes > MAX_PENDING_BYTES) {
@@ -334,8 +335,9 @@ class VideoDecoder(
     companion object {
         private const val TAG = "airhand"
         private const val MAX_PENDING = 12
-        private const val MAX_SYNC_PENDING = 120
-        private const val MAX_PENDING_BYTES = 32 * 1024 * 1024
+        /** 同步时排队的帧要装下最大的缓冲档位（1000 ms，120 fps 就是 120 帧），留余量到 300 */
+        private const val MAX_SYNC_PENDING = 300
+        private const val MAX_PENDING_BYTES = 64 * 1024 * 1024
 
         /** [onStats] 最多多久报一次 */
         private const val STATS_EVERY_MS = 500L

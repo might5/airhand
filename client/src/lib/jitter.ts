@@ -44,7 +44,11 @@ const DEADBAND_MS = 10;
 const REBUFFER_MS = 60;
 /** 开始播放 / 跳跃后的渐入，避免爆音 */
 const FADE_MS = 3;
-const CAPACITY_MS = 2_000;
+/**
+ * 环形缓冲的容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 1000 ms）+ 跳跃余量 + 波动，
+ * 容量不够时 push 会丢最旧的数据，高延迟档下就变成断粮/错位
+ */
+const CAPACITY_MS = 3_000;
 const MAX_ANCHORS = 256;
 
 export interface JitterStats {

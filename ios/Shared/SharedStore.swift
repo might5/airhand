@@ -58,6 +58,20 @@ enum SharedStore {
     static let hostCommandFile = "host-command.json"
 }
 
+/// 音画同步的缓冲档位（毫秒，0 = 关闭）：和控制台 avsync.ts 的 BUFFER_LEVELS、Android 的 BUFFER_LEVELS_MS 一致
+enum AvBuffer {
+    static let levelsMs = [0, 40, 80, 120, 150, 300, 500, 1000]
+    /// 默认档位：80 ms（声音多缓冲 80 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐）
+    static let defaultMs = 80
+
+    /// 把任意值收成档位（设置文件里的旧值、界面传错的值）
+    static func clamp(_ value: Int) -> Int {
+        var best = levelsMs[0]
+        for level in levelsMs where abs(level - value) < abs(best - value) { best = level }
+        return best
+    }
+}
+
 /// 设置（App 和扩展都读；只有 App 写）
 struct AppSettings: Codable, Equatable {
     var server: String = BuildDefaults.server
@@ -73,6 +87,8 @@ struct AppSettings: Codable, Equatable {
     var touchMode: String = "auto"
     var audio: Bool = true
     var avSync: Bool = false
+    /// 音画同步时的缓冲档位（毫秒，0 = 关闭）
+    var avBufferMs: Int = AvBuffer.defaultMs
     var localCursor: Bool = true
     var tipsShown: Bool = false
 
@@ -92,6 +108,8 @@ struct AppSettings: Codable, Equatable {
         touchMode = (try? c.decode(String.self, forKey: .touchMode)) ?? d.touchMode
         audio = (try? c.decode(Bool.self, forKey: .audio)) ?? d.audio
         avSync = (try? c.decode(Bool.self, forKey: .avSync)) ?? d.avSync
+        // 读不出（旧文件）时用默认档位；存过 0（用户选关闭）就按关闭
+        avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
     }

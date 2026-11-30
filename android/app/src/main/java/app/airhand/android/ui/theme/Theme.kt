@@ -133,5 +133,42 @@ fun AirhandTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () 
     )
 }
 
+/**
+ * 首页（远程）专用的配色覆盖：把 M3 的 colorScheme 换成桌面端控制台那一套（底色 #171B26、
+ * 卡片 #252A36、三级文字、沙色强调、中性白主按钮），排版与控件形态一律不动。
+ *
+ * 只在「远程」页包一层，其它页面的配色保持原样。
+ */
+@Composable
+fun HomePalette(content: @Composable () -> Unit) {
+    val base = MaterialTheme.colorScheme
+    MaterialTheme(
+        colorScheme = base.copy(
+            primary = Home.accent,
+            onPrimary = Home.brandText,
+            primaryContainer = Home.card,
+            onPrimaryContainer = Home.text,
+            background = Home.bg,
+            onBackground = Home.text,
+            surface = Home.bg,
+            onSurface = Home.text,
+            surfaceVariant = Home.card,
+            onSurfaceVariant = Home.text2,
+            surfaceContainerLowest = Home.bg,
+            surfaceContainerLow = Home.card,
+            surfaceContainer = Home.card,
+            surfaceContainerHigh = Home.card,
+            surfaceContainerHighest = Home.well,
+            outline = Home.edge2,
+            outlineVariant = Home.edge,
+            error = Home.bad,
+            onError = Home.brandText,
+            errorContainer = Home.bad.copy(alpha = 0.09f),
+            onErrorContainer = Home.errorText,
+        ),
+        content = content,
+    )
+}
+
 /** 大号的控制码数字 */
 val CodeStyle = TextStyle(fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 40.sp, letterSpacing = 2.sp)

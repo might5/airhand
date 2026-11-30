@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
@@ -74,6 +75,7 @@ import androidx.compose.ui.unit.sp
 import app.airhand.android.AirhandApp
 import app.airhand.android.BuildConfig
 import app.airhand.android.R
+import app.airhand.android.controller.AvSync
 import app.airhand.android.core.Code
 import app.airhand.android.core.CrashLog
 import app.airhand.android.core.Native
@@ -219,6 +221,8 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     Toggle(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(R.string.av_sync_desc), s.avSync) { v ->
                         app.updateSettings { it.copy(avSync = v) }
                     }
+                    // 缓冲档位：只在同步开着时能改（关着的时候缓冲不起作用）
+                    Item(Icons.Outlined.Timer, stringResource(R.string.av_buffer), bufferName(s.avBufferMs), enabled = s.avSync) { dialog = "avBuffer" }
                 }
                 SettingsCategory.MOUSE_TOUCH -> {
                     Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), touchModeName(s.touchMode)) { dialog = "mode" }
@@ -408,6 +412,17 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
             onSelect = { p ->
                 dialog = null
                 app.updateSettings { it.copy(preset = p.id) }
+            },
+        )
+        "avBuffer" -> ChoiceDialog(
+            title = stringResource(R.string.av_buffer),
+            options = AvSync.BUFFER_LEVELS_MS.toList(),
+            selected = AvSync.clampBufferMs(s.avBufferMs),
+            label = { ms -> Text(bufferName(ms)) },
+            onDismiss = { dialog = null },
+            onSelect = { ms ->
+                dialog = null
+                app.updateSettings { it.copy(avBufferMs = ms) }
             },
         )
         "mode" -> ChoiceDialog(
@@ -610,6 +625,11 @@ private fun Toggle(icon: ImageVector, title: String, desc: String, value: Boolea
             .padding(horizontal = 4.dp),
     )
 }
+
+/** 缓冲档位的名字：0 是「关闭」，其余带毫秒 */
+@Composable
+fun bufferName(ms: Int): String =
+    if (ms <= 0) stringResource(R.string.av_buffer_off) else stringResource(R.string.av_buffer_value, ms)
 
 @Composable
 fun presetName(p: Preset): String = stringResource(

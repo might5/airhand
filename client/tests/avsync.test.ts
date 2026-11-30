@@ -1,7 +1,7 @@
 // 音画同步控制逻辑的仿真测试：`npm test`
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AvSync, DISPLAY_MS, MAX_VIDEO_DELAY_MS } from "../src/lib/avsync.ts";
+import { AvSync, BUFFER_LEVELS, clampBufferMs, DEFAULT_BUFFER_MS, DISPLAY_MS, MAX_EXTRA_MS, MAX_VIDEO_DELAY_MS } from "../src/lib/avsync.ts";
 
 /**
  * 仿真：被控端时钟 host（ms），本地时钟 = host + CLOCK（两台电脑的时钟差，任意值）。
@@ -122,4 +122,78 @@ test("还没有声音时不推迟画面", () => {
   sync.enabled = true;
   assert.equal(sync.onVideo(1_000_000, 5000, 5), 5000);
   assert.equal(sync.stats().skewMs, null);
+});
+
+test("同步缓冲：声音至少多缓冲档位这么久，画面跟着后移，音画仍然对齐", () => {
+  const sync = new AvSync();
+  sync.setBufferMs(DEFAULT_BUFFER_MS);
+  const { sync: after, residuals, delays } = run({ seconds: 6, audioMs: 95, videoMs: () => 20, enabled: true }, sync);
+  assert.ok(after.extraMs >= DEFAULT_BUFFER_MS, `extra ${after.extraMs}`);
+  const r = tail(residuals, 1000);
+  assert.ok(maxAbs(r) < 1, `残差 ${maxAbs(r)} ms`);
+  // 画面比不开缓冲时又晚了约一个档位：95 + 5 + 8 − 33 + 80
+  const last = delays[delays.length - 1];
+  assert.ok(Math.abs(last - (62 + DEFAULT_BUFFER_MS)) < 3, `画面推迟 ${last} ms`);
+});
+
+test("同步缓冲：换档位立即按新下限算，降到关闭时又回到不缓冲", () => {
+  const sync = new AvSync();
+  sync.setBufferMs(150);
+  run({ seconds: 4, audioMs: 95, videoMs: () => 20, enabled: true }, sync);
+  assert.ok(sync.extraMs >= 150, `extra ${sync.extraMs}`);
+  sync.setBufferMs(40);
+  const lower = run({ seconds: 6, audioMs: 95, videoMs: () => 20, enabled: true, startMs: 4000 }, sync);
+  assert.ok(lower.sync.extraMs < 150, `extra ${lower.sync.extraMs}`);
+  assert.ok(maxAbs(tail(lower.residuals, 8000)) < 1);
+  sync.setBufferMs(0);
+  const off = run({ seconds: 6, audioMs: 95, videoMs: () => 20, enabled: true, startMs: 10_000 }, sync);
+  assert.equal(off.sync.extraMs, 0, "档位关闭时不缓冲");
+  assert.ok(maxAbs(tail(off.residuals, 14_000)) < 1);
+});
+
+test("同步缓冲：关掉音画同步时缓冲不生效", () => {
+  const sync = new AvSync();
+  sync.setBufferMs(150);
+  const { delays, sync: after } = run({ seconds: 3, audioMs: 95, videoMs: () => 20, enabled: false }, sync);
+  assert.equal(after.extraMs, 0);
+  assert.ok(delays.every((d) => d === 0));
+});
+
+test("缓冲档位：任意值收成最近的档位", () => {
+  assert.deepEqual([...BUFFER_LEVELS], [0, 40, 80, 120, 150, 300, 500, 1000]);
+  assert.equal(clampBufferMs(0), 0);
+  assert.equal(clampBufferMs(35), 40);
+  assert.equal(clampBufferMs(100), 80);
+  assert.equal(clampBufferMs(140), 150);
+  assert.equal(clampBufferMs(220), 150);
+  assert.equal(clampBufferMs(260), 300);
+  assert.equal(clampBufferMs(480), 500);
+  assert.equal(clampBufferMs(1000), 1000);
+  // 高出最高档的旧值 / 传错的值收成最高档，不会被 300 ms 的旧上限截断
+  assert.equal(clampBufferMs(1200), 1000);
+  assert.equal(clampBufferMs(10_000), 1000);
+});
+
+test("缓冲档位：最高档 1000 ms 撑得住，画面不被 MAX_VIDEO_DELAY_MS 截断", () => {
+  const sync = new AvSync();
+  sync.setBufferMs(1000);
+  // applied 每 100 ms 追 20 ms，攒到 1000 ms 需要约 5 s
+  const { sync: after, residuals, delays } = run({ seconds: 14, audioMs: 95, videoMs: () => 20, enabled: true }, sync);
+  assert.equal(after.bufferMs, 1000);
+  assert.ok(after.extraMs >= 1000, `extra ${after.extraMs}`);
+  assert.ok(after.extraMs <= MAX_EXTRA_MS, "额外延迟不超过 MAX_EXTRA_MS");
+  const r = tail(residuals, 12_000);
+  assert.ok(maxAbs(r) < 1, `残差 ${maxAbs(r)} ms`);
+  // 画面推迟约 62（不缓冲时的音画差）+ 1000（档位），而且没被钳位截断
+  const last = delays[delays.length - 1];
+  assert.ok(Math.abs(last - (62 + 1000)) < 4, `画面推迟 ${last} ms`);
+  assert.ok(Math.max(...delays) <= MAX_VIDEO_DELAY_MS + 1e-6, "不超过画面最大推迟");
+});
+
+test("缓冲档位：超出最高档的值收成 MAX_EXTRA_MS，画面仍不被截断", () => {
+  const sync = new AvSync();
+  sync.setBufferMs(5000);
+  assert.equal(sync.bufferMs, MAX_EXTRA_MS);
+  const { delays } = run({ seconds: 3, audioMs: 95, videoMs: () => 20, enabled: true }, sync);
+  assert.ok(Math.max(...delays) <= MAX_VIDEO_DELAY_MS + 1e-6, `画面推迟 ${Math.max(...delays)} ms`);
 });

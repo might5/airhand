@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
+import { BUFFER_LEVELS } from "../lib/avsync";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
@@ -605,6 +606,26 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     onChange={(e) => s.setAvSync(e.target.checked)}
                   />
                 </label>
+                {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
+                <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
+                  <span>
+                    {t("session.avBuffer")}
+                    <span className="muted small block">{t("session.avBufferHint")}</span>
+                  </span>
+                  {/* 档位多（8 个）时分两行，窄窗口也放得下 */}
+                  <div className="segmented wrap">
+                    {BUFFER_LEVELS.map((ms) => (
+                      <button
+                        key={ms}
+                        className={s.avBufferMs === ms ? "active" : ""}
+                        disabled={!s.audioEnabled || !s.avSync}
+                        onClick={() => s.setAvBufferMs(ms)}
+                      >
+                        {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </Dropdown>
             )}
           </div>
@@ -1068,7 +1089,12 @@ function syncHint(s: RemoteSession): string {
   const skew = Math.round(skewMs);
   if (!s.avSync) return skew >= 0 ? t("sync.audioLate", { ms: skew }) : t("sync.videoLate", { ms: -skew });
   const before = skew >= 0 ? t("sync.wasAudioLate", { ms: skew }) : t("sync.wasVideoLate", { ms: -skew });
-  if (extraMs > 0) return t("sync.audioDelayed", { ms: Math.round(extraMs), before });
+  // 缓冲档位会让声音一直多等它：说成「缓冲」而不是「在等画面」（多出来的正是吸收网络抖动的余量）
+  if (extraMs > 0)
+    return t(s.avBufferMs > 0 && extraMs <= s.avBufferMs + 10 ? "sync.buffered" : "sync.audioDelayed", {
+      ms: Math.round(extraMs),
+      before,
+    });
   return t("sync.videoDelayed", { ms: Math.round(videoDelayMs), before });
 }
 

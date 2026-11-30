@@ -46,6 +46,9 @@ final class RemoteSession {
     private(set) var videoSize: CGSize?
     private(set) var audioOn: Bool
     private(set) var avSyncOn: Bool
+    /// 音画同步时的缓冲档位（毫秒，见 AvBuffer.levelsMs；0 = 关闭）：声音多缓冲这么久吸收网络抖动，
+    /// 画面跟着推迟同样多，所以音画仍然对齐，只是操作反馈再慢这么久
+    private(set) var avBufferMs: Int
     /// 锁定鼠标：一直只发移动了多少（被控端隐藏光标时会自动这样，这是手动打开的）
     var mouseLock = false
     private(set) var audioError: String?
@@ -122,6 +125,8 @@ final class RemoteSession {
         hostOs = saved?.hostOs ?? ""
         audioOn = app.settings.audio
         avSyncOn = app.settings.avSync
+        avBufferMs = app.settings.avBufferMs
+        sync.setBufferMs(avBufferMs)
         let codec = VideoDecoder.decodable.first { Codec.priority.contains($0) } ?? .h264
         quality = Preset.of(app.settings.preset).quality(codec)
         decoder = VideoDecoder(sync: sync, requestKeyframe: { [weak self] in
@@ -578,12 +583,23 @@ final class RemoteSession {
         decoder.refreshTiming()
     }
 
+    /// 音画同步的缓冲档位（毫秒，0 = 关闭）：只影响同步打开时的声音额外缓冲，关掉同步时不起作用
+    func setAvBufferMs(_ ms: Int) {
+        let next = AvBuffer.clamp(ms)
+        if next == avBufferMs, sync.bufferMs == next { return }
+        avBufferMs = next
+        app?.settings.avBufferMs = next
+        sync.setBufferMs(next)
+        decoder.refreshTiming()
+    }
+
     private func startAudio(tell: Bool = true) {
         guard !closed, !background, audioOn else { return }
         audioLock.lock()
         if audio == nil {
             let token = sync.reset()
             audioToken = token
+            sync.setBufferMs(avBufferMs)
             sync.setEnabled(avSyncOn)
             audio = AudioPlayer(sync: sync, token: token) { [weak self] error in
                 guard let self else { return }

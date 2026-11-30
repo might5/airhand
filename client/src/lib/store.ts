@@ -3,6 +3,7 @@
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
 import type { AppInfo, Codec, Problem, QualitySettings, SavedDevice, ServerState } from "./api";
+import { clampBufferMs, DEFAULT_BUFFER_MS } from "./avsync";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { DEFAULT_PRESET, type PresetId } from "./presets";
@@ -85,6 +86,8 @@ const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const CHROME_KEY = "airhand.chrome";
 const TOUCH_MODE_KEY = "airhand.touchMode";
+const AV_SYNC_KEY = "airhand.avSync";
+const AV_BUFFER_KEY = "airhand.avBuffer";
 
 /** 上次选的界面密度（读不到就是完整界面） */
 export function loadChrome(): Chrome {
@@ -131,6 +134,37 @@ function saveLocal(key: string, value: string) {
   } catch {
     // 存不了（例如浏览器禁用了存储）：只在这次有效
   }
+}
+
+/** 上次的音画同步开关（读不到或没存过就是关）：新会话按这个开，不用每次重新打开 */
+export function loadAvSync(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(AV_SYNC_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** 上次选的同步缓冲档位（毫秒；读不到就是默认的 DEFAULT_BUFFER_MS，存的是 0 就是用户选了「关闭」） */
+export function loadAvBuffer(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(AV_BUFFER_KEY);
+    if (raw == null || raw === "") return DEFAULT_BUFFER_MS;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= 0 ? clampBufferMs(v) : DEFAULT_BUFFER_MS;
+  } catch {
+    return DEFAULT_BUFFER_MS;
+  }
+}
+
+/** 记下音画同步开关（下一个会话也用） */
+export function saveAvSync(on: boolean) {
+  saveLocal(AV_SYNC_KEY, on ? "1" : "0");
+}
+
+/** 记下同步缓冲档位（下一个会话也用） */
+export function saveAvBuffer(ms: number) {
+  saveLocal(AV_BUFFER_KEY, String(clampBufferMs(ms)));
 }
 
 export const emptyDraft = (): Draft => ({

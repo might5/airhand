@@ -5,19 +5,15 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +27,10 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DevicesOther
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,20 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -87,6 +79,7 @@ import app.airhand.android.ui.OsAvatar
 import app.airhand.android.ui.SectionTitle
 import app.airhand.android.ui.ServerPill
 import app.airhand.android.ui.session.SessionActivity
+import app.airhand.android.ui.theme.Brand
 import app.airhand.android.ui.theme.Home
 import kotlinx.coroutines.launch
 
@@ -149,132 +142,99 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val busyCode = session?.code.takeIf { phase is RemoteSession.Phase.Connecting }
     val waitingCode = session?.code.takeIf { phase is RemoteSession.Phase.WaitingHost }
 
-    // 首页底色跟桌面端控制台一致：深蓝灰底 + 顶部一道极淡的中性白光
-    LazyColumn(
-        modifier
-            .fillMaxSize()
-            .background(Home.bg)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0x0BFFFFFF), Color(0x00FFFFFF)),
-                        startY = 0f,
-                        endY = 420.dp.toPx(),
-                    ),
-                )
-            },
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
+    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+                    .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Logo(32.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    stringResource(R.string.app_name),
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Home.text,
-                    modifier = Modifier.weight(1f),
-                )
-                ServerPill(server, onClick = { serverDetails = true }, homeStyle = true)
+                Spacer(Modifier.width(12.dp))
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                ServerPill(server) { serverDetails = true }
             }
         }
 
-        // 连接卡片：跟桌面端 .nt-card + .hero-icon + .code-box + .primary-btn 一致
         item {
-            HomeCard(
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                padding = 20.dp,
+            Card(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             ) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(Home.heroBrush)
-                            .border(1.dp, Home.edge2, RoundedCornerShape(17.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Outlined.DevicesOther,
-                            null,
-                            tint = Home.text2,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        stringResource(R.string.connect_title),
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Home.text,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
+                Column(Modifier.padding(20.dp)) {
+                    Text(stringResource(R.string.connect_title), style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         stringResource(R.string.connect_hint),
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp,
-                        color = Home.text2,
-                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.connect_code_label),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Home.text3,
+                    Spacer(Modifier.height(16.dp))
+                    CodeInput(
+                        value = code,
+                        onValueChange = {
+                            code = it
+                            if (errorCode != null) {
+                                error = null
+                                errorCode = null
+                            }
+                        },
+                        onComplete = { connect(it) },
+                        enabled = busyCode == null,
+                        isError = error != null && errorCode == code,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Spacer(Modifier.weight(1f))
-                    if (clipHasText && busyCode == null) {
-                        HomeTextButton(stringResource(R.string.connect_paste), Icons.Outlined.ContentPaste) {
-                            val found = Code.find(app.clipboard.read())
-                            if (found != null) {
-                                code = found
-                                connect(found)
+                    AnimatedVisibility(error != null && (errorCode == null || errorCode == code || code.isEmpty())) {
+                        Text(
+                            error ?: "",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (clipHasText && busyCode == null) {
+                            TextButton(onClick = {
+                                val found = Code.find(app.clipboard.read())
+                                if (found != null) {
+                                    code = found
+                                    connect(found)
+                                } else {
+                                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.connect_no_code_in_clipboard)) }
+                                }
+                            }) {
+                                Icon(Icons.Outlined.ContentPaste, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.connect_paste))
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Button(
+                            onClick = { connect(code) },
+                            enabled = code.length == 6 && busyCode == null,
+                            // 桌面端主按钮：中性白金属底 + 深色字
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Home.brand1,
+                                contentColor = Home.brandText,
+                                disabledContainerColor = Home.brand1.copy(alpha = 0.35f),
+                                disabledContentColor = Home.brandText.copy(alpha = 0.55f),
+                            ),
+                        ) {
+                            if (busyCode != null && busyCode == Code.parse(code)) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(R.string.connecting))
                             } else {
-                                scope.launch { snackbar.showSnackbar(ctx.getString(R.string.connect_no_code_in_clipboard)) }
+                                Text(stringResource(R.string.connect))
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                CodeInput(
-                    value = code,
-                    onValueChange = {
-                        code = it
-                        if (errorCode != null) {
-                            error = null
-                            errorCode = null
-                        }
-                    },
-                    onComplete = { connect(it) },
-                    enabled = busyCode == null,
-                    isError = error != null && errorCode == code,
-                    modifier = Modifier.fillMaxWidth(),
-                    homeStyle = true,
-                )
-                AnimatedVisibility(error != null && (errorCode == null || errorCode == code || code.isEmpty())) {
-                    HomeErrorBox(error ?: "")
-                }
-                Spacer(Modifier.height(18.dp))
-                HomePrimaryButton(
-                    text = if (busyCode != null && busyCode == Code.parse(code)) {
-                        stringResource(R.string.connecting)
-                    } else {
-                        stringResource(R.string.connect)
-                    },
-                    enabled = code.length == 6 && busyCode == null,
-                    loading = busyCode != null && busyCode == Code.parse(code),
-                    onClick = { connect(code) },
-                )
             }
         }
 
@@ -297,7 +257,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             }
         }
 
-        item { SectionTitle(stringResource(R.string.my_devices), count = devices.size, homeStyle = true) }
+        item { SectionTitle(stringResource(R.string.my_devices)) }
         if (devices.isEmpty()) {
             item { EmptyDevices() }
         }
@@ -394,173 +354,69 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 }
 
-/** 首页的实色卡片：桌面端 .nt-card —— 实色底 + 1px 细描边（不再是材质抬升 / 半透明容器） */
-@Composable
-private fun HomeCard(
-    modifier: Modifier = Modifier,
-    padding: Dp = 18.dp,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Home.card)
-            .border(1.dp, Home.edge.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
-            .padding(padding),
-        content = content,
-    )
-}
-
-/** 首页主按钮：桌面端 .primary-btn —— 中性白金属底 + 深色字，禁用时退回浅玻璃 + 弱文字 */
-@Composable
-private fun HomePrimaryButton(
-    text: String,
-    enabled: Boolean,
-    loading: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(13.dp)
-    val active = enabled && !loading
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(shape)
-            .background(if (active) Home.brandBrush else Brush.verticalGradient(listOf(Home.soft, Home.soft)))
-            .clickable(enabled = enabled && !loading, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (loading) {
-                CircularProgressIndicator(
-                    Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = if (active) Home.brandText else Home.text3,
-                )
-                Spacer(Modifier.width(10.dp))
-            }
-            Text(
-                text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) Home.brandText else Home.text3,
-            )
-        }
-    }
-}
-
-/** 首页的文字按钮：中性灰小字，淡色按下反馈，不带底色块 */
-@Composable
-private fun HomeTextButton(text: String, leading: ImageVector? = null, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (leading != null) {
-            Icon(leading, null, tint = Home.text2, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Home.text2)
-    }
-}
-
-/** 首页错误条：桌面端 .error-box —— 淡红底 + 细描边 + 浅红文字 */
-@Composable
-private fun HomeErrorBox(text: String) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Home.bad.copy(alpha = 0.09f))
-            .border(1.dp, Home.bad.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Text(text, fontSize = 13.sp, lineHeight = 20.sp, color = Home.errorText)
-    }
-}
-
 @Composable
 private fun ActiveSessionCard(name: String, os: String, onOpen: () -> Unit, onDisconnect: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Home.itemBrush)
-                .border(1.dp, Home.good.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
-                .clickable(onClick = onOpen)
-                .heightIn(min = 58.dp)
-                .padding(start = 10.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OsAvatar(os, 36.dp, homeStyle = true)
+    Card(
+        onClick = onOpen,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OsAvatar(os, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    name,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Home.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(stringResource(R.string.session_active), fontSize = 11.5.sp, color = Home.good)
+                Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(R.string.session_active), style = MaterialTheme.typography.bodySmall)
             }
-            HomeTextButton(stringResource(R.string.disconnect)) { onDisconnect() }
+            TextButton(onClick = onDisconnect) { Text(stringResource(R.string.disconnect)) }
         }
     }
 }
 
 @Composable
 private fun ServerProblemCard(text: String, onOpenSettings: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Home.bad.copy(alpha = 0.09f))
-                .border(1.dp, Home.bad.copy(alpha = 0.26f), RoundedCornerShape(12.dp))
-                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                color = Home.errorText,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            HomeTextButton(stringResource(R.string.open_settings)) { onOpenSettings() }
+            TextButton(onClick = onOpenSettings) { Text(stringResource(R.string.open_settings)) }
         }
     }
 }
 
 @Composable
 private fun EmptyDevices() {
-    // 空列表给一块实色卡片，跟 iOS 那边一样，别让「我的设备」下面直接空着
-    HomeCard(Modifier.padding(horizontal = 16.dp, vertical = 3.dp), padding = 16.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Outlined.DevicesOther,
-                null,
-                tint = Home.text3,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                stringResource(R.string.my_devices_empty),
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                color = Home.text2,
-                modifier = Modifier.weight(1f),
-            )
-        }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            Icons.Outlined.DevicesOther,
+            null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(48.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            stringResource(R.string.my_devices_empty),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -578,60 +434,44 @@ private fun DeviceRow(
 ) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
-    // 设备行：桌面端 .device-item —— 浅玻璃渐变底 + 1px 细描边，连接中描边转绿，出错时压暗
-    val shape = RoundedCornerShape(14.dp)
-    val rowModifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 3.dp)
-        .clip(shape)
-        .background(Home.itemBrush)
-        .border(
-            1.dp,
-            when {
-                error != null -> Home.bad.copy(alpha = 0.40f)
-                waiting -> Home.good.copy(alpha = 0.30f)
-                else -> Home.edge
-            },
-            shape,
-        )
-        .clickable(enabled = !connecting, onClick = onClick)
-        .heightIn(min = 58.dp)
-        .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp)
-    Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
-        OsAvatar(d.hostOs, 36.dp, homeStyle = true)
-        Spacer(Modifier.width(12.dp))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OsAvatar(d.hostOs)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 d.title().ifBlank { Code.format(d.code) },
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Home.text,
+                style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
             val sub = listOf(Code.format(d.code), d.hostOs, Messages.ago(ctx, d.lastUsed)).filter { it.isNotBlank() }.joinToString(" · ")
             Text(
                 sub,
-                fontSize = 11.5.sp,
-                color = Home.text3,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             when {
-                waiting -> Text(stringResource(R.string.device_waiting), fontSize = 11.5.sp, color = Home.good)
-                error != null -> Text(error, fontSize = 11.5.sp, color = Home.bad)
+                waiting -> Text(stringResource(R.string.device_waiting), style = MaterialTheme.typography.bodySmall, color = Brand.warn)
+                error != null -> Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
         when {
             connecting -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Home.text2)
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
-            waiting -> HomeTextButton(stringResource(R.string.cancel)) { onCancel() }
+            waiting -> TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
             else -> Box {
-                IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Outlined.MoreVert, stringResource(R.string.more), tint = Home.text3)
-                }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.device_rename)) },

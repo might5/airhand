@@ -181,6 +181,11 @@ const en: Record<MsgKey, Msg> = {
   "session.playSound": "Play remote sound",
   "session.avSync": "A/V sync",
   "session.avSyncHint": "Video waits for the sound. Good for watching videos, but input feels slower",
+  "session.avBuffer": "Sync buffer",
+  "session.avBufferHint":
+    "Sound buffers this long to absorb network jitter; the video is held back just the same, so they stay aligned. Raise it when the network is poor",
+  "session.avBufferOff": "Off",
+  "session.avBufferLevel": "{ms} ms",
   "session.mic": "Microphone",
   "session.micOn": "Microphone (sending to the remote computer)",
   "session.privacy": "Privacy mode",
@@ -256,6 +261,7 @@ const en: Record<MsgKey, Msg> = {
   "sync.wasAudioLate": "sound was {ms} ms behind",
   "sync.wasVideoLate": "video was {ms} ms behind",
   "sync.audioDelayed": "Synced: sound held back {ms} ms ({before})",
+  "sync.buffered": "Synced: sound buffers {ms} ms extra to absorb network jitter ({before})",
   "sync.videoDelayed": "Synced: video held back {ms} ms ({before})",
 
   // Microphone: this computer's microphone goes to the virtual microphone on the remote computer

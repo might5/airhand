@@ -113,6 +113,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.controller.AvSync
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.controller.VideoDecoder
 import app.airhand.android.core.Code
@@ -1187,11 +1188,13 @@ private fun VideoCategoryPage(
     }
 }
 
-/** 分类 2：音频（声音开关、音画同步） */
+/** 分类 2：音频（声音开关、音画同步、同步缓冲档位） */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioCategoryPage(session: RemoteSession) {
     val audioOn by session.audioOn.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
+    val bufferMs by session.avBufferMs.collectAsState()
     ToggleRow(
         title = stringResource(R.string.play_audio),
         desc = stringResource(R.string.play_audio_desc),
@@ -1203,6 +1206,38 @@ private fun AudioCategoryPage(session: RemoteSession) {
         checked = avSyncOn,
         enabled = audioOn,
     ) { v -> session.setAvSync(v) }
+    // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
+    BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
+}
+
+/** 同步缓冲档位：一排小按钮，和桌面端喇叭菜单、iOS 悬浮菜单一致 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BufferRow(current: Int, enabled: Boolean, onPick: (Int) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .padding(start = 18.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+    ) {
+        Text(stringResource(R.string.av_buffer), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            stringResource(R.string.av_buffer_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AvSync.BUFFER_LEVELS_MS.forEach { ms ->
+                FilterChip(
+                    selected = current == ms,
+                    enabled = enabled,
+                    onClick = { onPick(ms) },
+                    label = { Text(if (ms == 0) stringResource(R.string.av_buffer_off) else stringResource(R.string.av_buffer_value, ms)) },
+                )
+            }
+        }
+    }
 }
 
 /** 分类 3：鼠标与触控（操作方式、锁定鼠标、本地光标、外接鼠标滚轮、屏幕双指滑动） */

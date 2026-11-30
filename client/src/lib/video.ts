@@ -31,8 +31,9 @@ interface VideoOptions {
   /** 增强（默认用 enhance.ts 的；测试里换掉）：返回画好的 canvas，null 时照原来的方法画 */
   enhance?: (frame: VideoFrame, w: number, h: number, level: EnhanceLevel) => OffscreenCanvas | null;
 }
-const MAX_QUEUED = 120;
-const MAX_BYTES = 32 * 1024 * 1024;
+/** 待显示队列的水位：同步缓冲最大 1000 ms，120 fps 时就要排 120 帧，留一倍余量 */
+const MAX_QUEUED = 300;
+const MAX_BYTES = 64 * 1024 * 1024;
 export class VideoPlayer {
   decodeAvg = 0;
   private options: VideoOptions;

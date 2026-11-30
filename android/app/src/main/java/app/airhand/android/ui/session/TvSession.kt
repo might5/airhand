@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.VideoSettings
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Monitor
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.controller.AvSync
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
 import app.airhand.android.core.Codec
@@ -319,6 +321,17 @@ private fun TvMenu(
         ) { session.setAudio(!audioOn) }
         TvMenuItem(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(if (avSyncOn) R.string.on else R.string.off)) {
             session.setAvSync(!avSyncOn)
+        }
+        // 同步缓冲档位：遥控器上不方便做一排按钮，按一下换下一档（关闭 → 40 → 80 → 120 → 150）
+        if (avSyncOn) {
+            val bufferMs by session.avBufferMs.collectAsState()
+            val levels = AvSync.BUFFER_LEVELS_MS
+            val at = levels.indexOf(bufferMs).takeIf { it >= 0 } ?: 0
+            TvMenuItem(
+                Icons.Outlined.Timer,
+                stringResource(R.string.av_buffer),
+                if (bufferMs == 0) stringResource(R.string.av_buffer_off) else stringResource(R.string.av_buffer_value, bufferMs),
+            ) { session.setAvBufferMs(levels[(at + 1) % levels.size]) }
         }
         if (displays.size > 1) {
             TvMenuItem(Icons.Outlined.Monitor, stringResource(R.string.menu_displays), stringResource(R.string.display_n, current + 1)) { onDisplay() }

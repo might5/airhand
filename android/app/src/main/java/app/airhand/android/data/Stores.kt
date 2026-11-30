@@ -6,6 +6,7 @@ import android.provider.Settings as SystemSettings
 import android.util.AtomicFile
 import android.util.Log
 import app.airhand.android.BuildConfig
+import app.airhand.android.controller.AvSync
 import app.airhand.android.core.optStringOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +84,8 @@ data class Settings(
     val audio: Boolean = true,
     /** 看视频时让画面与声音对齐，关闭时优先操作延迟。 */
     val avSync: Boolean = false,
+    /** 音画同步时的缓冲（毫秒，0 = 关闭，档位见 AvSync.BUFFER_LEVELS_MS）：声音多缓冲这么久，画面跟着后移，音画仍对齐 */
+    val avBufferMs: Int = AvSync.DEFAULT_BUFFER_MS,
     /** 视频编码格式：空字符串表示自动（双方都支持的压缩率最高的格式），否则是 `Codec.wire` */
     val codec: String = "",
     /** 电视上画面的缩放方式 */
@@ -140,6 +143,7 @@ data class Settings(
         .put("touchMode", touchMode.id)
         .put("audio", audio)
         .put("avSync", avSync)
+        .put("avBufferMs", avBufferMs)
         .put("codec", codec)
         .put("tvScale", tvScale.id)
         .put("navKeys", navKeys)
@@ -179,6 +183,8 @@ data class Settings(
                 touchMode = TouchMode.of(o.optStringOrNull("touchMode")),
                 audio = o.optBoolean("audio", d.audio),
                 avSync = o.optBoolean("avSync", d.avSync),
+                // 存着的值可能来自旧版本或被手改过：收成最近的档位
+                avBufferMs = AvSync.clampBufferMs(o.optInt("avBufferMs", d.avBufferMs)),
                 codec = o.optString("codec", d.codec),
                 tvScale = ScaleMode.of(o.optStringOrNull("tvScale")),
                 navKeys = o.optBoolean("navKeys", d.navKeys),

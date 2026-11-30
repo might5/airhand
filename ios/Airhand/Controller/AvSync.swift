@@ -7,6 +7,9 @@ final class AvSync {
     private let lock = NSLock()
     private(set) var enabled = false
     private(set) var extraMs = 0
+    /// 同步时声音至少额外缓冲这么久（毫秒，档位见 Shared/AvBuffer；0 = 关闭）。extraMs 的下限：
+    /// 声音多缓冲 B，画面 due 也跟着后移 B，音画差不变，多出来的是吸收网络抖动的余量
+    private(set) var bufferMs = 0
     private var audioNs: Int64?
     private var audioBaseNs: Int64?
     private var audioAtNs = Int64.min
@@ -16,7 +19,11 @@ final class AvSync {
 
     private static let ms: Int64 = 1_000_000
     private static let displayNs: Int64 = 8 * ms
-    private static let maxVideoDelayNs: Int64 = 500 * ms
+    /// 画面最多推迟这么久：必须容得下最大的缓冲档位（1000 ms）加自适应余量，
+    /// 否则高延迟档下画面被这个上限截断、只能提前显示，音画差就露出来了
+    static let maxVideoDelayNs: Int64 = 1500 * ms
+    /// 声音最多为画面额外等这么久（≥ 最大的缓冲档位，不能把档位钳掉）
+    static let maxExtraMs = 1200
 
     /// 每次启停声音换一代，已经退出的播放器不能污染新会话的时钟
     func reset() -> Int64 {
@@ -43,13 +50,15 @@ final class AvSync {
     func onAudioClock(token: Int64, hostUs: Int64, localNs: Int64, appliedMs: Double, nowNs: Int64) {
         lock.lock(); defer { lock.unlock() }
         guard token == generation else { return }
-        let off = localNs - hostUs * 1000
-        if let old = audioNs, abs(off - old) <= 40 * Self.ms {
-            audioNs = old + (off - old) / 10
+        // 平滑的是去掉额外延迟之后的偏移：延迟本身变了（例如换缓冲档位）是立刻生效的，
+        // 对齐不该跟着慢慢飘过去（平滑它会让声音换档位后有几秒的错位）
+        let off = localNs - hostUs * 1000 - Int64(appliedMs * Double(Self.ms))
+        if let old = audioBaseNs, abs(off - old) <= 40 * Self.ms {
+            audioBaseNs = old + (off - old) / 10
         } else {
-            audioNs = off
+            audioBaseNs = off
         }
-        audioBaseNs = audioNs! - Int64(appliedMs * Double(Self.ms))
+        audioNs = audioBaseNs! + Int64(appliedMs * Double(Self.ms))
         audioAtNs = nowNs
     }
 
@@ -80,19 +89,37 @@ final class AvSync {
         return a
     }
 
+    /// 换缓冲档位：下一次 update 就按新下限算（不用等下一次调整窗口）
+    func setBufferMs(_ ms: Int) {
+        lock.lock(); defer { lock.unlock() }
+        let next = min(max(ms, 0), Self.maxExtraMs)
+        if next == bufferMs { return }
+        bufferMs = next
+        lastUpdateNs = .min
+    }
+
     private func update(_ nowNs: Int64) {
+        // 缓冲档位：打开同步时声音至少多等这么久（关掉时立即归零，不让缓冲留着）
+        let floor = enabled ? bufferMs : 0
         guard currentAudio(nowNs) != nil, let base = audioBaseNs else {
             extraMs = 0
             return
         }
-        if video.count < 10 || (lastUpdateNs != .min && nowNs - lastUpdateNs < 2000 * Self.ms) { return }
-        let offsets = video.map(\.offsetNs).sorted()
-        let want = min(max(Double(offsets[Int(Double(offsets.count) * 0.9)] - base) / Double(Self.ms), 0), 300)
         var next = extraMs
-        if want > Double(extraMs + 15) {
-            next = min(Int((want + 5).rounded()), 300)
-        } else if want < Double(extraMs - 30) {
-            next = want > 0 ? min(Int((want + 5).rounded()), 300) : 0
+        if video.count < 10 || (lastUpdateNs != .min && nowNs - lastUpdateNs < 2000 * Self.ms) {
+            // 还没测够（或者刚换了档位）：先按档位缓冲，画面照样对齐
+            next = max(extraMs, floor)
+        } else {
+            let offsets = video.map(\.offsetNs).sorted()
+            // 下限是缓冲档位：画面比声音快也至少多缓冲这么久（画面 due 跟着后移同样多，音画差不变）
+            let want = min(max(Double(offsets[Int(Double(offsets.count) * 0.9)] - base) / Double(Self.ms), Double(floor)), Double(Self.maxExtraMs))
+            if want > Double(extraMs + 15) {
+                next = min(Int((want + 5).rounded()), Self.maxExtraMs)
+            } else if want < Double(extraMs - 30) {
+                next = want > 0 ? min(Int((want + 5).rounded()), Self.maxExtraMs) : 0
+            } else {
+                next = extraMs
+            }
         }
         if next != extraMs {
             extraMs = next
@@ -109,6 +136,7 @@ final class JitterBuffer {
 
     private let rate: Int
     private let perMs: Double
+    /// 环形缓冲容量：目标延迟（最多 400 ms）+ 同步缓冲（最多 1000 ms）+ 跳跃余量；不够会丢最旧的数据
     private let capacity: Int
     private var samples: [Int16]
     private var anchors: [Anchor] = []
@@ -140,8 +168,8 @@ final class JitterBuffer {
     init(rate: Int = 48_000) {
         self.rate = rate
         perMs = Double(rate) / 1000
-        capacity = rate * 2
-        samples = [Int16](repeating: 0, count: rate * 4)
+        capacity = rate * 3
+        samples = [Int16](repeating: 0, count: rate * 6)
         target = 60 * Double(rate) / 1000
         windowLeft = rate * 2
         fadeFrames = max(1, Int((Double(rate) * 0.003).rounded()))
@@ -150,7 +178,7 @@ final class JitterBuffer {
     private var goal: Double { target + extra }
 
     func setExtraDelay(_ ms: Int) {
-        let next = Double(min(max(ms, 0), 300)) * perMs
+        let next = Double(min(max(ms, 0), AvSync.maxExtraMs)) * perMs
         if playing && next - extra > 60 * perMs { rebuffer = true }
         extra = next
     }
