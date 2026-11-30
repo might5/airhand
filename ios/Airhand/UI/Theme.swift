@@ -90,9 +90,13 @@ struct OrbGlassSurface<S: InsettableShape>: View {
 }
 
 /// 悬浮球底：直接复用共享玻璃，球不再自己画深色实底 + 白色描边 + 0.9 半透明
+///
+/// 形状取 `Capsule` 而不是 `Circle`：宽高相等时胶囊画出来就是一个正圆（圆态观感不变），
+/// 球延展成药丸（宽 > 高）时同一份玻璃、同一档染色自然变成两端半圆的长条，
+/// 不用为药丸再写第二套渲染，也不会有两套参数漂掉的问题。
 struct OrbBallSurface: View {
     var body: some View {
-        OrbGlassSurface(shape: Circle())
+        OrbGlassSurface(shape: Capsule())
     }
 }
 

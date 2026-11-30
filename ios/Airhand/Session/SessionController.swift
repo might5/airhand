@@ -163,6 +163,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 悬浮球的浮层（球旁边那一列按钮和二级面板），点球才加进来，收起就整个拿掉
     private let orbAnchor = OrbAnchor()
     private var orbHost: UIHostingController<OrbToolbar>?
+    /// 进菜单之前药丸是不是展开着：是的话菜单收起后还原（菜单面板和药丸同时出现会叠在一起）
+    private var pillBeforeMenu = false
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
     private var accessory: UIHostingController<KeyBar>!
@@ -250,6 +252,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         menuButton.onTap = { [weak self] in self?.toggleOrb() }
         menuButton.onDragEnd = { [weak self] in self?.closeOrb() }
+        // 球上的实时数字：帧率 / 延时直接取会话里现成的统计（被控端每秒推的 stats），不另算一套；
+        // 没连上或还没有统计就回 nil，球保持圆形不展开
+        menuButton.metrics = { [weak self] in
+            guard let s = self?.session, s.phase == .live, let st = s.stats else { return nil }
+            return OrbMetrics(fps: st.fps, rttMs: st.rttMs)
+        }
         view.addSubview(menuButton)
         // 球的玻璃底（和悬浮菜单卡片同一套）：需要父控制器接管 UIHostingController
         menuButton.installGlass(in: self)
@@ -395,7 +403,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let hide = live && ui.hasVideo
         overlayHost.view.isHidden = hide
         menuButton.isHidden = !live
-        if !live { closeOrb() }
+        if !live {
+            closeOrb()
+            // 掉线了数据就没了：别留一个空药丸
+            pillBeforeMenu = false
+            menuButton.setExpanded(false, animated: false)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -938,6 +951,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         game.releaseAll()
         releaseKeys()
         menuButton.open = true
+        // 菜单面板要占球内侧那一块地方，药丸先收回圆球；记一下，菜单收起后还回去
+        pillBeforeMenu = menuButton.expanded
+        menuButton.setExpanded(false)
         let actions = SessionMenuActions(
             keyboard: { [weak self] in self?.orbThen { self?.setKeyboard(true) } },
             fit: { [weak self] in self?.orbThen { self?.fitScreen() } },
@@ -976,6 +992,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         // 收起后键盘焦点回到画面（外接键盘接着能用）
         if !keyField.isFirstResponder { becomeFirstResponder() }
+        // 菜单收起，药丸还原（进菜单前本来就是药丸的话）
+        if pillBeforeMenu, session.phase == .live {
+            pillBeforeMenu = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.menuButton.setExpanded(true)
+            }
+        } else {
+            pillBeforeMenu = false
+        }
     }
 
     /// 把球现在的落点告诉浮层：浮层贴在同一侧，并且以球心上下居中
@@ -1099,11 +1124,33 @@ final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { picked(urls) }
 }
 
-/// 可以随意拖动的小圆钮：拖到哪停在哪（不再被吸到左右边），点开是菜单
+/// 悬浮球上要显示的实时数字：帧率 / 延时。
+/// 数据直接取会话里现成的 `RemoteSession.stats`（被控端每秒推一次的那条 `stats`），不另算一套统计。
+struct OrbMetrics {
+    var fps: Double
+    /// 延时的口径就是会话统计里的 rttMs（直连 UDP 时可能没有）
+    var rttMs: Double?
+    /// 帧率掉到这以下、延时超过这个值，数字转 warn 色：
+    /// 60 帧的串流跌到 24 帧以下肉眼已经能看出卡，延时过了 150ms 拖窗口会明显发飘
+    static let lowFps: Double = 24
+    static let highRtt: Double = 150
+}
+
+/// 可以随意拖动的小圆钮：拖到哪停在哪（不再被吸到左右边），点开是菜单。
+///
+/// 两种形态，共用同一块玻璃（`OrbBallSurface` 是 Capsule，宽 = 高时画出来就是一个圆）：
+/// * **圆态**（默认）：只有一个图标，点击开菜单、拖动换位置——和以前一模一样；
+/// * **药丸态**：长按球展开，球朝屏幕内侧水平延展，露出「分隔 + 帧率 · 延时」（如 `60 fps · 18 ms`），
+///   数字 0.5s 刷一次。药丸上点图标那一端仍然是开菜单，点数字那一端收回圆球；照样能拖，拖动就是同一套逻辑。
+///   没连上 / 还没有统计（`metrics` 回 nil）时长按不展开，展开过程中掉数据也会自己缩回圆球。
 final class FloatingMenuButton: UIView {
     var onTap: () -> Void = {}
     /// 拖完松手：浮层跟着收起（球换了位置，浮层还留在原处看着乱）
     var onDragEnd: (() -> Void)?
+    /// 药丸态要显示的数字：nil = 没连上 / 还没有统计（此时不长成药丸）
+    var metrics: (() -> OrbMetrics?)? {
+        didSet { refreshValues() }
+    }
     /// 浮层正开着：图标换成叉，再点一下收起
     var open = false {
         didSet {
@@ -1112,6 +1159,13 @@ final class FloatingMenuButton: UIView {
         }
     }
     private let icon = UIImageView(image: UIImage(systemName: "circle.grid.2x2.fill"))
+    /// 图标 / 分隔 / 数字都装在里面：药丸展开、收缩时靠这层裁掉还在球外的半截，
+    /// 球本身的阴影在 layer 上，不受这层 clipsToBounds 影响
+    private let content = UIView()
+    /// 药丸上的数值（数字等宽：跳数时宽度不抖）
+    private let valueLabel = UILabel()
+    /// 图标与数值之间那条分隔线（和菜单卡片里的一样细）
+    private let divider = UIView()
     /// 球的玻璃底：SwiftUI 那块 `OrbBallSurface`（和悬浮菜单卡片同一套玻璃），塞进球里当背景
     private var glassHost: UIHostingController<OrbBallSurface>?
     /// 横向比例：老版本只记了「在左还是在右」，第一次跑到新版本时按那个换算出位置
@@ -1124,9 +1178,23 @@ final class FloatingMenuButton: UIView {
     private var area: CGRect = .zero
     private var dragging = false
     private var grab = CGPoint.zero
+    /// 药丸态：true = 已经往内侧延展（frame 比圆球宽）
+    private(set) var expanded = false
+    /// 延展方向：球在右半屏就朝左长，在左半屏就朝右长（都朝屏幕内侧）
+    private var anchorRight = false
+    /// 药丸总宽：图标 46 那一截 + 分隔 + 数字
+    private var pillWidth: CGFloat = 0
+    /// 数值刷新定时器：只在药丸展开时跑
+    private var ticker: Timer?
     static let size: CGFloat = 46
     /// 左右两侧留出的最小空隙：贴住物理屏幕边缘，只留 3pt，手指够得到的位置球都能去
     static let edgeInset: CGFloat = 3
+    /// 药丸内部尺寸：图标外侧留白（和圆态一样 13）、图标 20×20、间距 8、分隔线 1、数字右侧留白 12
+    private static let sideInset: CGFloat = 13
+    private static let iconBox: CGFloat = 20
+    private static let gap: CGFloat = 8
+    private static let textTrailing: CGFloat = 12
+    private static let textFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
 
     /// 球心横向可移动的行程（已扣掉球直径与两侧空隙）
     private func xSpan(in a: CGRect) -> CGFloat {
@@ -1142,6 +1210,9 @@ final class FloatingMenuButton: UIView {
         layer.shadowOpacity = 0.4
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 3)
+        content.clipsToBounds = true
+        content.isUserInteractionEnabled = false
+        addSubview(content)
         icon.tintColor = .white
         icon.contentMode = .scaleAspectFit
         // 玻璃底变透之后，白色图标压在明亮画面上会糊：跟菜单行图标同款那一层很淡的投影，把图标托出来
@@ -1149,10 +1220,31 @@ final class FloatingMenuButton: UIView {
         icon.layer.shadowOpacity = 0.38
         icon.layer.shadowRadius = 1.2
         icon.layer.shadowOffset = CGSize(width: 0, height: 0.5)
-        addSubview(icon)
+        content.addSubview(icon)
+        divider.isHidden = true
+        divider.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        divider.layer.cornerRadius = 0.5
+        content.addSubview(divider)
+        valueLabel.isHidden = true
+        valueLabel.font = Self.textFont
+        valueLabel.textColor = .white
+        valueLabel.numberOfLines = 1
+        valueLabel.lineBreakMode = .byClipping
+        // 数字也压在画面上，同样给一层很淡的投影保证可读
+        valueLabel.layer.shadowColor = UIColor.black.cgColor
+        valueLabel.layer.shadowOpacity = 0.45
+        valueLabel.layer.shadowRadius = 1.2
+        valueLabel.layer.shadowOffset = CGSize(width: 0, height: 0.5)
+        content.addSubview(valueLabel)
         accessibilityLabel = L.t("menu_more")
         isAccessibilityElement = true
         accessibilityTraits = .button
+        // 长按球：圆态延展成药丸看数字，药丸上再长按收回。
+        // 手势一旦识别，UIKit 会取消这次触摸（cancelsTouchesInView），所以不会顺带开菜单；
+        // 想在球上拖动就照旧拖（拖过 10pt 长按即失效），点击路径完全没动
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(longPress(_:)))
+        press.minimumPressDuration = 0.4
+        addGestureRecognizer(press)
     }
 
     /// 挂上玻璃底。UIHostingController 需要父控制器才能正确接管生命周期，
@@ -1172,27 +1264,171 @@ final class FloatingMenuButton: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // ───────────────────────────── 两种形态 ─────────────────────────────
+
+    /// 外部（会话页）切换形态：菜单展开时收回、收起后恢复
+    func setExpanded(_ on: Bool, animated: Bool = true) {
+        if on { expand() } else { collapse(animated: animated) }
+    }
+
+    /// 圆态 → 药丸：先按当前数字量出宽度，再把 frame 朝屏幕内侧长出去
+    func expand() {
+        guard !expanded, let m = metrics?() else { return }
+        expanded = true
+        updateText(m)
+        pillWidth = Self.textWidth(valueLabel.attributedText) + Self.pillChrome
+        valueLabel.isHidden = false
+        divider.isHidden = false
+        applyFrame(animated: true)
+        startTicker()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+    }
+
+    /// 药丸 → 圆态
+    private func collapse(animated: Bool = true) {
+        guard expanded else { return }
+        expanded = false
+        stopTicker()
+        // 文字立刻撤掉：不然收缩过程中数字会被挤在半截球里
+        valueLabel.isHidden = true
+        divider.isHidden = true
+        applyFrame(animated: animated)
+    }
+
+    /// 图标的宽度 + 两侧留白 + 间距 + 分隔线 + 数字右侧留白：药丸比圆球多出来的那一截
+    private static var pillChrome: CGFloat {
+        sideInset + iconBox + gap * 2 + 1 + textTrailing
+    }
+
+    private static func textWidth(_ s: NSAttributedString?) -> CGFloat {
+        guard let s, s.length > 0 else { return 0 }
+        return ceil(s.size().width)
+    }
+
+    @objc private func longPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began else { return }
+        setExpanded(!expanded)
+    }
+
+    /// 取一次数字刷到药丸上；没有数据（未连接 / 还没有统计）就缩回圆球
+    private func refreshValues() {
+        guard expanded else { return }
+        guard let m = metrics?() else {
+            collapse()
+            return
+        }
+        if updateText(m) { applyFrame(animated: true) }
+    }
+
+    /// 把数字写上去；位数变了（99 → 100 fps 之类）返回 true，让药丸宽度跟着补一下
+    @discardableResult
+    private func updateText(_ m: OrbMetrics) -> Bool {
+        let fps = max(m.fps, 0)
+        let low = fps < OrbMetrics.lowFps
+        let rtt = m.rttMs.map { max($0, 0) }
+        let high = (rtt ?? 0) > OrbMetrics.highRtt
+        let normal = UIColor.white.withAlphaComponent(0.95)
+        let warn = UIColor(Theme.warn)
+        let s = NSMutableAttributedString()
+        s.append(NSAttributedString(string: "\(Int(fps.rounded())) fps", attributes: [.foregroundColor: low ? warn : normal]))
+        // 没有 rtt（直连 UDP 之类）就只显示帧率，不编一个假的延时出来
+        if let rtt {
+            s.append(NSAttributedString(string: " · ", attributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.45)]))
+            s.append(NSAttributedString(string: "\(Int(rtt.rounded())) ms", attributes: [.foregroundColor: high ? warn : normal]))
+        }
+        // 字体写进富文本里：量宽度和画出来的必须同一套字体，否则药丸会宽窄对不上
+        s.addAttribute(.font, value: Self.textFont, range: NSRange(location: 0, length: s.length))
+        if let old = valueLabel.attributedText, s.isEqual(to: old) { return false }
+        valueLabel.attributedText = s
+        let w = Self.textWidth(s) + Self.pillChrome
+        guard expanded, abs(w - pillWidth) > 0.5 else { return false }
+        pillWidth = w
+        return true
+    }
+
+    private func startTicker() {
+        stopTicker()
+        // 约 0.5s 一下：被控端的统计本来就是每秒一条，再快也只是把同一条刷两遍
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.refreshValues() }
+        RunLoop.main.add(t, forMode: .common)
+        ticker = t
+    }
+
+    private func stopTicker() {
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 会话页关掉（摘出窗口）就别留着定时器，也别留一个药丸在内存里
+        if window == nil { collapse(animated: false) }
+    }
+
     private func updateIcon() {
         let conf = UIImage.SymbolConfiguration(pointSize: open ? 15 : 17, weight: open ? .bold : .regular)
         icon.image = UIImage(systemName: open ? "xmark" : "circle.grid.2x2.fill", withConfiguration: conf)
     }
 
+    // ───────────────────────────── 布局 ─────────────────────────────
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        icon.frame = bounds.insetBy(dx: 13, dy: 13)
+        let h = bounds.height
+        content.frame = bounds
         glassHost?.view.frame = bounds
-        // 背景改成透明后，阴影没内容可依，得自己给一条圆形路径，免得阴影发散或消失
-        layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
+        if expanded {
+            // 图标留在球原来那一端（朝屏幕外），数字占新增出来的那一截（朝屏幕内）
+            let x = anchorRight ? bounds.width - Self.sideInset - Self.iconBox : Self.sideInset
+            icon.frame = CGRect(x: x, y: (h - Self.iconBox) / 2, width: Self.iconBox, height: Self.iconBox)
+            let divX = anchorRight ? x - Self.gap - 1 : x + Self.iconBox + Self.gap
+            divider.frame = CGRect(x: divX, y: (h - 14) / 2, width: 1, height: 14)
+            let textW = max(bounds.width - (Self.pillChrome), 0)
+            let textX = anchorRight ? divX - Self.gap - textW : divX + 1 + Self.gap
+            valueLabel.textAlignment = anchorRight ? .right : .left
+            valueLabel.frame = CGRect(x: textX, y: 0, width: textW, height: h)
+        } else {
+            icon.frame = bounds.insetBy(dx: 13, dy: 13)
+        }
+        // 背景改成透明后，阴影没内容可依，得自己给一条路径：圆角半径取半高，
+        // 圆态画出来是正圆，药丸态两端自然成半圆，阴影也是连着的一条
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: h / 2).cgPath
+    }
+
+    /// 圆球（不含延展部分）的左上角：位置比例记的始终是圆球本身，药丸怎么长都不影响还原
+    private var ballOrigin: CGPoint {
+        let spanY = max(area.height - Self.size, 1)
+        return CGPoint(x: area.minX + Self.edgeInset + xSpan(in: area) * min(max(xFraction, 0), 1),
+                       y: area.minY + spanY * min(max(yFraction, 0), 1))
+    }
+
+    /// 真正摆 frame 的地方：按记录的比例定住圆球，药丸再从圆球朝屏幕内侧长出去
+    private func applyFrame(animated: Bool) {
+        // 还没量到可用区（view 刚建、第一次 layout 之前）：等 viewDidLayoutSubviews 再来摆
+        guard area.width > 0 else { return }
+        let origin = ballOrigin
+        anchorRight = origin.x + Self.size / 2 > area.midX
+        let w = expanded ? max(pillWidth, Self.size) : Self.size
+        let x = expanded && anchorRight ? origin.x + Self.size - w : origin.x
+        let target = CGRect(x: x, y: origin.y, width: w, height: Self.size)
+        guard animated else {
+            frame = target
+            return
+        }
+        UIView.animate(withDuration: 0.26, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.frame = target
+            self.layoutIfNeeded()   // 图标 / 数字 / 玻璃一起跟着变宽，别让它们瞬间跳
+        }
     }
 
     func layoutIn(_ a: CGRect) {
         area = a
         guard !dragging else { return }
-        let spanY = max(a.height - Self.size, 1)
-        frame = CGRect(x: a.minX + Self.edgeInset + xSpan(in: a) * min(max(xFraction, 0), 1),
-                       y: a.minY + spanY * min(max(yFraction, 0), 1),
-                       width: Self.size, height: Self.size)
+        applyFrame(animated: false)
     }
+
+    // ───────────────────────────── 触摸 ─────────────────────────────
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         grab = touches.first?.location(in: self) ?? .zero
@@ -1208,7 +1444,7 @@ final class FloatingMenuButton: UIView {
         // 拖动时就跟手，但左右各留 edgeInset、上下夹在画面内（别被拖到屏幕边缘拿不回来）
         let spanY = max(area.height - Self.size, 0)
         let minX = area.minX + Self.edgeInset
-        let maxX = max(minX, area.maxX - Self.size - Self.edgeInset)
+        let maxX = max(minX, area.maxX - frame.width - Self.edgeInset)
         frame.origin = CGPoint(x: min(max(p.x - grab.x, minX), maxX),
                                y: min(max(p.y - grab.y, area.minY), area.minY + spanY))
     }
@@ -1217,15 +1453,21 @@ final class FloatingMenuButton: UIView {
         UIView.animate(withDuration: 0.12) { self.transform = .identity }
         if dragging {
             // 停在哪就记在哪：比例存下来，转屏 / 重进会话都还原到同一个相对位置
-            xFraction = (frame.minX - area.minX - Self.edgeInset) / xSpan(in: area)
-            yFraction = (frame.minY - area.minY) / max(area.height - Self.size, 1)
+            let ball = ballRect
+            xFraction = (ball.minX - area.minX - Self.edgeInset) / xSpan(in: area)
+            yFraction = (ball.minY - area.minY) / max(area.height - Self.size, 1)
             UserDefaults.standard.set(xFraction, forKey: "menu.x")
             UserDefaults.standard.set(yFraction, forKey: "menu.y")
             // 老键继续写：退回旧版本时球还在原来那侧
-            UserDefaults.standard.set(center.x > area.midX, forKey: "menu.right")
+            UserDefaults.standard.set(ball.midX > area.midX, forKey: "menu.right")
             dragging = false
-            layoutIn(area)
+            // 拖到另一半屏去了就掉头：药丸改朝新的内侧长
+            applyFrame(animated: false)
             onDragEnd?()
+        } else if expanded, !iconHit(touches.first) {
+            // 药丸态点数字那一端：收回圆球（开菜单仍走图标那一端）
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            collapse()
         } else {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onTap()
@@ -1235,7 +1477,20 @@ final class FloatingMenuButton: UIView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         dragging = false
         transform = .identity
-        layoutIn(area)
+        applyFrame(animated: false)
+    }
+
+    /// 当前圆球那 46×46 的位置（药丸态下 frame 比它宽）
+    private var ballRect: CGRect {
+        guard expanded else { return frame }
+        let x = anchorRight ? frame.maxX - Self.size : frame.minX
+        return CGRect(x: x, y: frame.minY, width: Self.size, height: Self.size)
+    }
+
+    /// 点到的是不是图标那一端（命中区比图标本身放宽一圈，手指好点）
+    private func iconHit(_ touch: UITouch?) -> Bool {
+        guard let p = touch?.location(in: self) else { return false }
+        return icon.frame.insetBy(dx: -Self.gap, dy: -Self.gap).contains(p)
     }
 }
 
