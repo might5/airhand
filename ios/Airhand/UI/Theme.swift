@@ -300,3 +300,199 @@ func relativeTime(_ t: Double) -> String {
     f.unitsStyle = .short
     return f.localizedString(for: Date(timeIntervalSince1970: t), relativeTo: Date())
 }
+
+// ─────────────────────── 首页视觉规格（对齐桌面端） ───────────────────────
+
+/// 首页（“远程”页 / 设备列表）的视觉规格，逐项对应桌面端 `client/src/styles.css` 的新建连接页：
+/// `.newtab` 的底色与光晕、`.nt-card` 的实色卡片 + 细描边、`.code-box` 的输入格、
+/// `.primary-btn` 的中性白金属主按钮、`.device-item` 的设备行、`.section-title` 的段标题。
+///
+/// 首页正文只用这一套中性灰白，品牌紫青渐变只留在应用标志这类装饰处；
+/// 设置、共享本机等其它页面仍走 `Theme.*`，不受这套改动影响。
+enum Home {
+    // 底色：linear-gradient(180deg, #1c2233, #171b26 70%) + 中上部一道灰蓝光晕
+    static let bgTop = Color(hex: 0x1C2233)
+    static let bg = Color(hex: 0x171B26)
+    static let glow = Color(hex: 0x7A92C0)
+
+    // 卡片：实色 #252a36 + 1px rgba(255,255,255,0.06) + 顶部 1px 高光 + 一层外投影
+    static let card = Color(hex: 0x252A36)
+    static let cardLine = Color.white.opacity(0.06)
+
+    // 输入槽 / 分隔线（--well / --edge / --edge-2）
+    static let well = Color.black.opacity(0.42)
+    static let edge = Color.white.opacity(0.07)
+    static let edge2 = Color.white.opacity(0.11)
+    static let soft = Color.white.opacity(0.05)
+
+    // 文字层级（--text / --text-2 / --text-3）
+    static let text = Color(hex: 0xF1F0ED)
+    static let text2 = Color(hex: 0xA2A19C)
+    static let text3 = Color(hex: 0x6B6A65)
+
+    // 唯一的彩色：沙色强调（--accent）加三个状态色
+    static let accent = Color(hex: 0xCBB896)
+    static let good = Color(hex: 0x4FB98A)
+    static let warn = Color(hex: 0xE0A94A)
+    static let bad = Color(hex: 0xF26574)
+    static let errorText = Color(hex: 0xFFA3AC)
+
+    // 主按钮：中性白金属渐变（--brand）+ 黑字
+    static let brandTop = Color(hex: 0xFAF9F6)
+    static let brandBottom = Color(hex: 0xDEDCD6)
+    static let brand = LinearGradient(colors: [brandTop, brandBottom], startPoint: .top, endPoint: .bottom)
+    static let brandText = Color(hex: 0x0B0B0C)
+
+    // 设备行：linear-gradient(160deg, white .055, white .02)
+    static let item = LinearGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0.02)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+    // 图标底座（.avatar：rgba(0,0,0,0.28)）/ 头图（.hero-icon 的灰蓝竖向渐变）
+    static let avatarFill = Color.black.opacity(0.28)
+    static let hero = LinearGradient(colors: [Color(hex: 0x2C3140), Color(hex: 0x202431)], startPoint: .top, endPoint: .bottom)
+}
+
+/// 首页底色：和桌面端 `.newtab` 同一层——深蓝灰竖向渐变加上中上部散开的灰蓝光晕，
+/// 静态、无动效、不带紫青。
+struct HomeBackground: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            LinearGradient(stops: [.init(color: Home.bgTop, location: 0),
+                                   .init(color: Home.bg, location: 0.7),
+                                   .init(color: Home.bg, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Home.glow.opacity(0.22), .clear],
+                           center: UnitPoint(x: 0.5, y: 0.16), startRadius: 0, endRadius: 420)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// 首页卡片（`.nt-card`）：实色 #252a36、1px 细描边、16 圆角、顶部 1px 高光。
+/// 不再是半透明材质/玻璃——桌面端首页的卡片是实色块，移动端跟着走同一套。
+struct HomeCard<Content: View>: View {
+    var padding: CGFloat = 18
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Home.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(alignment: .top) {
+                // box-shadow 里的 inset 0 1px 0 rgba(255,255,255,0.05)
+                Capsule().fill(Color.white.opacity(0.05)).frame(height: 1).padding(.horizontal, 24)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Home.cardLine))
+            .shadow(color: .black.opacity(0.38), radius: 22, y: 14)
+    }
+}
+
+/// 卡片里的字段标题（`.nt-label`）：12pt 半粗、次级灰
+struct HomeLabel: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Home.text2)
+            .frame(minHeight: 18, alignment: .leading)
+    }
+}
+
+/// 主按钮（`.primary-btn`）：中性白金属渐变 + 黑字；不能点的时候是一块安静的玻璃，而不是发灰的渐变
+struct HomePrimaryButtonStyle: ButtonStyle {
+    var enabled = true
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(enabled ? Home.brandText : Home.text3)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(enabled ? AnyShapeStyle(Home.brand) : AnyShapeStyle(Home.soft))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(enabled ? Color.clear : Home.edge)
+            }
+            .shadow(color: enabled ? .black.opacity(0.45) : .clear, radius: 12, y: 6)
+            .scaleEffect(configuration.isPressed ? 0.99 : 1)
+            .opacity(configuration.isPressed ? 0.92 : 1)
+            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+    }
+}
+
+/// 卡片里的次要文字按钮（`.text-btn`）：没有底、没有框，只有次级灰
+struct HomeTextButtonStyle: ButtonStyle {
+    var tint: Color = Home.text2
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+/// “我的设备”的段标题（`.section-title`）：小图标 + 12.5pt 半粗次级灰 + 数量角标
+struct HomeSectionTitle: View {
+    let text: String
+    var count: Int? = nil
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Home.text3)
+            Text(text).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Home.text2)
+            if let count {
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Home.text3)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 28)
+        .padding(.horizontal, 4)
+    }
+}
+
+/// 设备图标（`.device-item .avatar` / `.avatar`）：深色实底 + 细描边，图标取中性白
+struct HomeAvatar: View {
+    let os: OsKind
+    var size: CGFloat = 36
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        ZStack {
+            shape.fill(Home.avatarFill)
+            shape.strokeBorder(Home.edge2)
+            Image(systemName: os.symbol).font(.system(size: size * 0.5, weight: .regular)).foregroundStyle(Home.text)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 顶栏的服务器状态胶囊：中性底 + 一根状态色圆点，和桌面端一样把彩色压到最小
+struct HomeStatusPill: View {
+    let color: Color
+    let text: String
+    var spinning = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if spinning {
+                ProgressView().controlSize(.mini).tint(color)
+            } else {
+                Circle().fill(color).frame(width: 7, height: 7)
+            }
+            Text(text).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Home.text2).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(Home.soft, in: Capsule())
+        .overlay(Capsule().strokeBorder(Home.edge))
+    }
+}

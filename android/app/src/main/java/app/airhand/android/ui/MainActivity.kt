@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -44,6 +45,7 @@ import app.airhand.android.ui.phone.ShareTab
 import app.airhand.android.ui.session.PortraitRestore
 import app.airhand.android.ui.session.SessionActivity
 import app.airhand.android.ui.theme.AirhandTheme
+import app.airhand.android.ui.theme.Home
 import app.airhand.android.ui.tv.TvActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -135,6 +137,8 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     }
 
     Scaffold(
+        // 首页跟桌面端控制台同一个底色；状态栏那块也一起刷上，避免顶上一条不同的深色
+        containerColor = if (tab == MainActivity.TAB_CONNECT) Home.bg else MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar {

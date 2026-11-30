@@ -46,6 +46,7 @@
     <!-- Remote tab -->
     <string name="connect_title">Connect to a device</string>
     <string name="connect_hint">Enter the 6-digit control code shown in Airhand on the other device</string>
+    <string name="connect_code_label">Control code</string>
     <string name="connect_paste">Paste code</string>
     <string name="connect_no_code_in_clipboard">There\'s no control code on the clipboard</string>
     <string name="my_devices">My devices</string>

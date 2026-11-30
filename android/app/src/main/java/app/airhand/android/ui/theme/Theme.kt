@@ -25,6 +25,47 @@ object Brand {
     val gradient = Brush.linearGradient(listOf(c1, c2, c3))
 }
 
+/**
+ * 首页（远程）跟桌面端控制台（`client/src/components/ConnectView.tsx` + `styles.css` 的 `.newtab` /
+ * `.nt-card` / `.code-box` / `.primary-btn` / `.device-item`）一致的中性配色：
+ * 深蓝灰底、实色卡片 + 1px 细描边、配色收敛为中性灰白（品牌紫青只留在应用标志上）、中性白金属主按钮。
+ */
+object Home {
+    val bg = Color(0xFF171B26)
+    val card = Color(0xFF252A36)
+    val heroTop = Color(0xFF2C3140)
+    val heroBottom = Color(0xFF202431)
+    val text = Color(0xFFF1F0ED)
+    val text2 = Color(0xFFA2A19C)
+    val text3 = Color(0xFF6B6A65)
+    /** 细描边：rgba(255,255,255,0.07) / 0.11 / 0.18 */
+    val edge = Color(0x12FFFFFF)
+    val edge2 = Color(0x1CFFFFFF)
+    val edge3 = Color(0x2EFFFFFF)
+    /** 浅玻璃：--glass-2 / --glass-3 */
+    val soft = Color(0x0DFFFFFF)
+    val softer = Color(0x08FFFFFF)
+    /** 输入槽 --well */
+    val well = Color(0x6B000000)
+    /** 唯一保留的彩色：沙色描边 --accent，以及状态色 */
+    val accent = Color(0xFFCBB896)
+    val good = Color(0xFF4FB98A)
+    val warn = Color(0xFFE0A94A)
+    val bad = Color(0xFFF26574)
+    val errorText = Color(0xFFFFA3AC)
+    /** 主按钮的中性白金属（--brand-1 → --brand-2）与按钮上的深色文字 */
+    val brand1 = Color(0xFFFAF9F6)
+    val brand2 = Color(0xFFDEDCD6)
+    val brandText = Color(0xFF0B0B0C)
+    /** .hero-icon 的灰蓝渐变 */
+    val heroBrush = Brush.linearGradient(listOf(heroTop, heroBottom))
+    val brandBrush = Brush.linearGradient(listOf(brand1, brand2))
+    /** .device-item 的浅玻璃底：左上到右下的白光 */
+    val itemBrush = Brush.linearGradient(listOf(softer, Color(0x05FFFFFF)))
+    /** 顶部那道极淡的中性白光（桌面端 .newtab 的径向光，这里用纵向渐近似） */
+    val topGlow = Brush.verticalGradient(listOf(Color(0x0BFFFFFF), Color(0x00FFFFFF)))
+}
+
 private val Dark = darkColorScheme(
     primary = Brand.accent,
     onPrimary = Color.White,
