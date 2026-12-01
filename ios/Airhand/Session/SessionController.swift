@@ -296,6 +296,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 直接按「已经有过画面」起步，别等一次永远不来的首帧回调，否则会一直卡在「正在等待画面…」
         ui.hasVideo = session.phase == .live && session.decoder.framesShown > 0
         session.onCursor = { [weak self] c in self?.cursorChanged(c) }
+        // 对方的屏幕锁着、本机又没记着密码：连上就弹一次要密码（和 Android 一致）。
+        // 用户自己点「解锁屏幕」也走这里，那时带上上次失败的原因
+        session.onUnlockAsk = { [weak self] reason in self?.presentUnlock(reason) }
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
         view.addGestureRecognizer(hover)
@@ -1053,6 +1056,34 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if let sheet = host.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 28
+        }
+        present(host, animated: true)
+    }
+
+    // ── 解锁屏幕 ──
+
+    /// 弹窗要一次对方的锁屏密码。会话不在 live（还在连、对方已下线）或者对方没开远程解锁时不弹：
+    /// 悬浮菜单里那一行也是同一个条件，不会出现点了没反应的情况
+    private func presentUnlock(_ reason: UnlockFailure?) {
+        guard session.phase == .live, session.unlockable else { return }
+        // 已经压着别的页（游戏、文件选择、上一次的解锁弹窗）：不往上叠
+        guard presentedViewController == nil else { return }
+        closeOrb()
+        // 收起远程会话的隐藏输入框：不然弹窗的密码框抢不到焦点（键盘还是那一个）
+        keyField.resignFirstResponder()
+        let host = UIHostingController(rootView: UnlockDialog(session: session, reason: reason, done: { [weak self] in
+            // 弹窗关掉之后把隐藏输入框接回去，硬键盘继续直接打到对方。
+            // 等一小会儿：这时候 dismiss 的动画还没走完，presentedViewController 还挂着
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                guard let self, self.presentedViewController == nil else { return }
+                if !self.keyField.isFirstResponder { self.becomeFirstResponder() }
+            }
+        }))
+        host.overrideUserInterfaceStyle = .dark
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium()]
+            sheet.prefersGrabberVisible = false
             sheet.preferredCornerRadius = 28
         }
         present(host, animated: true)

@@ -82,6 +82,15 @@ struct SessionBanner: View {
             if let text = Messages.notice(n, host: session.os) { out.append((k, text, Theme.warn)) }
         }
         if let e = session.audioError { out.append(("audio", L.t("audio_playback_failed", e), Theme.warn)) }
+        // 远程解锁：投递中、解开了（3 秒后自己回到 idle）、没解开的原因都摆出来。
+        // 密码本身不进这里，只有结果
+        switch session.unlockState {
+        case .sending: out.append(("unlock", L.t("unlock_sending"), Theme.sub))
+        case .done: out.append(("unlock", L.t("unlock_done"), Theme.sub))
+        case .failed(let r): out.append(("unlock", L.t("unlock_failed", r.text), Theme.warn))
+        // idle / asking：asking 有弹窗，不用再在画面上说一遍
+        default: break
+        }
         return out.filter { !hidden.contains($0.0) }
     }
 

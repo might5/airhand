@@ -622,6 +622,21 @@ struct OrbToolbar: View {
             if session.displays.count > 1 {
                 item("display.2", L.t("menu_displays"), on: page == .displays, chevron: true) { show(.displays) }
             }
+            // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
+            // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这一行
+            if session.unlockable, !session.viewOnly {
+                item("lock.open", L.t("unlock_menu")) {
+                    session.askUnlock(nil)
+                    page = nil
+                }
+                // 记着密码才显示清除：键是被控端的公钥指纹，换一台设备各存各的
+                if session.hasSavedUnlock {
+                    item("key.slash", L.t("unlock_clear")) {
+                        session.forgetUnlockPassword()
+                        app.show(L.t("unlock_cleared"))
+                    }
+                }
+            }
 
             divider
 

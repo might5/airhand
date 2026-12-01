@@ -320,6 +320,16 @@ Keeps the people at the remote computer from seeing what you do: all of its moni
 - Someone at the remote computer can end it by disconnecting that computer from the network and pressing a key once the session has dropped (the screen stays locked), or by restarting it (on Windows Airhand restores the monitors when it starts; on a Mac they come back as soon as Airhand quits)
 - To keep others from turning it on for a computer, add `privacy_mode = false` to its `config.toml` (see [Configuration file](#configuration-file))
 
+### Unlocking the host screen
+
+When the other screen is locked (lock screen, or a screen saver that wants a password), a controller can unlock it after connecting, using that computer's login password.
+
+- **The host has to allow it first**: tick **Allow remote unlocking** in the tray menu on Windows or Mac (`auto_unlock` in `config.toml`, off by default). When it is off, or the host is Linux or a phone, the controller's menu has no such item
+- **On the controller**: desktop, Android and iPhone / iPad pop up a dialog once when they connect to a locked host with no saved password; **Unlock screen** in the session menu asks again by hand. The password goes over the encrypted connection into the host's lock screen, and the host checks the screen really came unlocked before calling it a success
+- **Remembering it**: tick **Remember** and it is kept in this device's credential store (Windows DPAPI, macOS keychain, Android Keystore, the iPhone's keychain), keyed by that computer's identity, so a different computer never picks up the wrong password. It is typed automatically from then on; delete it with **Forget the saved password** in the unlock dialog (in the session menu on a phone)
+- **When it does not work**: a wrong password, or a lock screen that did not take the keystrokes (macOS Secure Input drops events coming from anywhere else), shows "the screen is still locked". At most 3 attempts per lock cycle; after that someone at the host has to unlock it once
+- The web console cannot unlock yet
+
 ## Language
 
 The console and tray menu are available in **English** and **Simplified Chinese**. By default the client follows the system display language: Chinese if it is Chinese, English otherwise. Switch any time from the tray menu (Language / 语言) or the 中文 / EN switch in the console menu (the icon at the top-left). The choice is saved in `config.toml` (`language`) and used from then on; delete that line to follow the system language again.

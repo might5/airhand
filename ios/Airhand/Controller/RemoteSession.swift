@@ -69,6 +69,8 @@ final class RemoteSession {
     private(set) var unlockable = false
     /// 解锁这件事到哪一步了（见 `UnlockState`）
     private(set) var unlockState: UnlockState = .idle
+    /// 要问用户一次解锁密码（会话界面上去弹窗）。`reason` 是上一次失败的原因，自己弹出来时为 nil
+    @ObservationIgnored var onUnlockAsk: ((UnlockFailure?) -> Void)?
     /// 远端光标（UIKit 的画面直接观察，不经过 SwiftUI）
     @ObservationIgnored var onCursor: ((CursorState) -> Void)?
     @ObservationIgnored var onPhase: ((Phase) -> Void)?
@@ -749,6 +751,7 @@ final class RemoteSession {
             sendUnlock(saved)
         } else {
             unlockState = .asking(nil)
+            onUnlockAsk?(nil)
         }
     }
 
@@ -757,6 +760,7 @@ final class RemoteSession {
         guard unlockable else { return }
         unlockTries = 0
         unlockState = .asking(reason)
+        onUnlockAsk?(reason)
     }
 
     /// 关掉要密码的弹窗

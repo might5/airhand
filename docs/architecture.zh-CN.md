@@ -166,7 +166,18 @@ Windows 上这些都运行在系统服务里（见 [Windows 服务](#windows-服
 | 控制端的麦克风 | Steam Streaming Microphone（WASAPI，见[麦克风](#麦克风)） | 公开的 Core Audio tap 和聚合设备（14.2+） | 会话期间的 PipeWire 录音源 | 还不支持 |
 | 剪贴板 | 剪贴板序号检测变化 | NSPasteboard 变化计数 | XFIXES 选择所有者变化通知 | 只能写入（控制端 → 手机） |
 | 剪贴板里的文件（见[剪贴板里的文件](#剪贴板里的文件)） | OLE 虚拟文件（托盘放、托盘读） | 菜单栏接收，本地复制发出 | FUSE + X11 剪贴板 | content URI；手机的文件用分享菜单发 |
+| 远程解锁（见[远程解锁](#远程解锁)） | `screen_locked()`：输入桌面是 Winlogon 就算锁着（锁屏、登录界面、UAC 确认框），键击投进 Winlogon 桌面 | `CGSSessionScreenIsLocked`，用户会话的锁屏（屏保要密码也算） | 不支持（XTEST 被锁屏程序吞掉） | 不支持 |
 | 控制台界面 | WebView2 | WKWebView | WebKitGTK（WebCodecs 由 GStreamer 解码） | Jetpack Compose（MediaCodec 解码） |
+
+### 远程解锁
+
+控制端连上来、对方的屏幕还锁着的时候，可以用对方的登录密码替它解锁（被控端默认不允许，见[使用说明](usage.zh-CN.md#解锁对方的屏幕)、[安全](security.zh-CN.md#远程解锁)）。密码不搭现有的输入通道：`Request::Input` 是按最新的覆盖旧的、丢了也无所谓的，密码不能这样。这条链路单独走：
+
+- **协议**（`crates/airhand-proto/src/session.rs`）：`HostHello` 多一个 `unlock` 能力位（被控端开着“允许远程解锁本机屏幕”且这个平台做得到才置位），`ControllerMsg::Unlock { sid, password }` 往下带密码，`Notice::LockState { locked, unlockable }` 和 `Notice::UnlockResult { ok, reason }` 往回带锁屏状态和结果。`reason` 只有 `notLocked` / `unsupported` / `denied` / `timeout` 四个枚举值，没有自由文本。都用 `open_enum` + 默认值实现：旧的一端读到不认识的值当没有这个能力，不用升会话版本
+- **链路**（`crates/airhand-link`）：被控端 `Request::Unlock` 把密码交给 `host/unlock.rs`，控制端把 `Lock { locked, unlockable }` 和 `UnlockResult { ok, reason }` 交给界面。控制通道本来就是端到端加密的，中转服务器只转发密文
+- **被控端**（`client/src-tauri/src/host/unlock.rs`）：唤醒显示器 → 等第一帧 → 密码当一段文字、回车当一个按键投给锁屏界面（不用鼠标点密码框：被控端可能接着虚拟显示器，焦点在哪个屏上说不准）→ 每 200 ms 看一次屏幕解开没有，5 秒还没解开就回 `timeout`。**投完必须核对**：macOS 的锁屏密码框开着“安全输入”，别的进程发的事件会被静默丢掉（返回成功，只是没人收到），发完就当成功的话控制端会接着在锁屏界面上一通乱点。一个锁屏周期最多 3 次，用完要本机的人解锁一次才重新开始
+- **控制端**：连上时对方锁着、本机又没记着密码就自己弹一次窗；会话菜单里另有**解锁屏幕**手动兜底，失败时带着上次的原因让用户重试或改密码。密码存进各平台的凭据库（桌面 `keyring`、macOS 钥匙串、Android Keystore、iOS Keychain），键是被控端的公钥指纹
+- **网页控制台**不支持：控制台服务器本身就是端到端加密的终点，不把登录密码交给它
 
 ## Windows 服务
 

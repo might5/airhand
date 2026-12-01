@@ -17,6 +17,7 @@
 - Showing several displays at once (see [Usage → Multiple displays](usage.md#multiple-displays)) is limited to 4; each display is captured and encoded on its own, so the host's encoding load and the bandwidth roughly scale with the number of displays (the quality settings apply to each one). When the GPU can't run that many hardware encoders at once, the extra streams fall back to software encoding. A/V sync delays all of them together. The Android host has a single screen, and the Android controller shows one remote display at a time
 - Later frame streams can arrive first. Frames that depend on a missing reference still wait for retransmission or recovery, so long, lossy paths can stutter.
 
+- Remote unlock (see [Usage](usage.md#unlocking-the-host-screen)) works with Windows and macOS hosts only, and the web console cannot unlock at all; at most 3 attempts per lock cycle, after which someone at the host has to unlock it once
 ## Windows
 
 - The host only runs in the console session (the physical screen): Remote Desktop (RDP) sessions can't be controlled
@@ -43,6 +44,7 @@
 - WKWebView on older macOS versions may lack Opus decoding, in which case the console says remote audio can't be played
 - On a Mac, use **Airhand → Receive files to…** in the menu bar to receive files and folders copied on the other device. Paste in Finder uses the Mac’s own clipboard.
 
+- Remote unlock (see [Usage](usage.md#unlocking-the-host-screen)) only covers the user session's lock screen (a password-protected screen saver counts), never the sign-in screen before anyone logs in: Airhand is not in a user session then; with Secure Input on the lock screen password field the keystrokes can be silently dropped by the system, and the controller is told the screen is still locked
 ## Linux
 
 - The host only supports **X11** desktops. Under Wayland only X11 (XWayland) applications can be seen and controlled; native Wayland windows are black and the controller suggests logging in with an X11 (Xorg) session. Full Wayland support needs xdg-desktop-portal screen sharing (the local user has to confirm each time) and isn't implemented
@@ -51,6 +53,7 @@
 - Receiving files copied on the other side needs FUSE (`fusermount3` and `/dev/fuse`): without it (in a container, for example) only text is synced. The clipboard used is X11's CLIPBOARD, so native Wayland apps only see it through XWayland
 - Decoding on the controller relies on WebKitGTK + GStreamer: H.264 needs `gstreamer1.0-plugins-bad` (parsing) and `gstreamer1.0-libav` or openh264 (decoding); AV1 / HEVC depend on the installed GStreamer decoders. If a format turns out not to produce a picture, the controller switches to the next available format by priority
 
+- No remote unlock: X11 lock screens swallow synthesized XTEST events (it would need uinput, not implemented yet)
 ## Web console
 
 - Reloading or closing the tab disconnects its sessions; My devices is kept on the console server (`devices.json`), so another browser or cleared site data still sees it. Delete that file, or move to another console server, and the list is gone. Without `AIRHAND_WEB_DEVICES` (in the image it defaults to `/data/devices.json`) the list lives in memory and is cleared when the page reloads
@@ -58,6 +61,7 @@
 - Local files only go to the other side when you press the paste key on the remote screen or drop them on it (web pages can't read files from the clipboard). Files copied on the other side don't go into the local clipboard: click "Download". Chrome / Edge save into a folder you pick; other browsers assemble the download in memory (several files or a folder become a ZIP) and are limited to 1 GiB
 - Outside fullscreen some shortcuts (Ctrl+W…) can't reach the remote computer
 
+- Cannot unlock the other screen (see [Usage](usage.md#unlocking-the-host-screen))
 ## Android
 
 Host (sharing the phone):
