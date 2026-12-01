@@ -128,8 +128,14 @@ struct OrbToolbar: View {
     ///
     /// 渲染与悬浮球**共用** `OrbGlassSurface`：同一段代码、同一个变体、同一个染色浓度 `OrbGlass.tint`，
     /// 卡片不再单独调淡（之前的 `cardTint = 0.24` 已删除，避免卡片与球看着两套玻璃）。
+    ///
+    /// 唯一的差别是衬底：卡片传 `OrbGlass.cardDim`（玻璃底下垫一层半透明深色），
+    /// 球不传、保持 0。原因是球面积小、压在画面上透出来本来就像一块玻璃；
+    /// 卡片面积一大，底下是明亮画面时整块跟着发亮，白字就糊了。
+    /// 垫的这层只压暗底色，系统的「透明 / 色调」偏好照旧生效，通透感也还在。
+    /// 「增强对比度」下再垫深一档，让底色更实、文字更稳。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        OrbGlassSurface(shape: shape)
+        OrbGlassSurface(shape: shape, dim: strong ? min(1, OrbGlass.cardDim + 0.15) : OrbGlass.cardDim)
     }
 
     /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。

@@ -50,6 +50,16 @@ enum OrbGlass {
     /// `Glass.regular` 是厚玻璃（自带更重的模糊与底色），大面积用在药丸和卡片上永远是一块闷板，
     /// 靠改染色 alpha 是调不动的（alpha 只影响着色浓淡，不改系统玻璃厚度）。
     static let clearVariant: Bool = true
+    /// 菜单卡片的衬底暗度（0 = 不垫，悬浮球 / 药丸保持纯通透，**不受此值影响**）。
+    ///
+    /// 为什么卡片要单独垫一层：`Glass.clear` 只负责「透」，亮度完全跟着底下的远程画面走。
+    /// 小面积的球压在画面上时透出来还像一块玻璃，但主栏 / 二级面板面积一大，
+    /// 底下是明亮的浅色画面时整块卡片就跟着发亮，白字压上去就糊了（药丸有衬底感、卡片没有，
+    /// 所以同一套玻璃看着两个亮度）。系统玻璃的透明度归系统管、染色 alpha 又只改着色不改厚度，
+    /// 想「比系统通透再暗一档」只能在玻璃**底下**垫一层自己颜色的半透明底：玻璃先把这层底磨开，
+    /// 于是卡片拿到一块均匀的深色磨砂，文字对比度稳住，同时系统的「透明 / 色调」偏好照旧生效，
+    /// 通透的模糊感也还在（垫的是半透明，不是实色）。
+    static let cardDim: Double = 0.55
 }
 
 /// 球与菜单卡片**共用**的同一段玻璃渲染：同一个变体判断、同一套 `OrbGlass` 参数、
@@ -91,6 +101,10 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     private var fallback: some View {
         shape
             .fill(.ultraThinMaterial)
+            // 老系统同样垫衬底：和新系统保持同一个观感，不出现「高版本深、低版本亮」
+            .background {
+                if dim > 0 { shape.fill(Theme.card.opacity(dim)) }
+            }
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
             }
