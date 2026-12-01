@@ -18,6 +18,7 @@ import {
   IconFit,
   IconGamepad,
   IconKeyboard,
+  IconLock,
   IconLogout,
   IconMic,
   IconMicOff,
@@ -42,6 +43,7 @@ import {
 import { FloatingBall } from "./FloatingBall";
 import { Popover } from "./Popover";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
+import { UnlockDialog, UnlockStatus } from "./UnlockDialog";
 
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
 export function CanvasHost({ s, interactive }: { s: RemoteSession; interactive: boolean }) {
@@ -518,6 +520,31 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     </label>
                   </>
                 )}
+                {/* 对方允许远程解锁时才出现：不自动解锁时装了密码也能从这里手动来一下 */}
+                {s.unlockable && (
+                  <>
+                    <div className="dd-sep" />
+                    <button
+                      className="dd-item"
+                      onClick={() => {
+                        closeMenu();
+                        s.askUnlock(null);
+                      }}
+                    >
+                      <IconLock size={18} />
+                      <span>{t("unlock.menu")}</span>
+                    </button>
+                    <button
+                      className="dd-item"
+                      onClick={() => {
+                        closeMenu();
+                        void s.forgetUnlockPassword().then(() => setToast(t("unlock.cleared")));
+                      }}
+                    >
+                      <span className="muted">{t("unlock.clearSaved")}</span>
+                    </button>
+                  </>
+                )}
               </Dropdown>
             )}
           </div>
@@ -914,7 +941,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
         )}
         {toast && <div className="toast">{toast}</div>}
+        {/* 解锁屏幕：正在投递、解开了、上次失败（见 unlock.ts 与 UnlockDialog） */}
+        <UnlockStatus s={s} onAsk={() => s.askUnlock(null)} />
       </div>
+
+      <UnlockDialog s={s} />
 
       {/* 专注模式：画面上只留这一个球，点开是工具栏，再点收起。可以拖，位置记在本机 */}
       {compact && !immersive && (

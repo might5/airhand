@@ -81,7 +81,7 @@ use airhand_proto::framing;
 use airhand_proto::handshake::SEAL_OVERHEAD;
 use airhand_proto::media;
 use airhand_proto::session::{
-    ControllerMsg, InputEvent, MAX_CLIPBOARD_TEXT, QualitySettings, StreamView,
+    ControllerMsg, InputEvent, MAX_CLIPBOARD_TEXT, QualitySettings, StreamView, UnlockSecret,
 };
 use airhand_proto::signal::{ClientMsg, ResumeToken, ServerMsg, SessionGrant, connect_outcome};
 use airhand_proto::{MAX_SIGNAL_MSG, Role};
@@ -248,6 +248,16 @@ pub enum Command {
     Disconnect {
         sid: u32,
     },
+    /// 用被控端本机用户的登录密码解锁它的屏幕（见方案的"远程解锁"）。桌面版走 Tauri 命令
+    /// （[`ControllerService::unlock`]）、网页版走 [`crate::console`] 的 `unlock`，这里是手机端（JNI）。
+    /// 结果由会话事件（`unlockResult`）回执，不在这个调用的返回值里
+    Unlock {
+        sid: u32,
+        password: UnlockSecret,
+        /// 密码之后补一个回车（密码框要回车才提交）
+        #[serde(default)]
+        submit: bool,
+    },
 }
 
 impl Command {
@@ -266,7 +276,8 @@ impl Command {
             | Command::ClipboardSync { sid, .. }
             | Command::ClipboardCleared { sid }
             | Command::Ack { sid, .. }
-            | Command::Disconnect { sid } => *sid,
+            | Command::Disconnect { sid }
+            | Command::Unlock { sid, .. } => *sid,
         }
     }
 }
@@ -617,6 +628,11 @@ impl ControllerService {
             }
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
             Command::Privacy { sid, on } => (sid, ControllerMsg::Privacy { on }),
+            Command::Unlock {
+                sid,
+                password,
+                submit,
+            } => (sid, ControllerMsg::Unlock { password, submit }),
             Command::Mic { sid, enabled } => {
                 let sessions = self.inner.sessions.lock().unwrap();
                 let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
@@ -767,6 +783,21 @@ impl ControllerService {
             debug!(sid, "the microphone queue is full, dropping a packet");
         }
         Ok(())
+    }
+
+    /// 让被控端用这个密码解锁它的屏幕（见 `airhand_proto::session` 的"远程解锁"，结果见
+    /// [`SessionEvent::UnlockResult`]）。
+    ///
+    /// 密码不走 [`Command`]：那是一段 JSON，三端通用、会读会写，而密码不该出现在里面
+    ///（也被要求过的日志、抓包里）。只有这条路能交给被控端，交给它之后就是端到端加密的密文。
+    pub fn unlock(&self, sid: u32, password: &str, submit: bool) -> Result<(), Problem> {
+        self.send(
+            sid,
+            ControllerMsg::Unlock {
+                password: UnlockSecret::new(password),
+                submit,
+            },
+        )
     }
 
     /// 断开会话（[`Command::Disconnect`]）

@@ -2016,6 +2016,83 @@ kbd {
   backdrop-filter: blur(14px);
   animation: rise 0.2s ease-out;
 }
+/* ───────── 远程解锁屏幕（见 components/UnlockDialog.tsx） ───────── */
+/* 画面下方一条状态：正在把密码输进对方的锁屏界面 / 解开了 / 上次失败 */
+.unlock-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100% - 40px));
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+  background: var(--pop);
+  border: 1px solid var(--edge-2);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  z-index: 3;
+  animation: rise 0.2s ease-out;
+}
+.unlock-bar.ok {
+  color: #7ee0a8;
+  border-color: rgba(77, 200, 130, 0.35);
+}
+.unlock-bar.bad {
+  color: #ff9aa4;
+  border-color: rgba(229, 72, 77, 0.35);
+}
+.unlock-bar .ghost-btn {
+  margin-left: 4px;
+}
+/* 输密码的弹窗：比一般的确认框窄一点，说明多，留出呼吸 */
+.unlock-modal {
+  width: min(430px, calc(100% - 32px));
+}
+.unlock-modal .modal-icon {
+  color: var(--text-2);
+  background: var(--edge);
+  border-color: var(--edge-2);
+}
+.unlock-hint {
+  margin-top: 10px !important;
+  font-size: 12.5px !important;
+  color: #ff9aa4 !important;
+}
+.unlock-input {
+  width: 100%;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--field, rgba(255, 255, 255, 0.06));
+  border: 1px solid var(--edge-2);
+}
+.unlock-input:focus {
+  outline: none;
+  border-color: var(--accent, #6aa8ff);
+}
+.unlock-remember {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.unlock-remember input {
+  margin-top: 2px;
+}
+
 /* 游戏模式下指针没锁定：提示点画面锁定。不挡点击（点的就是它下面的画面） */
 .lock-hint {
   position: absolute;

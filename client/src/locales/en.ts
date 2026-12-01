@@ -290,6 +290,28 @@ const en: Record<MsgKey, Msg> = {
   "privacy.unavailable": "Not available on the remote computer: Airhand has to be installed for all users, together with the virtual display driver",
   "privacy.notAllowed": "The remote computer's settings don't allow privacy mode (privacy_mode in config.toml)",
   "privacy.note": "Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it",
+
+  "unlock.title": "Unlock the remote screen",
+  "unlock.body":
+    "Type the login password of {host}: Airhand types it into the lock screen for you (sent once, never through the server)",
+  "unlock.bodyNoHost":
+    "Type the login password of the remote computer: Airhand types it into the lock screen for you (sent once, never through the server)",
+  "unlock.field": "Login password",
+  "unlock.remember": "Remember this password (stored in the system keychain, unlocks automatically next time)",
+  "unlock.rememberWeb": "Remember this password (the browser can't store it: valid for this connection only)",
+  "unlock.send": "Unlock",
+  "unlock.cancel": "Cancel",
+  "unlock.sending": "Typing the password into the remote lock screen…",
+  "unlock.done": "Screen unlocked",
+  "unlock.notLocked": "The remote screen isn't locked, nothing to unlock",
+  "unlock.unsupported": "The remote computer doesn't allow remote unlocking, or can't do it on this platform",
+  "unlock.denied": "The remote computer refused: too many tries, or someone is using it right now",
+  "unlock.timeout": "The password was typed but the screen is still locked: wrong password, or the lock screen didn't take the keys",
+  "unlock.retry": "Retry",
+  "unlock.changePassword": "Enter the password again",
+  "unlock.clearSaved": "Forget the saved password on this computer",
+  "unlock.cleared": "Saved password cleared",
+  "unlock.menu": "Unlock screen",
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
   "privacy.offMac": "Blanks all of the remote Mac's displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect",
   "privacy.startingMac": "Turning on",

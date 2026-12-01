@@ -380,6 +380,39 @@ pub enum Notice {
     /// 会话开始时是这样就发一次（重启之前不会变）
     #[n(8)]
     WindowsToGo,
+    /// 被控端的屏幕锁着没有（见模块说明的"远程解锁"）。会话开始时发一次，之后锁屏状态变了再发；
+    /// `unlockable`：本机用户开着"允许远程解锁本机屏幕"（和 [`HostHello::unlockable`] 一样，托盘里开关变了要重发）。
+    /// 控制端据此显示 / 撤下"输入密码解锁"的提示
+    #[n(9)]
+    LockState {
+        #[n(0)]
+        locked: bool,
+        #[n(1)]
+        unlockable: bool,
+    },
+    /// 一次 [`ControllerMsg::Unlock`] 的结果：投递之后等来的屏幕状态。`ok` 是屏幕解开了。
+    /// 失败时 `reason` 说明为什么（给界面提示用，不含密码）
+    #[n(10)]
+    UnlockResult {
+        #[n(0)]
+        ok: bool,
+        #[n(1)]
+        reason: UnlockFailure,
+    },
+}
+
+open_enum! {
+    /// 远程解锁失败的原因（[`Notice::UnlockResult`]）。控制端按自己的界面语言显示，不认识的当 `Denied`
+    pub enum UnlockFailure {
+        /// 屏幕本来就没锁着，什么也没做（相当于成功）
+        NotLocked = 0 => "notLocked",
+        /// 这台机器不支持：平台没做、缺辅助功能权限，或者本机用户没打开开关
+        Unsupported = 1 => "unsupported",
+        /// 本机不允许这次的尝试：同一个锁屏周期里试太多次了，或者本机用户正在操作
+        Denied = 2 => "denied",
+        /// 密码投进去了，但过了几秒屏幕还锁着（密码不对，或者密码框没接住键击）
+        Timeout = 3 => "timeout",
+    }
 }
 
 open_enum! {
@@ -490,6 +523,11 @@ pub struct HostHello {
     /// 只能看一个
     #[cbor(n(10), default)]
     pub streams: u8,
+    /// 能不能远程解锁这台机器的屏幕（见模块说明的"远程解锁"）：0 = 不支持（平台没做，或者缺权限），
+    /// 1 = 支持，但本机用户没打开"允许远程解锁本机屏幕"，2 = 开着，控制端可以发 [`ControllerMsg::Unlock`]。
+    /// 控制端只认 2（[`HostHello::unlockable`]），其余情况不显示解锁入口
+    #[cbor(n(11), default)]
+    pub unlock: u8,
 }
 
 impl HostHello {
@@ -497,7 +535,17 @@ impl HostHello {
     pub fn max_streams(&self) -> u8 {
         self.streams.clamp(1, crate::MAX_STREAMS)
     }
+
+    /// 本机用户开着"允许远程解锁本机屏幕"（见 [`HostHello::unlock`]）
+    pub fn unlockable(&self) -> bool {
+        self.unlock >= UNLOCK_ON
+    }
 }
+
+/// [`HostHello::unlock`]：支持，但本机用户没打开开关
+pub const UNLOCK_SUPPORTED: u8 = 1;
+/// [`HostHello::unlock`]：开着（控制端可以发 [`ControllerMsg::Unlock`]）
+pub const UNLOCK_ON: u8 = 2;
 
 /// 一路画面看哪个显示器（[`ControllerMsg::View`]，见模块说明的"多屏"）。JSON（界面传来的）是 camelCase
 #[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -682,6 +730,18 @@ pub enum ControllerMsg {
         #[n(0)]
         on: bool,
     },
+    /// 用本机用户的登录密码解锁被控端的屏幕（见模块说明的"远程解锁"）。结果由 [`Notice::UnlockResult`] 回执，
+    /// 期间锁屏状态变化另有 [`Notice::LockState`]。被控端没开这个开关时回 `Unsupported`
+    ///
+    /// 不走 [`ControllerMsg::Input`]：那条路上晚到的输入会被换成 `ReleaseAll`，密码可能被打一半再被清空
+    #[n(14)]
+    Unlock {
+        #[n(0)]
+        password: UnlockSecret,
+        /// 密码之后补一个回车（密码框要回车才提交）
+        #[n(1)]
+        submit: bool,
+    },
 }
 
 impl ControllerMsg {
@@ -698,8 +758,50 @@ impl ControllerMsg {
             | Self::Audio { .. }
             | Self::Direct(_)
             | Self::Mic { .. }
-            | Self::Privacy { .. } => SessionLane::Control,
+            | Self::Privacy { .. }
+            | Self::Unlock { .. } => SessionLane::Control,
         }
+    }
+}
+
+/// 解锁屏幕用的密码（[`ControllerMsg::Unlock`]）。
+///
+/// 只在被控端投递键击那一刻取出来用（[`UnlockSecret::expose`]）：`Debug` 只写 `<redacted>`，`Drop` 时把字节清零，
+/// 免得密码跟着日志、panic 信息漏出去（见方案文档的"不落盘日志"）。线上它就是一段 CBOR 字符串，
+/// 不再叠一层自己的加密：会话本身已经是端到端加密的（见 `airhand_link::secure`）
+#[derive(Clone, Encode, Decode, PartialEq, Eq, Deserialize)]
+#[cbor(transparent)]
+#[serde(transparent)]
+pub struct UnlockSecret(String);
+
+impl UnlockSecret {
+    pub fn new(password: impl Into<String>) -> Self {
+        Self(password.into())
+    }
+
+    /// 取出来用。只给投递键击的地方调用，别存到别的地方
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl std::fmt::Debug for UnlockSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+impl Drop for UnlockSecret {
+    fn drop(&mut self) {
+        // 先把缓冲区写成 0，再让 String 释放它（写 volatile，免得被编译器当成没用的写去掉）
+        for b in unsafe { self.0.as_bytes_mut() } {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        self.0.clear();
     }
 }
 
@@ -1114,6 +1216,7 @@ mod tests {
             actions: vec![SystemAction::Unknown(40), SystemAction::Home],
             shown: vec![0],
             streams: 9,
+            unlock: crate::session::UNLOCK_SUPPORTED,
         };
         let back: HostHello = minicbor::decode(&minicbor::to_vec(&hello).unwrap()).unwrap();
         assert_eq!(back.codecs, hello.codecs);

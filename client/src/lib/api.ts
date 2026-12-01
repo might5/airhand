@@ -116,6 +116,17 @@ export type Problem =
   | { kind: "clipboardBlocked" };
 
 /** 被控端发来的提示，与 Rust 端 airhand_link::controller::NoticeView 对应 */
+/** 解锁失败的原因（与 `airhand_proto::session::UnlockFailure` 相同） */
+export type UnlockFailure =
+  /** 屏幕本来就没锁 */
+  | "notLocked"
+  /** 对方没开"允许远程解锁本机屏幕"，或者这个平台做不到 */
+  | "unsupported"
+  /** 对方拒绝了（系统不让投递键击，例如 macOS 的 Secure Input） */
+  | "denied"
+  /** 输进去了，但过了几秒屏幕还没解开：密码不对 */
+  | "timeout";
+
 export type RemoteNotice =
   | { kind: "noDisplays" }
   | { kind: "wayland" }
@@ -283,6 +294,8 @@ export type SessionEvent =
       touch: boolean;
       /** 支持的系统操作 */
       actions: SystemAction[];
+      /** 对方开着"允许远程解锁本机屏幕"（见 SessionEvent 的 lock） */
+      unlock: boolean;
     }
   | { type: "displays"; displays: DisplayInfo[]; current: number; shown: number[] }
   | {
@@ -303,6 +316,13 @@ export type SessionEvent =
   /** 第 stream 路画面的编码器 */
   | { type: "encoder"; stream: number; codec: Codec; name: string; hardware: boolean; width: number; height: number }
   | { type: "notice"; notice: RemoteNotice }
+  /**
+   * 对方的屏幕锁着没有：会话开始时一次，之后有变化再来。被控端版本旧、不会发这个事件时按"没锁"处理。
+   * `unlockable`：对方开着"允许远程解锁本机屏幕"，可以发 unlock
+   */
+  | { type: "lock"; locked: boolean; unlockable: boolean }
+  /** 一次解锁的结果。`reason` 见 UnlockFailure */
+  | { type: "unlockResult"; ok: boolean; reason: UnlockFailure }
   /** 被控端复制的文本（只有网页版会收到，由 backend/web.ts 处理） */
   | { type: "clipboard"; text: string }
   /** 被控端能不能接本机的麦克风：会话开始时一次，之后有变化再来；对方的版本旧时没有。detail：出错时的技术信息 */
@@ -434,6 +454,18 @@ export interface Backend {
     len: number,
   ): Promise<Uint8Array>;
   remoteClose(sid: number, file: number): void;
+  /**
+   * 让对方的屏幕解锁（见 Rust 侧的 `host/unlock.rs`）。`submit` 为 false 只试着输一遍、不按回车：
+   * 第一次设置密码时先确认它能用，再决定要不要记住。
+   * 密码不走 [`Backend.command`] 的 JSON：桌面版经 Tauri 命令直接交给控制端服务
+   */
+  unlock(sid: number, password: string, submit: boolean): Promise<void>;
+  /** 记住这台设备的解锁密码（键是对方的端到端加密公钥）。桌面版进系统凭据库，网页版不支持 */
+  unlockStore(hostKey: string, password: string): Promise<void>;
+  /** 这台设备记住的解锁密码；没记住是 null */
+  unlockLoad(hostKey: string): Promise<string | null>;
+  /** 忘掉这台设备的解锁密码 */
+  unlockForget(hostKey: string): Promise<void>;
   /** 桌面版的无边框窗口（标题栏和窗口按钮由界面自己画）；网页版在浏览器里，为 null */
   readonly frame: WindowFrame | null;
 }

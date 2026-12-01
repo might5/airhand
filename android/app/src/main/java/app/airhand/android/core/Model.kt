@@ -136,6 +136,8 @@ data class HostHello(
     val touch: Boolean,
     /** 支持的系统操作（返回、主页……） */
     val actions: List<SystemAction>,
+    /** 对方开着"允许远程解锁本机屏幕"（会话事件 `hello` 的 `unlock`）：控制端可以解锁它的锁屏 */
+    val unlock: Boolean = false,
 )
 
 /** 系统操作，与 Rust 的 `airhand_proto::session::SystemAction` 对应（JSON 里的名字是 camelCase） */
@@ -267,3 +269,45 @@ object Code {
 fun JSONObject.optStringOrNull(key: String): String? = if (has(key) && !isNull(key)) optString(key) else null
 
 fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
+
+/**
+ * 远程解锁屏幕失败的原因（会话事件 `unlockResult` 的 `reason`），与 Rust 的 `UnlockFailure` 对应。
+ * 不认识的（对方版本新增的）当作 [DENIED]
+ */
+enum class UnlockFailure(val wire: String) {
+    /** 已经没在锁屏（自己解开了、或者被本机的人解开了） */
+    NOT_LOCKED("notLocked"),
+
+    /** 这台被控端做不了：没有可投递键击的会话（登录界面、Linux 的锁屏），或者版本旧 */
+    UNSUPPORTED("unsupported"),
+
+    /** 本机用户没开"允许远程解锁本机屏幕"，密码不对 */
+    DENIED("denied"),
+
+    /** 键击投出去了，等了 5 秒屏幕还是锁着（密码不对，或者密码框被系统挡住） */
+    TIMEOUT("timeout");
+
+    /** 可以再试一次（密码不对、超时）；不能重试的是"这台机器做不了" */
+    val retriable get() = this == DENIED || this == TIMEOUT
+
+    companion object {
+        fun fromWire(s: String?): UnlockFailure = entries.firstOrNull { it.wire == s } ?: DENIED
+    }
+}
+
+/** 解锁屏幕的界面状态（和桌面端的 `UnlockState` 一致） */
+sealed interface UnlockState {
+    /** 没在解锁（屏幕没锁、对方没开这个功能、或者已经解开了） */
+    data object Idle : UnlockState
+
+    /** 等用户输密码：`reason` 是上一次失败的原因（第一次输时为 null） */
+    data class Asking(val reason: UnlockFailure?) : UnlockState
+
+    /** 发出去了，等对方的回执 */
+    data object Sending : UnlockState
+
+    data class Failed(val reason: UnlockFailure) : UnlockState
+
+    /** 刚解开：状态条显示几秒就淡出 */
+    data object Done : UnlockState
+}

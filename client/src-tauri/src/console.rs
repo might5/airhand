@@ -122,6 +122,7 @@ async fn connection(tcp: TcpStream, gate: Arc<Gate>, app: AppHandle) {
         report: Some(status::controller_reporter(&state.hub)),
         clipboard: Some(|| Box::new(clipboard::ClipSync::new())),
         session: session_guard(),
+        publish: Some(state.controller.clone()),
     };
     let socket = ws
         .with(|m| future::ready(Ok::<_, tungstenite::Error>(to_tungstenite(m))))

@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -67,7 +68,11 @@ import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -106,6 +111,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -122,6 +129,8 @@ import app.airhand.android.core.OsKind
 import app.airhand.android.core.Preset
 import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.SystemAction
+import app.airhand.android.core.UnlockFailure
+import app.airhand.android.core.UnlockState
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
@@ -557,6 +566,10 @@ fun PhoneSession(
             )
         }
     }
+
+    // 该输解锁密码了（自动流程发现没存密码、或者用户点了菜单、或者上次失败了重试）
+    val unlockAsking by session.unlockState.collectAsState()
+    (unlockAsking as? UnlockState.Asking)?.let { UnlockDialog(session, it.reason) }
 
     if (confirmExit) {
         ConfirmDialog(
@@ -1208,6 +1221,36 @@ private fun AudioCategoryPage(session: RemoteSession) {
     ) { v -> session.setAvSync(v) }
     // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
     BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
+
+    // 远程解锁屏幕：对方开着那个开关时才出现（见 RemoteSession.unlockState）
+    val unlockable by session.unlockable.collectAsState()
+    val unlockState by session.unlockState.collectAsState()
+    val locked by session.locked.collectAsState()
+    if (unlockable) {
+        val ctx = LocalContext.current
+        MenuSection(stringResource(R.string.unlock_toggle))
+        Text(
+            UnlockText.status(ctx, locked, unlockState),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp),
+        )
+        MenuRow(
+            title = stringResource(R.string.unlock_menu),
+            desc = stringResource(R.string.unlock_menu_desc),
+        ) { session.askUnlock(null) }
+        var saved by remember(unlockState) { mutableStateOf(session.hasSavedUnlock()) }
+        if (saved) {
+            MenuRow(
+                title = stringResource(R.string.unlock_clear),
+                desc = stringResource(R.string.unlock_clear_desc),
+            ) {
+                session.forgetUnlockPassword()
+                saved = false
+                android.widget.Toast.makeText(ctx, R.string.unlock_cleared, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 }
 
 /** 同步缓冲档位：一排小按钮，和桌面端喇叭菜单、iOS 悬浮菜单一致 */
@@ -1494,6 +1537,68 @@ private fun Privacy(session: RemoteSession, os: OsKind) {
             modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 4.dp),
         )
     }
+}
+
+// ───────────────────────────── 远程解锁屏幕 ─────────────────────────────
+
+/** 解锁相关的文案：状态（锁没锁、上次成败）和失败原因 */
+private object UnlockText {
+    fun status(ctx: Context, locked: Boolean?, state: UnlockState): String = when (state) {
+        is UnlockState.Sending -> ctx.getString(R.string.unlock_sending)
+        is UnlockState.Done -> ctx.getString(R.string.unlock_done)
+        is UnlockState.Failed -> reason(ctx, state.reason)
+        else -> if (locked == true) ctx.getString(R.string.unlock_locked) else ctx.getString(R.string.unlock_unlocked)
+    }
+
+    fun reason(ctx: Context, r: UnlockFailure): String = ctx.getString(
+        when (r) {
+            UnlockFailure.NOT_LOCKED -> R.string.unlock_not_locked
+            UnlockFailure.UNSUPPORTED -> R.string.unlock_unsupported
+            UnlockFailure.DENIED -> R.string.unlock_denied
+            UnlockFailure.TIMEOUT -> R.string.unlock_timeout
+        },
+    )
+}
+
+/** 输解锁密码（对方的锁屏密码）：勾上"记住"就存进 Keystore，下次连上自动解锁 */
+@Composable
+private fun UnlockDialog(session: RemoteSession, reason: UnlockFailure?) {
+    val ctx = LocalContext.current
+    var password by remember { mutableStateOf("") }
+    var remember by remember { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = { session.cancelUnlock() },
+        title = { Text(stringResource(R.string.unlock_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (reason == null) ctx.getString(R.string.unlock_body) else UnlockText.reason(ctx, reason),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.unlock_field)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = remember, onCheckedChange = { remember = it })
+                    Text(stringResource(R.string.unlock_remember), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { session.unlock(password, remember) }, enabled = password.isNotEmpty()) {
+                Text(stringResource(R.string.unlock_send))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { session.cancelUnlock() }) { Text(stringResource(android.R.string.cancel)) }
+        },
+    )
 }
 
 @Composable

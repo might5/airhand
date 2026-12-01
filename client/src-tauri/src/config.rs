@@ -116,6 +116,9 @@ pub struct Settings {
     /// 不自动睡眠（`prevent_sleep`，macOS 被控端，见 `host::power`）。模板里没有它：在菜单栏图标的菜单里切换时写入
     /// （[`save_prevent_sleep`]，马上生效，不用重新启动）
     pub prevent_sleep: bool,
+    /// 允许控制端远程解锁本机屏幕（`auto_unlock`，见 `host::unlock`）。模板里没有它：默认不允许，
+    /// 要开就自己写上 `auto_unlock = true`（或者在更大的应用里勾选）
+    pub auto_unlock: bool,
     /// 远程控制时暂停隔空投送（`pause_awdl`，macOS，见 `awdl`）。模板里没有它：在菜单栏图标的菜单里切换时写入
     /// （[`save_pause_awdl`]，马上生效，不用重新启动）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -134,6 +137,7 @@ impl Default for Settings {
             privacy_mode: true,
             lock_on_end: true,
             prevent_sleep: false,
+            auto_unlock: false,
             pause_awdl: false,
             saved_code: None,
         }
@@ -250,6 +254,9 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("prevent_sleep").and_then(|v| v.as_bool()) {
         s.prevent_sleep = v;
+    }
+    if let Some(v) = doc.get("auto_unlock").and_then(|v| v.as_bool()) {
+        s.auto_unlock = v;
     }
     if let Some(v) = doc.get("pause_awdl").and_then(|v| v.as_bool()) {
         s.pause_awdl = v;
@@ -780,6 +787,27 @@ pub fn save_lock_on_end(on: bool) -> Result<()> {
         put_lock_on_end(doc, on);
         Ok(())
     })
+}
+
+/// 写入 `auto_unlock`（托盘菜单里切换"允许远程解锁本机屏幕"，见 `host::unlock`）
+pub fn save_auto_unlock(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_auto_unlock(doc, on);
+        Ok(())
+    })
+}
+
+/// 写入 `auto_unlock`（模板里没有：默认不允许，开关在托盘菜单里）
+fn put_auto_unlock(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "auto_unlock", toml_edit::value(on), auto_unlock_note);
+}
+
+/// `auto_unlock` 前面的说明
+fn auto_unlock_note() -> String {
+    tr!(
+        "# 允许控制端远程解锁本机屏幕：连上来时屏幕还锁着，就用控制端给的密码替你输进去（每次锁屏周期最多 3 次）。\n# 开了才算「能远程解锁」，控制端那边的「解锁屏幕」才会出现。在托盘菜单\"允许远程解锁本机屏幕\"里切换时记下\n",
+        "# Let controllers unlock this screen: when they connect while it's locked, Airhand types the password they send for you (at most 3 tries per lock period).\n# Only when this is on does the controller offer \"Unlock screen\". Saved when you switch \"Allow remote unlocking\" in the tray menu\n"
+    )
 }
 
 /// 写入 `lock_on_end`（模板里没有：默认锁屏。加上时带一段说明）

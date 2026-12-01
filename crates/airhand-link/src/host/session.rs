@@ -153,6 +153,27 @@ pub enum Request {
     Mic(bool),
     /// 打开 / 关闭防窥模式（见 `airhand_proto::session` 的"防窥模式"）。不支持的平台什么也不做
     Privacy(bool),
+    /// 用本机用户的登录密码解锁屏幕（见 `airhand_proto::session` 的"远程解锁"）。不支持的平台回
+    /// [`airhand_proto::session::UnlockFailure::Unsupported`]
+    Unlock(UnlockRequest),
+}
+
+/// 一次解锁请求（[`Request::Unlock`]）
+#[derive(Clone, PartialEq, Eq)]
+pub struct UnlockRequest {
+    /// 本机用户的登录密码。`Debug` 只写 `<redacted>`（见 [`airhand_proto::session::UnlockSecret`]）
+    pub password: airhand_proto::session::UnlockSecret,
+    /// 密码之后补一个回车
+    pub submit: bool,
+}
+
+impl std::fmt::Debug for UnlockRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnlockRequest")
+            .field("password", &"<redacted>")
+            .field("submit", &self.submit)
+            .finish()
+    }
 }
 
 /// 控制端要看的显示器（[`Request::View`]）落到这台被控端上（`displays` 个显示器，最多同时发 `max` 路）：

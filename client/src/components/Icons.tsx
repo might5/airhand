@@ -149,6 +149,15 @@ export const IconMicOff = (p: P) =>
       <path d="M5.5 11a6.5 6.5 0 0 0 10.4 5.2M18.4 12.6c.07-.5.1-1 .1-1.6M12 17.5V21M9 21h6M4 4l16 16" />
     </>,
   );
+/** 锁（远程解锁屏幕） */
+export const IconLock = (p: P) =>
+  base(
+    p,
+    <>
+      <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2" />
+      <path d="M8 10.5V7.6a4 4 0 1 1 8 0v2.9" />
+    </>,
+  );
 /** 盾牌里一只闭着的眼睛（防窥模式开着：对方的屏幕看不到） */
 export const IconShield = (p: P) =>
   base(

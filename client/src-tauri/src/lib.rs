@@ -29,6 +29,7 @@ mod e2e;
 mod ephemeral;
 mod fullscreen;
 pub mod host;
+mod keychain;
 #[cfg(target_os = "macos")]
 mod login_item;
 mod popout;
@@ -42,10 +43,11 @@ mod uninstall;
 mod winsvc;
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use airhand_link::controller::ControllerService;
 use airhand_link::secure::Identity;
 use airhand_link::{Problem, ServerState};
 use serde::Serialize;
@@ -74,6 +76,9 @@ pub struct AppState {
     service_mode: bool,
     /// 控制台连过来的 WebSocket 地址（第一次要的时候开始监听，见 [`console`]）
     console: tokio::sync::OnceCell<String>,
+    /// 当前控制台的控制端服务（见 `airhand_link::console::Setup::publish`）：
+    /// 解锁密码走 Tauri 命令直接交给它，不经过控制台的 JSON
+    controller: Arc<Mutex<Option<Arc<ControllerService>>>>,
 }
 
 #[derive(Default)]
@@ -123,6 +128,20 @@ impl Hosting {
             }
             #[cfg(windows)]
             Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetLockOnEnd { on }),
+        }
+    }
+
+    /// 托盘菜单里切换"允许远程解锁本机屏幕"（见 `host::unlock`）。`hub`：本进程里的被控端用的状态（就是托盘的）
+    fn set_auto_unlock(&self, hub: &StatusHub, on: bool) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                // 要写配置文件，不在主线程上做
+                std::thread::spawn(move || host::set_auto_unlock(&hub, on));
+            }
+            // 服务里的被控端没有这一项（`HostStatus::auto_unlock` 是 `None`，菜单里不显示）
+            #[cfg(windows)]
+            Hosting::Service(_) => {}
         }
     }
 
@@ -443,6 +462,15 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
             // 勾选项被点击时系统会自动翻转勾选状态：先按原来的设置重建菜单，改好了（被控端确认后）再刷新
             state.hub.send_modify(|_| {});
         }
+        "auto_unlock" => {
+            let state = app.state::<AppState>();
+            let current = state.hub.borrow().host.auto_unlock;
+            if let (Some(current), Some(h)) = (current, &state.services.lock().unwrap().host) {
+                h.set_auto_unlock(&state.hub, !current);
+            }
+            // 同上：先按原来的设置重建菜单，改好了再刷新
+            state.hub.send_modify(|_| {});
+        }
         "prevent_sleep" => {
             let state = app.state::<AppState>();
             let current = state.hub.borrow().host.prevent_sleep;
@@ -657,6 +685,24 @@ fn app_info() -> AppInfo {
     }
 }
 
+/// 让对方的屏幕解锁（见 `host/unlock.rs` 的被控端一半）。
+///
+/// 密码走这里而不是控制台的 JSON（[`airhand_link::controller::Command`] 里没有解锁）：
+/// 只在本机进程之间传递，不经过 WebSocket 的文本消息、不会被串口/日志留下。
+/// `submit` 为 false 表示只校验密码对不对，不按回车：用户先在对话框里试一次，确认有效再保存。
+#[tauri::command]
+async fn unlock(
+    state: tauri::State<'_, AppState>,
+    sid: u32,
+    password: String,
+    submit: bool,
+) -> Result<(), Problem> {
+    let svc = state.controller.lock().unwrap().clone().ok_or_else(|| {
+        Problem::failed("the console isn't connected")
+    })?;
+    svc.unlock(sid, &password, submit)
+}
+
 /// 我的设备（配置文件里本账户的）
 #[tauri::command]
 async fn devices_load() -> Vec<devices::Device> {
@@ -869,6 +915,7 @@ pub fn run() {
             webview_dirs: Mutex::default(),
             service_mode,
             console: Default::default(),
+            controller: Arc::default(),
         })
         // 控制台的麦克风（把本机的麦克风发给对方，见 client/src/lib/mic.ts）：用户在连接里打开了才会用到，
         // 直接允许，不再弹 WebView 自己的询问（控制台的数据目录是临时的，不然每次打开控制台都要问一遍）
@@ -889,6 +936,10 @@ pub fn run() {
             switch_to_host,
             devices_load,
             devices_save,
+            unlock,
+            keychain::unlock_store,
+            keychain::unlock_load,
+            keychain::unlock_forget,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -33,6 +33,7 @@ import {
   type SavedDevice,
   type SessionEvent,
   type MicState,
+  type UnlockFailure,
   type Platform,
   type PrivacyState,
   type StreamView,
@@ -53,6 +54,14 @@ import type { MediaView } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
 import { loadAvBuffer, loadAvSync, saveAvBuffer, saveAvSync, store } from "./store";
+import {
+  DONE_MS,
+  MAX_TRIES,
+  forgetPassword,
+  loadPassword,
+  savePassword,
+  type UnlockState,
+} from "./unlock";
 import { fitSize, viewMaxShort } from "./fit";
 import { renderPlan, type Area, type EnhanceLevel } from "./enhance";
 import { hitTest, layoutTiles, placeDisplays, type Rect } from "./screens";
@@ -181,6 +190,17 @@ export class RemoteSession {
   privacyDetail: string | null = null;
   /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持防窥。跟着对方说的状态变 */
   privacyWanted = false;
+  /**
+   * 对方开着"允许远程解锁本机屏幕"（hello 之后对方会说，见 SessionEvent 的 lock 与 hello.unlock）。
+   * 对方版本旧、没说过时为 false：不显示解锁入口
+   */
+  unlockable = false;
+  /** 对方的屏幕现在锁着没有（会话开始时一次，之后有变化再来）；没说过时为 null：按没锁处理 */
+  locked: boolean | null = null;
+  /** 解锁的界面状态（见 unlock.ts）：要密码、正在投递、上次失败的原因…… */
+  unlockState: UnlockState = { kind: "idle" };
+  /** 这个锁屏周期里自动试了几次（解开或者对方不锁了就清零，见 unlock.ts 的 MAX_TRIES） */
+  private unlockTries = 0;
   /** 对方复制的文件（网页版：等用户点下载，见 files.ts）；没有时为 null */
   remoteFiles: { clip: number; items: FileEntry[] } | null = null;
   /** 正在把对方复制的文件取下来：已经取了多少、一共多少（字节） */
@@ -225,6 +245,8 @@ export class RemoteSession {
   private readonly attempt = new ConnectionAttempt();
   private disposed = false;
   private retryTimer: number | undefined;
+  /** 「解开了」状态条淡出的计时（见 unlock.ts 的 DONE_MS） */
+  private unlockTimer: number | undefined;
   /** 控制码（数字），用来认出 hostOnline 通知 */
   private readonly codeNum: number;
   /** 重连凭证：连上过就有，重连时带上（对方换了控制码就作废） */
@@ -440,6 +462,11 @@ export class RemoteSession {
     // 防窥模式也一样：对方重新说。要不要在握手里就告诉它（下面的连接选项）
     this.privacyState = null;
     this.privacyDetail = null;
+    // 解锁：对方重新说锁没锁（见 SessionEvent 的 lock）
+    this.unlockable = false;
+    this.locked = null;
+    this.unlockState = { kind: "idle" };
+    this.unlockTries = 0;
     this.attemptAt = performance.now();
     let info;
     // 开始时的画质、要不要声音、看哪几个显示器在端到端握手里就告诉对方：它一开始就按这个建编码器，
@@ -658,6 +685,8 @@ export class RemoteSession {
           this.pushSettings();
         }
         this.hostActions = ev.actions;
+        // 对方开着「允许远程解锁本机屏幕」时才有解锁入口（锁没锁看紧接着的 lock 事件）
+        this.unlockable = ev.unlock;
         // iPhone / iPad 只能看（iOS 不允许别的应用注入触摸）：说一声，免得以为是出了问题
         if (ev.platform === "ios") this.notice = { kind: "iosViewOnly" };
         this.hostVersion = ev.version;
@@ -741,6 +770,29 @@ export class RemoteSession {
         }
         break;
       }
+      case "lock":
+        this.locked = ev.locked;
+        this.unlockable = ev.unlockable;
+        this.emit();
+        void this.onLockChanged();
+        break;
+      case "unlockResult":
+        if (ev.ok) {
+          // 解开了：状态条显示几秒后淡出（再锁上时 lock 事件会重来一遍）
+          this.unlockTries = 0;
+          this.unlockState = { kind: "done" };
+          window.clearTimeout(this.unlockTimer);
+          this.unlockTimer = window.setTimeout(() => {
+            if (this.unlockState.kind === "done") {
+              this.unlockState = { kind: "idle" };
+              this.emit();
+            }
+          }, DONE_MS);
+        } else {
+          this.unlockState = { kind: "failed", reason: ev.reason };
+        }
+        this.emit();
+        break;
       case "closed":
         if (this.disposed) return;
         this.attempt.invalidate();
@@ -763,6 +815,86 @@ export class RemoteSession {
         return;
     }
     this.emit();
+  }
+
+  // ───────────────────────── 解锁屏幕（见 unlock.ts） ─────────────────────────
+
+  /**
+   * 对方的锁屏状态变了（见 SessionEvent 的 lock，以及方案文档的「交互」）：锁上了就自动输一次存着的密码，
+   * 没存过、或者这一轮已经试满 MAX_TRIES 次了就弹窗让用户自己输；解开了就把这一轮的计数清零
+   */
+  private async onLockChanged() {
+    if (this.locked !== true) {
+      this.unlockTries = 0;
+      window.clearTimeout(this.unlockTimer);
+      if (this.unlockState.kind !== "idle") {
+        this.unlockState = { kind: "idle" };
+        this.emit();
+      }
+      return;
+    }
+    // 对方没开这个开关（或者平台做不到）：不打扰用户，界面上也不显示解锁入口
+    if (!this.unlockable || this.disposed) return;
+    if (this.unlockTries >= MAX_TRIES) {
+      this.unlockState = { kind: "failed", reason: "denied" };
+      this.emit();
+      return;
+    }
+    const password = await loadPassword(this.hostKey);
+    if (this.disposed || this.sid === null) return;
+    if (password === null || password === "") {
+      // 没存过（第一次连、或者换过机器）：弹一次窗
+      this.askUnlock(null);
+      return;
+    }
+    await this.sendUnlock(password, false);
+  }
+
+  /** 弹窗要密码：没存过、上次失败后重试、用户手动点了「解锁屏幕」 */
+  askUnlock(reason: UnlockFailure | null = null) {
+    this.unlockState = { kind: "asking", reason };
+    this.emit();
+  }
+
+  /** 关掉输密码的弹窗（取消、按 Esc） */
+  cancelUnlock() {
+    if (this.unlockState.kind !== "asking") return;
+    this.unlockState = { kind: "idle" };
+    this.emit();
+  }
+
+  /**
+   * 把密码投给对方（走 ControllerService::unlock，不进 ControllerMsg::Input：那条路上晚到的输入会被换成
+   * ReleaseAll，密码可能打一半被清空）。`remember`：存进系统凭据库，下次连上还锁着就直接用。
+   *
+   * 密码不在会话里留着：投完就丢，只有用户勾了「记住」才存（见 unlock.ts 的 savePassword）
+   */
+  async sendUnlock(password: string, remember: boolean): Promise<void> {
+    if (this.sid === null || password === "" || this.disposed) return;
+    if (this.unlockTries >= MAX_TRIES) {
+      // 这一轮试满了：要用户自己再点一次（不自动连着重试，免得把对方的账号锁了）
+      this.unlockState = { kind: "failed", reason: "denied" };
+      this.emit();
+      return;
+    }
+    this.unlockTries++;
+    this.unlockState = { kind: "sending" };
+    this.emit();
+    try {
+      await api.unlock(this.sid, password, true);
+    } catch (e) {
+      // 发不出去（会话断了、桌面端还没连上控制台）：按「对方拒绝」显示，用户可以再点一次
+      this.unlockState = { kind: "failed", reason: "denied" };
+      this.emit();
+      void e;
+    }
+    // 勾了「记住」：存起来（网页版没凭据库，存不进，只在这次连接里有效）
+    if (remember) await savePassword(this.hostKey, password);
+  }
+
+  /** 忘掉这台设备的密码（界面上「清除本机已存密码」） */
+  async forgetUnlockPassword(): Promise<void> {
+    await forgetPassword(this.hostKey);
   }
 
   // ───────────────────────── 解码 ─────────────────────────

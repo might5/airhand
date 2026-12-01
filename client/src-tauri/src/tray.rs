@@ -284,6 +284,19 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             None::<&str>,
         )?)?;
     }
+    // 允许控制端远程解锁本机屏幕（见 host::unlock）：同上，只在被控端在运行、这个平台做得到时才有
+    if st.shows_host()
+        && let Some(on) = st.host.auto_unlock
+    {
+        menu.append(&CheckMenuItem::with_id(
+            app,
+            "auto_unlock",
+            tr!("允许远程解锁本机屏幕", "Allow remote unlocking"),
+            true,
+            on,
+            None::<&str>,
+        )?)?;
+    }
     // 远程控制时暂停隔空投送（macOS，见 crate::awdl）：本机被控制、控制别人都算，两种模式里都有
     #[cfg(target_os = "macos")]
     awdl_items(app, &menu)?;

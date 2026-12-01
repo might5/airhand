@@ -436,6 +436,14 @@ export class ConsoleLink {
 
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────
 
+  /**
+   * 让对方的屏幕解锁（见 airhand_proto 的「远程解锁」）。这里走控制台的 JSON（网页版）；桌面版覆盖成 Tauri 命令
+   * （见 backend/tauri.ts）：密码不进控制台转发的 JSON 之外的地方
+   */
+  async unlock(sid: number, password: string, submit: boolean): Promise<void> {
+    await this.call<void>("unlock", { sid, password, submit });
+  }
+
   async offerFiles(sid: number, files: LocalFiles): Promise<void> {
     this.local.push(files);
     while (this.local.length > KEEP_LOCAL) this.local.shift();

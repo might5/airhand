@@ -22,7 +22,10 @@ import app.airhand.android.core.Quality
 import app.airhand.android.core.ServerState
 import app.airhand.android.core.Stats
 import app.airhand.android.core.SystemAction
+import app.airhand.android.core.UnlockFailure
+import app.airhand.android.core.UnlockState
 import app.airhand.android.core.optStringOrNull
+import app.airhand.android.data.UnlockStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -129,6 +133,18 @@ class RemoteSession(
 
     /** 没能打开防窥的原因（英文技术信息，对方给的） */
     val privacyDetail = MutableStateFlow<String?>(null)
+
+    /** 对方开着"允许远程解锁本机屏幕"（见 [HostHello.unlock]）：锁屏时才有解锁入口，见 [unlockState] */
+    val unlockable = MutableStateFlow(false)
+
+    /** 对方的屏幕锁着没有：null 表示对方没说（版本旧），按"没锁"处理 */
+    val locked = MutableStateFlow<Boolean?>(null)
+
+    /** 解锁的界面状态：等输密码 / 发出去了 / 失败 / 刚解开（状态条显示几秒） */
+    val unlockState = MutableStateFlow<UnlockState>(UnlockState.Idle)
+
+    /** 这一次连上之后（同一段锁屏里）自动试过几次，见 [MAX_UNLOCK_TRIES] */
+    private var unlockTries = 0
 
     /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持着。跟着对方说的状态变 */
     @Volatile
@@ -281,6 +297,7 @@ class RemoteSession(
                         _phase.value = if (connectedOnce) Phase.Ended(end.first) else Phase.Failed(end.first)
                         break
                     }
+                    resetUnlock()
                     _phase.value = Phase.Reconnecting(end.first)
                     sleep(RETRY_MS)
                     continue
@@ -469,6 +486,7 @@ class RemoteSession(
                     platform = OsKind.fromWire(e.optString("platform")),
                     touch = e.optBoolean("touch"),
                     actions = e.optJSONArray("actions").strings().mapNotNull { SystemAction.fromWire(it) },
+                    unlock = e.optBoolean("unlock"),
                 )
                 hello.value = h
                 onHello()
@@ -476,6 +494,8 @@ class RemoteSession(
                 currentDisplay.value = h.current
                 if (h.hostname.isNotBlank() && saved?.alias.isNullOrBlank()) hostName.value = h.hostname
                 // 用户选的格式；自动时选双方都支持的压缩率最高的格式（对方能编码、本机能硬件解码）
+                unlockable.value = h.unlock
+                unlockTries = 0
                 val best = pickCodec(codecs)
                 if (quality.value.codec != best) setQuality(quality.value.copy(codec = best)) else refreshSettings()
             }
@@ -544,6 +564,23 @@ class RemoteSession(
                 }
             }
             "fileError" -> Log.w(TAG, "a clipboard file couldn't be transferred: ${e.optString("name")} (${e.optString("error")})")
+            "lock" -> {
+                locked.value = e.optBoolean("locked")
+                unlockable.value = e.optBoolean("unlockable")
+                onLockChanged()
+            }
+            "unlockResult" -> {
+                if (e.optBoolean("ok")) {
+                    unlockTries = 0
+                    unlockState.value = UnlockState.Done
+                    scope.launch {
+                        delay(UNLOCK_DONE_MS)
+                        if (unlockState.value == UnlockState.Done) unlockState.value = UnlockState.Idle
+                    }
+                } else {
+                    unlockState.value = UnlockState.Failed(UnlockFailure.fromWire(e.optStringOrNull("reason")))
+                }
+            }
             "privacy" -> {
                 val s = PrivacyState.fromWire(e.optStringOrNull("state"))
                 // 开关跟着对方说的变：别的控制端打开 / 关掉了、没能打开，都以对方的为准
@@ -704,6 +741,82 @@ class RemoteSession(
         privacyState.value = if (on) PrivacyState.STARTING else PrivacyState.OFF
     }
 
+    // ───────────────────────────── 远程解锁屏幕 ─────────────────────────────
+
+    /**
+     * 对方的屏幕状态变了（连上时一次，之后有变化再来）：锁着、对方又开着"允许远程解锁本机屏幕"时，
+     * 有存下来的密码就直接解锁，没有就问用户（见方案文档的"远程解锁"）。同一次锁屏最多试 [MAX_UNLOCK_TRIES] 次
+     */
+    private fun onLockChanged() {
+        val isLocked = locked.value == true
+        if (!isLocked) {
+            unlockTries = 0
+            if (unlockState.value !is UnlockState.Done) unlockState.value = UnlockState.Idle
+            return
+        }
+        if (!unlockable.value || closed) return
+        // 已经发出去了、正在等用户输密码、刚解开：不重复发起
+        when (unlockState.value) {
+            is UnlockState.Sending, is UnlockState.Asking, is UnlockState.Done -> return
+            else -> Unit
+        }
+        if (unlockTries >= MAX_UNLOCK_TRIES) {
+            unlockState.value = UnlockState.Failed(UnlockFailure.DENIED)
+            return
+        }
+        // 读 Keystore 放到 IO：拿到的是明文，只在这一小段里用
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { UnlockStore.load(app, hostKey) }
+            if (unlockState.value is UnlockState.Asking || unlockState.value is UnlockState.Sending) return@launch
+            if (saved == null) unlockState.value = UnlockState.Asking(null) else sendUnlock(saved)
+        }
+    }
+
+    /** 用户要输密码（`reason` 是上一次失败的原因）：悬浮菜单的"解锁屏幕"、失败后的"重试"都走这里 */
+    fun askUnlock(reason: UnlockFailure? = null) {
+        if (closed || !unlockable.value) return
+        unlockState.value = UnlockState.Asking(reason)
+    }
+
+    /** 用户不输了 */
+    fun cancelUnlock() {
+        if (unlockState.value is UnlockState.Asking) unlockState.value = UnlockState.Idle
+    }
+
+    /**
+     * 用密码解锁对方的屏幕：`remember` 为真时存进 Keystore（下次连上自动解锁）。
+     * 结果由事件 `unlockResult` 回执，这里只负责发出去
+     */
+    fun unlock(password: String, remember: Boolean) {
+        if (password.isEmpty() || closed) return
+        if (remember) UnlockStore.save(app, hostKey, password)
+        sendUnlock(password)
+    }
+
+    /** 删掉存下来的密码（"清除本机已存的密码"） */
+    fun forgetUnlockPassword() {
+        UnlockStore.forget(app, hostKey)
+        if (unlockState.value is UnlockState.Failed) unlockState.value = UnlockState.Idle
+    }
+
+    /** 本机存着这台设备的解锁密码 */
+    fun hasSavedUnlock(): Boolean = UnlockStore.load(app, hostKey) != null
+
+    private fun sendUnlock(password: String) {
+        if (handle == 0L || sid < 0 || closed) return
+        unlockTries++
+        unlockState.value = UnlockState.Sending
+        command { Commands.unlock(it, password) }
+    }
+
+    /** 新的会话、会话断了：解锁状态清空（存下来的密码留着） */
+    private fun resetUnlock() {
+        unlockable.value = false
+        locked.value = null
+        unlockState.value = UnlockState.Idle
+        unlockTries = 0
+    }
+
     @Synchronized
     fun setAvSync(on: Boolean) {
         avSyncOn.value = on
@@ -814,6 +927,12 @@ class RemoteSession(
 
         /** 放大的手势停下来这么久才按新的大小要分辨率 */
         private const val ZOOM_SETTLE_MS = 400L
+
+        /** 同一段锁屏最多自动试几次（用尽后要用户自己点"解锁屏幕"，见 [onLockChanged]） */
+        const val MAX_UNLOCK_TRIES = 3
+
+        /** "已解开"的状态条显示多久 */
+        private const val UNLOCK_DONE_MS = 3_000L
 
         /** 光标形状：头后面的 RGBA（非预乘）→ Bitmap */
         fun cursorBitmap(b: ByteArray, w: Int, h: Int): Bitmap? {

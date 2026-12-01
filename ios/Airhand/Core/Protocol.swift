@@ -89,6 +89,14 @@ enum Commands {
     static func mic(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("mic", sid); c["enabled"] = on; return c }
     /// 打开 / 关闭对方的防窥模式（对方说过它的状态之后才有用，见 `RemoteSession.setPrivacy`）
     static func privacy(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("privacy", sid); c["on"] = on; return c }
+    /// 让对方替本机把它的屏幕解开（见 `airhand_proto::session` 的"远程解锁"）：密码只走这条命令，
+    /// 不进 `settings` 之类会被重发的东西。`submit` 为 true 表示这次就投键击
+    static func unlock(_ sid: UInt32, _ password: String) -> JSON {
+        var c = cmd("unlock", sid)
+        c["password"] = password
+        c["submit"] = true
+        return c
+    }
     static func clipboard(_ sid: UInt32, _ text: String) -> JSON { var c = cmd("clipboard", sid); c["text"] = text; return c }
     static func disconnect(_ sid: UInt32) -> JSON { cmd("disconnect", sid) }
 }

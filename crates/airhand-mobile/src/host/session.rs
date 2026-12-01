@@ -13,7 +13,7 @@ use airhand_link::host::{
     Acks, Admitted, Encoded, Outbox, Platform, Request, SendError, Senders, Start, serve,
 };
 use airhand_proto::SessionLane;
-use airhand_proto::session::{HostHello, HostMsg, InputEvent, Notice};
+use airhand_proto::session::{HostHello, HostMsg, InputEvent, Notice, UnlockFailure};
 use anyhow::{Result, bail};
 use bytes::Bytes;
 use serde_json::json;
@@ -157,6 +157,8 @@ impl Platform for Phone {
                 // 只有一块屏幕：一路画面
                 shown: vec![0],
                 streams: 1,
+                // 手机被控端不解锁屏幕（锁屏交给系统的脸/指纹，Airhand 不掺和）
+                unlock: 0,
             }))?;
             // iOS 本来就只能看（系统不允许注入触摸），不是缺了什么权限
             if !info.input && info.platform != airhand_proto::session::Platform::Ios {
@@ -209,6 +211,13 @@ impl Platform for Phone {
             Request::Mic(_) => {}
             // 手机没有防窥模式：不发 HostMsg::Privacy，控制端不会显示这个开关
             Request::Privacy(_) => {}
+            // 手机被控端不解锁屏幕：回"不支持"，别让控制端一直等
+            Request::Unlock(_) => {
+                self.out.send(&HostMsg::Notice(Some(Notice::UnlockResult {
+                    ok: false,
+                    reason: UnlockFailure::Unsupported,
+                })))?
+            }
         }
         Ok(())
     }

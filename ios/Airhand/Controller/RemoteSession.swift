@@ -63,6 +63,12 @@ final class RemoteSession {
     private(set) var privacyState: PrivacyState?
     /// 没能打开防窥的原因（英文技术信息，对方给的）
     private(set) var privacyDetail: String?
+    /// 对方的屏幕锁着没有（会话开始时一次，之后有变化再来；对方版本旧、不会说的时候为 nil，按"没锁"处理）
+    private(set) var locked: Bool?
+    /// 对方开着"允许远程解锁本机屏幕"
+    private(set) var unlockable = false
+    /// 解锁这件事到哪一步了（见 `UnlockState`）
+    private(set) var unlockState: UnlockState = .idle
     /// 远端光标（UIKit 的画面直接观察，不经过 SwiftUI）
     @ObservationIgnored var onCursor: ((CursorState) -> Void)?
     @ObservationIgnored var onPhase: ((Phase) -> Void)?
@@ -104,6 +110,8 @@ final class RemoteSession {
     @ObservationIgnored private var sentAudio = false
     /// 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持着。跟着对方说的状态变。只在主线程上用
     @ObservationIgnored private var privacyWanted = false
+    /// 这一段锁屏里已经投过几次密码（对方也数着，超过就不认了）。只在主线程上用
+    @ObservationIgnored private var unlockTries = 0
     @ObservationIgnored private var zoomShown: CGSize?
     @ObservationIgnored private var zoomWanted: CGSize?
     @ObservationIgnored private var zoomWork: DispatchWorkItem?
@@ -382,9 +390,15 @@ final class RemoteSession {
             let h = HostHello(hostname: e.str("hostname") ?? "", os: e.str("os") ?? "", version: e.str("version") ?? "",
                               displays: DisplayInfo.parseList(e.arr("displays")), current: e.int("current") ?? 0,
                               codecs: codecs, platform: OsKind.fromWire(e.str("platform")), touch: e.bool("touch"),
-                              actions: e.strings("actions").compactMap { SystemAction(rawValue: $0) })
+                              actions: e.strings("actions").compactMap { SystemAction(rawValue: $0) },
+                              unlock: e.bool("unlock"))
             main {
                 self.hello = h
+                // 新的一段会话：锁屏状态和尝试次数都从头算（对方马上会说它锁着没有）
+                self.locked = nil
+                self.unlockable = h.unlock
+                self.unlockTries = 0
+                self.unlockState = .idle
                 self.displays = h.displays
                 self.currentDisplay = h.current
                 if !h.hostname.isEmpty, self.saved?.alias.isEmpty != false { self.hostName = h.hostname }
@@ -467,6 +481,29 @@ final class RemoteSession {
                 self.privacyDetail = detail
                 // 没能打开（Windows 换虚拟显示器要几秒，用户可能已经关了菜单）：提示一下
                 if state == .failed, was != .failed { self.app?.show(L.t("privacy_failed", detail ?? "—")) }
+            }
+        case "lock":
+            let locked = e.bool("locked")
+            let unlockable = e.bool("unlockable")
+            main {
+                self.locked = locked
+                self.unlockable = unlockable
+                self.onLockChanged()
+            }
+        case "unlockResult":
+            let ok = e.bool("ok")
+            let reason = UnlockFailure.fromWire(e.str("reason"))
+            main {
+                if ok {
+                    self.unlockTries = 0
+                    self.unlockState = .done
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                        if self?.unlockState == .done { self?.unlockState = .idle }
+                    }
+                } else {
+                    self.unlockState = .failed(reason)
+                    self.app?.show(L.t("unlock_failed", reason.text))
+                }
             }
         default: break
         }
@@ -689,6 +726,83 @@ final class RemoteSession {
         command { Commands.privacy($0, on) }
         privacyDetail = nil
         privacyState = on ? .starting : .off
+    }
+
+    // ── 解锁屏幕 ──
+
+    /// 一段锁屏里最多投几次（对方也数着，超了它直接拒）
+    static let maxUnlockTries = 3
+
+    /// 对方的锁屏状态变了：开着开关、记着密码就直接投，否则弹窗要一次密码。已经投过、超出次数都不再来
+    private func onLockChanged() {
+        guard unlockable, !closed, locked == true else {
+            unlockTries = 0
+            unlockState = .idle
+            return
+        }
+        guard unlockState != .sending else { return }
+        if unlockTries >= RemoteSession.maxUnlockTries {
+            unlockState = .failed(.denied)
+            return
+        }
+        if let saved = UnlockSecrets.load(hostKey) {
+            sendUnlock(saved)
+        } else {
+            unlockState = .asking(nil)
+        }
+    }
+
+    /// 用户点了"解锁屏幕"（或失败后重试）：要一次密码。`reason` 是上一次失败的原因
+    func askUnlock(_ reason: UnlockFailure? = nil) {
+        guard unlockable else { return }
+        unlockTries = 0
+        unlockState = .asking(reason)
+    }
+
+    /// 关掉要密码的弹窗
+    func cancelUnlock() {
+        if case .asking = unlockState { unlockState = .idle }
+    }
+
+    /// 投一次密码。`remember`：存进系统钥匙串，下次锁屏自动投
+    func unlock(_ password: String, remember: Bool) {
+        let pw = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !pw.isEmpty else { return }
+        if remember { UnlockSecrets.save(hostKey, pw) }
+        sendUnlock(pw)
+    }
+
+    func forgetUnlockPassword() {
+        UnlockSecrets.forget(hostKey)
+        unlockTries = 0
+        unlockState = .idle
+    }
+
+    /// 这台手机上记着对方的解锁密码
+    var hasSavedUnlock: Bool { UnlockSecrets.has(hostKey) }
+
+    /// 密码走 `unlock` 这条命令，不进会被重发的 settings；日志里只打命令名和返回，不打密码
+    private func sendUnlock(_ password: String) {
+        let h = handle
+        let s = sid
+        guard h != 0, s >= 0, !closed else {
+            unlockState = .failed(.denied)
+            return
+        }
+        unlockTries += 1
+        unlockState = .sending
+        DispatchQueue.global().async { [weak self] in
+            let r = Native.ctlCall(h, Json.string(Commands.unlock(UInt32(s), password)))
+            guard r.contains("\"err\"") else { return }
+            DispatchQueue.main.async { self?.unlockState = .failed(.denied) }
+        }
+    }
+
+    /// 断线重连前：这次的尝试次数、状态都作废（对方可能已经换了一段锁屏）
+    private func resetUnlock() {
+        unlockTries = 0
+        unlockState = .idle
+        locked = nil
     }
 
     // ── 其他 ──

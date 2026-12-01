@@ -17,17 +17,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airhand_link::host::{
-    Acks, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start, resolve_view, serve,
+    Acks, Flows, Incoming, MicSink, Outbox, Platform, Request, Senders, Start, UnlockRequest,
+    resolve_view, serve,
 };
 use airhand_proto::MAX_STREAMS;
 use airhand_proto::session::{
-    DisplayInfo, HostHello, HostMsg, MicState, Notice, QualitySettings, StreamView, stricter_short,
+    DisplayInfo, HostHello, HostMsg, MicState, Notice, QualitySettings, StreamView, UnlockFailure,
+    UNLOCK_ON, UNLOCK_SUPPORTED, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Interval, MissedTickBehavior};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::audio::{self, AudioSubscription};
 use super::capture;
@@ -38,6 +40,7 @@ use super::input::InjectorThread;
 use super::mic::{self, MicInput, MicLease};
 use super::pipeline::{self, Pipeline};
 use super::power::{self, Awake};
+use super::unlock;
 use super::virtual_display::{self, Lease, Privacy};
 use crate::clipboard::{self, ClipSync};
 use crate::config;
@@ -63,6 +66,8 @@ const MIC_CHECK: Duration = Duration::from_secs(5);
 const WAKE_WAIT: Duration = Duration::from_secs(3);
 /// macOS：多久看一次是不是走 Wi-Fi、AWDL 开着（第一次在会话开始这么久之后：打开了暂停的话，先等它暂停上）
 const AWDL_CHECK: Duration = Duration::from_secs(5);
+/// 看看本机锁屏了没有的间隔（告诉控制端，自动解锁跟着走）
+const LOCK_CHECK: Duration = Duration::from_secs(2);
 
 /// 显示器列表变了之后，每一路画面看的显示器在新列表里的序号：按名字找（插拔别的显示器时序号可能变），
 /// 找不到（被拔掉了）的那一路不要了；一路都不剩就改看主显示器（新列表的第一个，见 [`resolve_view`]）。
@@ -111,6 +116,14 @@ async fn awdl_due(tick: &mut Option<Interval>) {
         Some(t) => {
             t.tick().await;
         }
+        None => std::future::pending().await,
+    }
+}
+
+/// 正在等解锁结果时隔一会儿看一次屏幕解开没有；没在等的时候一直等下去
+async fn unlock_due(pending: &Option<unlock::Pending>) {
+    match pending {
+        Some(_) => tokio::time::sleep(unlock::POLL).await,
         None => std::future::pending().await,
     }
 }
@@ -248,6 +261,14 @@ struct Desktop {
     awdl_told: bool,
     /// 控制端确认了握手就算一次远程控制，结束后锁屏、退出防窥（见 [`ending`]）
     presence: ending::Slot,
+    /// 正在等结果的一次远程解锁（见 [`super::unlock`]）
+    unlocking: Option<unlock::Pending>,
+    /// 这个锁屏周期里试过几次解锁。用完 [`unlock::MAX_TRIES`] 次要本机的人解锁一次才重新开始
+    unlock_tries: u8,
+    /// 告诉过控制端本机锁屏了没有（一样的不再发）
+    lock_sent: Option<bool>,
+    /// 定时看看本机锁屏了没有：本机的人锁上了、解开了，控制端的自动解锁要跟着走
+    lock_tick: Interval,
 }
 
 /// 控制端的麦克风（见 [`super::mic`]）
@@ -303,6 +324,10 @@ enum Tick {
     Privacy,
     /// 该看看是不是走 Wi-Fi、AWDL 开着了（macOS）
     Awdl,
+    /// 该看看本机锁屏了没有
+    Lock,
+    /// 正在等的一次远程解锁该看结果了（见 [`super::unlock`]）
+    Unlock,
 }
 
 impl Desktop {
@@ -352,7 +377,93 @@ impl Desktop {
             }),
             awdl_told: false,
             presence,
+            unlocking: None,
+            unlock_tries: 0,
+            lock_sent: None,
+            lock_tick: ticker(LOCK_CHECK),
         }
+    }
+
+    /// 控制端让你帮忙解锁屏幕（见 [`super::unlock`]）。只投一次，不在这里等结果：
+    /// 结果由 [`Self::check_unlock`] 在等的时候看
+    fn unlock(&mut self, req: UnlockRequest) -> Result<()> {
+        let fail = if !self.auto_unlock() {
+            // 本机没开"允许远程解锁"：和这个平台做不了是同一种回绝
+            warn!(self.session_id, "refused to unlock: not allowed on this host");
+            Some(UnlockFailure::Denied)
+        } else if self.unlock_tries >= unlock::MAX_TRIES {
+            // 这个锁屏周期里试完了：要本机的人解锁一次才重新开始（见 [`unlock::MAX_TRIES`]）
+            warn!(
+                self.session_id,
+                "refused to unlock: {} tries in this lock period",
+                self.unlock_tries
+            );
+            Some(UnlockFailure::Denied)
+        } else {
+            self.unlock_tries += 1;
+            match unlock::begin(
+                &mut self.injector,
+                &self.displays,
+                req.password.expose(),
+                req.submit,
+            ) {
+                Ok(pending) => {
+                    self.unlocking = Some(pending);
+                    None
+                }
+                Err(fail) => Some(fail),
+            }
+        };
+        if let Some(reason) = fail {
+            self.out.send(&notice(Notice::UnlockResult { ok: false, reason }))?;
+        }
+        Ok(())
+    }
+
+    /// 本机开着"允许远程解锁本机屏幕"（`auto_unlock`），而且这个平台做得到
+    fn auto_unlock(&self) -> bool {
+        unlock::auto_unlock()
+    }
+
+    /// 看看本机锁屏了没有：变了就告诉控制端，本机的人解锁了就重新算可以试几次
+    fn check_lock(&mut self) -> Result<()> {
+        let Some(locked) = unlock::screen_locked() else {
+            return Ok(());
+        };
+        if !locked {
+            // 本机的人自己解开了：下一个锁屏周期重新算次数
+            self.unlock_tries = 0;
+            self.unlocking = None;
+        }
+        if self.lock_sent == Some(locked) {
+            return Ok(());
+        }
+        self.lock_sent = Some(locked);
+        let unlockable = self.auto_unlock();
+        self.out.send(&notice(Notice::LockState { locked, unlockable }))?;
+        Ok(())
+    }
+
+    /// 正在等的一次解锁有结果了：告诉控制端
+    fn check_unlock(&mut self) -> Result<()> {
+        let Some(ok) = unlock::poll(self.unlocking.as_ref()) else {
+            return Ok(());
+        };
+        self.unlocking = None;
+        if ok {
+            debug!(self.session_id, "the screen is unlocked");
+        }
+        self.out.send(&notice(Notice::UnlockResult {
+            ok,
+            // 解开了的话这一项没有意义（见 `airhand_proto::session`）
+            reason: if ok {
+                UnlockFailure::NotLocked
+            } else {
+                UnlockFailure::Timeout
+            },
+        }))?;
+        // 状态条跟着变（解锁成功后控制端的自动解锁不会再来一遍）
+        self.check_lock()
     }
 
     /// 告诉控制端防窥模式现在怎么样（和上次说的一样就不说了；这个平台没有防窥模式就不说）
@@ -591,6 +702,16 @@ impl Platform for Desktop {
             shown: view.iter().map(|v| v.display).collect(),
             // 每个显示器一路：采集、编码各是各的（硬件编码器同时开不了那么多时自己退回软件编码）
             streams: MAX_STREAMS,
+            // 能不能远程解锁本机屏幕：平台做得到、本机也开了（见 `unlock`）
+            unlock: if unlock::supported() {
+                if self.auto_unlock() {
+                    UNLOCK_ON
+                } else {
+                    UNLOCK_SUPPORTED
+                }
+            } else {
+                0
+            },
         }))?;
         if self.displays.is_empty() {
             self.out.send(&notice(Notice::NoDisplays))?;
@@ -684,6 +805,7 @@ impl Platform for Desktop {
                 self.presence.confirmed(self.session_id);
                 self.screens.set_privacy(on);
             }
+            Request::Unlock(req) => self.unlock(req)?,
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
                 if enabled && self.mic.lease.is_none() {
@@ -714,6 +836,8 @@ impl Platform for Desktop {
             // 虚拟显示器改了显示设置：马上重新列出显示器，不等定时检查
             _ = self.display_changes.changed() => Tick::Displays,
             () = awdl_due(&mut self.awdl_tick) => Tick::Awdl,
+            _ = self.lock_tick.tick() => Tick::Lock,
+            () = unlock_due(&self.unlocking) => Tick::Unlock,
         }
     }
 
@@ -783,6 +907,8 @@ impl Platform for Desktop {
             Tick::Mic(status) => self.send_mic(status)?,
             Tick::Privacy => self.send_privacy()?,
             // 插上 / 拔掉网线、暂停 / 恢复了 AWDL：提示控制端，或者撤下提示
+            Tick::Lock => self.check_lock()?,
+            Tick::Unlock => self.check_unlock()?,
             Tick::Awdl => {
                 let active = tokio::task::spawn_blocking(super::awdl_hint)
                     .await

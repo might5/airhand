@@ -181,6 +181,8 @@ struct HostHello {
     var platform: OsKind
     var touch: Bool
     var actions: [SystemAction]
+    /// 对方开着"允许远程解锁本机屏幕"（旧版本没有这一项：按不支持对待）
+    var unlock: Bool = false
 }
 
 struct EncoderInfo: Equatable {

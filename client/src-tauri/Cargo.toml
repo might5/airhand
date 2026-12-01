@@ -48,6 +48,11 @@ fast_image_resize = "6"
 opus = "0.4"
 
 [target.'cfg(windows)'.dependencies]
+# 控制端记住的"此设备的解锁密码"：交给系统凭据库（Windows 凭据管理器）
+keyring = { version = "4", default-features = false, features = [
+  "v1",
+  "windows-native-keyring-store",
+] }
 # 从本机 Steam 的安装目录或自解压 ZIP 读取虚拟麦克风驱动
 winreg = "0.56"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -110,6 +115,11 @@ dirs = "7"
 # 声音用 PulseAudio（PipeWire 的 pipewire-pulse 同样适用）监听默认输出设备。
 # x11rb 是纯 Rust 实现的 X11 协议，不依赖 libX11/libxcb；arboard 已经在用同一版本。
 [target.'cfg(target_os = "linux")'.dependencies]
+# 控制端记住的"此设备的解锁密码"：交给系统凭据库（Secret Service）
+keyring = { version = "4", default-features = false, features = [
+  "v1",
+  "zbus-secret-service-keyring-store",
+] }
 libc = "0.2"
 # 和 Tauri（gtk 0.18）用同一个版本：全屏时暂停 webview 上的信号处理函数（见 fullscreen.rs）
 glib = "0.18"
@@ -123,6 +133,11 @@ libpulse-binding = "2"
 # NSPasteboard 检测剪贴板变化。与 Tauri 用同一套 objc2 绑定（版本一致，不会重复编译两份）；
 # 这些框架绑定的默认 feature 会把整个 AppKit / AVFoundation 都编译进来，所以只打开用到的部分。
 [target.'cfg(target_os = "macos")'.dependencies]
+# 控制端记住的"此设备的解锁密码"：交给系统凭据库（钥匙串）
+keyring = { version = "4", default-features = false, features = [
+  "v1",
+  "apple-native-keyring-store",
+] }
 libc = "0.2"
 objc2 = "0.6"
 block2 = "0.6"

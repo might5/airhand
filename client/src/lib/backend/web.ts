@@ -50,6 +50,18 @@ class WebConsole extends ConsoleLink implements Backend {
   /** 在浏览器的标签页里，没有自己的窗口 */
   readonly frame = null;
 
+  // 网页版没有系统的凭据库（Keychain / Keystore）：解锁密码只留在页面里（见 lib/unlock.ts 的说明），
+  // 存不进去时界面提示「只在这次连接里有效」。服务端不存密码（端到端加密，它只转密文）
+  async unlockStore(): Promise<void> {
+    throw { kind: "failed", detail: "浏览器里没有凭据库" } satisfies Problem;
+  }
+
+  async unlockLoad(): Promise<string | null> {
+    return null;
+  }
+
+  async unlockForget(): Promise<void> {}
+
   private clips = new Set<Clip>();
   /** 最近一次读到 / 写入的本机剪贴板文本 */
   private clipSeen: string | null = null;

@@ -47,6 +47,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use airhand_proto::session::UnlockSecret;
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
@@ -122,10 +123,36 @@ pub struct Setup {
     /// 每个会话从开始连接到结束（连不上、断开）一直拿着它返回的东西，例如 macOS 桌面版在远程控制期间暂停 AWDL
     /// （客户端的 `awdl.rs`）。`None`：没有要做的
     pub session: Option<fn() -> SessionGuard>,
+    /// 桌面版：控制台的 Tauri 命令要直接找这个会话的控制端服务，解锁密码才不用走 JSON
+    /// （见 [`ControllerService::unlock`] 与客户端的 `unlock` 命令）。开始服务时放进这个位置，控制台断开时清掉
+    pub publish: Option<Arc<Mutex<Option<Arc<ControllerService>>>>>,
 }
 
 /// 见 [`Setup::session`]：会话结束时放开（drop）
 pub type SessionGuard = Box<dyn Send + Sync>;
+
+/// 见 [`Setup::publish`]：开始服务时放进去，`serve` 返回时清掉（drop）
+struct Published(Option<Arc<Mutex<Option<Arc<ControllerService>>>>>);
+
+impl Published {
+    fn new(
+        slot: Option<Arc<Mutex<Option<Arc<ControllerService>>>>>,
+        svc: &Arc<ControllerService>,
+    ) -> Self {
+        if let Some(slot) = &slot {
+            *slot.lock().unwrap() = Some(svc.clone());
+        }
+        Self(slot)
+    }
+}
+
+impl Drop for Published {
+    fn drop(&mut self) {
+        if let Some(slot) = &self.0 {
+            *slot.lock().unwrap() = None;
+        }
+    }
+}
 
 /// 控制台发来的二进制画面确认 `1u8 | sid u32 LE | seq u32 LE | 第几路 u8` → `(sid, 第几路, seq)`。
 /// 第 0 路可以不写最后一个字节
@@ -238,6 +265,14 @@ pub enum Call {
         sid: u32,
         file: u32,
     },
+    /// 让对方的屏幕解锁（`password` 只用于这一次投递：服务端不存、`Debug` 只写 `<redacted>`）。
+    /// `submit` 为 false 只试着输一遍、不按回车。网页版用它，桌面版走本机命令（见 `Setup::publish`）
+    Unlock {
+        sid: u32,
+        password: UnlockSecret,
+        #[serde(default)]
+        submit: bool,
+    },
     /// 对会话的操作（输入、画质……）
     #[serde(untagged)]
     Session(Command),
@@ -344,14 +379,18 @@ where
             let _ = out.json(&Out::HostOnline { code });
         })
     };
+    let svc = Arc::new(ControllerService::start(
+        setup.link,
+        Handle::current(),
+        report,
+        host_online,
+        setup.identity,
+    ));
+    // 桌面版的 Tauri 命令借此直接找到这个服务（见 [`Setup::publish`]）；
+    // 这个 guard 在 `serve` 返回时（包括出错提前返回）把位置清空
+    let _unpublish = Published::new(setup.publish.clone(), &svc);
     let mut console = Console {
-        svc: Arc::new(ControllerService::start(
-            setup.link,
-            Handle::current(),
-            report,
-            host_online,
-            setup.identity,
-        )),
+        svc,
         local: Arc::new(LocalLink {
             out: out.clone(),
             next: std::sync::atomic::AtomicU32::new(1),
@@ -779,6 +818,11 @@ impl Console {
                 self.remote.lock().unwrap().remove(&(sid, file));
                 Ok(Value::Null)
             }
+            Call::Unlock {
+                sid,
+                password,
+                submit,
+            } => self.svc.unlock(sid, password.expose(), submit).map(|()| Value::Null),
             Call::Session(c) => self.svc.command(c).map(|()| Value::Null),
         };
         self.out.reply(req.id, result);

@@ -18,7 +18,8 @@ use crate::transport::write_lane;
 use airhand_proto::media::{self, VideoHeader};
 use airhand_proto::session::{
     ByeReason, Codec, ControllerDatagram, ControllerMsg, DirectOffer, DisplayInfo, HostMsg,
-    MicState, Notice, Platform, PrivacyState, REPORT_EVERY, SystemAction, VideoReport,
+    MicState, Notice, Platform, PrivacyState, REPORT_EVERY, SystemAction, UnlockFailure,
+    VideoReport,
 };
 use airhand_proto::{MAX_STREAMS, datagram};
 use anyhow::Result;
@@ -250,6 +251,8 @@ pub enum SessionEvent {
         platform: Platform,
         touch: bool,
         actions: Vec<SystemAction>,
+        /// 对方开着"允许远程解锁本机屏幕"（见 [`SessionEvent::Lock`]，以及 `airhand_proto::session` 的"远程解锁"）
+        unlock: bool,
     },
     /// 第 `stream` 路画面的编码器（重新）建好了
     Encoder {
@@ -284,6 +287,12 @@ pub enum SessionEvent {
     },
     /// 被控端发来的提示，由控制台按自己的界面语言显示
     Notice { notice: NoticeView },
+    /// 被控端的屏幕锁着没有（见 `airhand_proto::session` 的"远程解锁"）：会话开始时一次，之后有变化再来。
+    /// `unlockable`：对方开着"允许远程解锁本机屏幕"，控制端可以发 [`super::ControllerService::unlock`]。
+    /// 被控端版本旧、不会发这个事件时，界面按"没锁"处理
+    Lock { locked: bool, unlockable: bool },
+    /// 一次 [`super::ControllerService::unlock`] 的结果。`ok` 是屏幕解开了，否则 `reason` 说明为什么
+    UnlockResult { ok: bool, reason: UnlockFailure },
     /// 被控端复制了文本（只发给浏览器，见 [`super::Frontend::Browser`]；桌面版直接写入本机剪贴板）
     Clipboard { text: String },
     /// 被控端复制了文件（只发给浏览器、Android，见 [`super::Frontend::Browser`]；桌面版直接放进本机剪贴板）：
@@ -357,6 +366,11 @@ impl From<Notice> for NoticeView {
             }
             Notice::Awdl { active } => NoticeView::Awdl { active },
             Notice::WindowsToGo => NoticeView::WindowsToGo,
+            // 锁屏状态、解锁结果是会话事件（[`SessionEvent::Lock`] / [`SessionEvent::UnlockResult`]）：
+            // 读任务里已经先把它们分出来了，走不到这里
+            Notice::LockState { .. } | Notice::UnlockResult { .. } => {
+                unreachable!("lock state is a session event, not a notice")
+            }
         }
     }
 }
@@ -675,9 +689,11 @@ pub(super) async fn run(
             match msg {
                 HostMsg::Hello(h) => {
                     let max_streams = h.max_streams();
+                    let unlock = h.unlockable();
                     let shown = shown_or_current(h.shown, h.current_display);
                     // 对方版本新增的编码格式、系统操作这里用不了；新的平台当作一台普通的电脑
                     let _ = out.event(SessionEvent::Hello {
+                        unlock,
                         hostname: h.hostname,
                         os: h.os,
                         version: h.version,
@@ -702,6 +718,12 @@ pub(super) async fn run(
                         current,
                         shown,
                     });
+                }
+                HostMsg::Notice(Some(Notice::LockState { locked, unlockable })) => {
+                    let _ = out.event(SessionEvent::Lock { locked, unlockable });
+                }
+                HostMsg::Notice(Some(Notice::UnlockResult { ok, reason })) => {
+                    let _ = out.event(SessionEvent::UnlockResult { ok, reason });
                 }
                 HostMsg::Notice(Some(n)) => {
                     let _ = out.event(SessionEvent::Notice { notice: n.into() });
@@ -1167,6 +1189,7 @@ mod tests {
             platform: Platform::Android,
             touch: true,
             actions: vec![SystemAction::Back, SystemAction::QuickSettings],
+            unlock: false,
         };
         let v = serde_json::to_value(&h).unwrap();
         assert_eq!(v["platform"], json!("android"));

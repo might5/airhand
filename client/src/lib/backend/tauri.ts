@@ -65,6 +65,23 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<SavedDevice[]>("devices_load");
   }
 
+  // 解锁密码不进控制台的 JSON（见 src-tauri 的 `unlock` 命令）
+  unlock(sid: number, password: string, submit: boolean) {
+    return invoke<void>("unlock", { sid, password, submit });
+  }
+
+  unlockStore(hostKey: string, password: string) {
+    return invoke<void>("unlock_store", { hostKey, password });
+  }
+
+  unlockLoad(hostKey: string) {
+    return invoke<string | null>("unlock_load", { hostKey });
+  }
+
+  unlockForget(hostKey: string) {
+    return invoke<void>("unlock_forget", { hostKey });
+  }
+
   saveDevices(devices: SavedDevice[]) {
     return invoke<void>("devices_save", { devices });
   }

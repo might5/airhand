@@ -313,6 +313,26 @@
     <string name="privacy_unavailable_mac">对方 Mac 用不了：要先在那台 Mac 的“系统设置 → 隐私与安全性 → 辅助功能”里允许 Airhand（挡住它的键盘鼠标要用到）</string>
     <string name="privacy_not_allowed">对方电脑的设置不允许防窥模式（config.toml 里的 privacy_mode）</string>
     <string name="privacy_note">对方电脑前的人可以断开它的网络或者重启它来结束防窥模式</string>
+    <!-- 远程解锁屏幕：连上之后替你输入对方自己的锁屏密码。只在那台电脑的用户会话里管用（系统登录界面、Linux 的登录界面不行），而且要它那边托盘里开了"允许远程解锁本机屏幕" -->
+    <string name="unlock_toggle">解锁屏幕</string>
+    <string name="unlock_menu">解锁对方的屏幕</string>
+    <string name="unlock_menu_desc">替你把密码输进对方的锁屏界面</string>
+    <string name="unlock_clear">清除本机已存的密码</string>
+    <string name="unlock_clear_desc">删掉这台手机上给这台设备存的密码</string>
+    <string name="unlock_cleared">已清除存下来的密码</string>
+    <string name="unlock_sending">正在解锁对方的屏幕…</string>
+    <string name="unlock_done">已解开</string>
+    <string name="unlock_locked">对方的屏幕锁着</string>
+    <string name="unlock_unlocked">对方的屏幕没锁</string>
+    <string name="unlock_not_locked">对方的屏幕已经不锁了</string>
+    <string name="unlock_unsupported">对方这台电脑没法从这里解锁（登录界面，或者对方的 Airhand 版本太旧）</string>
+    <string name="unlock_denied">没能解锁：密码不对，或者那台电脑没开"允许远程解锁本机屏幕"</string>
+    <string name="unlock_timeout">键击发出去了，等了 5 秒对方的屏幕还锁着：密码可能不对，或者被系统挡住了</string>
+    <string name="unlock_title">解锁对方的屏幕</string>
+    <string name="unlock_body">输入那台电脑的用户账户密码</string>
+    <string name="unlock_field">密码</string>
+    <string name="unlock_remember">在这台手机上记住</string>
+    <string name="unlock_send">解锁</string>
 
     <!-- 游戏按键：控制电脑时叠在画面上的按钮和摇杆 -->
     <string name="game_show">在画面上显示</string>

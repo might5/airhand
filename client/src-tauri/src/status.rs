@@ -88,6 +88,10 @@ pub struct HostStatus {
     /// 被控端还没启动，菜单里不显示这一项
     #[serde(default)]
     pub prevent_sleep: Option<bool>,
+    /// 允许控制端远程解锁本机屏幕（托盘菜单里切换，见 `host::unlock`）。`None`：这个平台做不到
+    /// （Linux）、被控端还没启动，菜单里不显示这一项
+    #[serde(default)]
+    pub auto_unlock: Option<bool>,
 }
 
 impl Default for HostStatus {
@@ -101,6 +105,7 @@ impl Default for HostStatus {
             paired: 0,
             lock_on_end: None,
             prevent_sleep: None,
+            auto_unlock: None,
         }
     }
 }

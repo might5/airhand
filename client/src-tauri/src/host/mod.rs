@@ -19,6 +19,7 @@ mod power;
 #[cfg(target_os = "macos")]
 pub(crate) mod sck;
 mod session;
+mod unlock;
 pub mod virtual_display;
 #[cfg(target_os = "linux")]
 pub(crate) mod x11;
@@ -121,6 +122,21 @@ pub(crate) fn set_lock_on_end(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.lock_on_end = Some(on));
 }
 
+/// 托盘菜单里切换"允许远程解锁本机屏幕"（见 [`unlock`]）：写进 config.toml，马上生效，菜单里跟着变。
+/// 写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
+pub(crate) fn set_auto_unlock(hub: &StatusHub, on: bool) {
+    match config::save_auto_unlock(on) {
+        Ok(()) => {
+            unlock::set_auto_unlock(on);
+            info!(on, "remote unlocking of this screen: changed");
+        }
+        Err(e) => warn!("can't change remote unlocking of this screen: {e:#}"),
+    }
+    // 勾选项被点击时系统已经翻转了勾选状态：没改成也要按现在的刷新一次
+    let on = unlock::auto_unlock();
+    hub.send_modify(|s| s.host.auto_unlock = on.then_some(on));
+}
+
 /// 菜单栏图标的菜单里切换"不自动睡眠"（macOS，见 [`power`]）：写进 config.toml，马上生效，菜单里跟着变。
 /// 写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
 pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
@@ -190,11 +206,15 @@ impl HostService {
         let lock_on_end = Some(ending::lock_on_end());
         // 不自动睡眠只有 macOS 有（菜单里只在知道现在的设置时显示）
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
+        // 远程解锁：Linux 判断不了锁没锁（见 [`unlock`]），菜单里也就没有这一项
+        let auto_unlock = unlock::supported().then(unlock::auto_unlock);
         hub.send_if_modified(|s| {
-            let changed =
-                s.host.lock_on_end != lock_on_end || s.host.prevent_sleep != prevent_sleep;
+            let changed = s.host.lock_on_end != lock_on_end
+                || s.host.prevent_sleep != prevent_sleep
+                || s.host.auto_unlock != auto_unlock;
             s.host.lock_on_end = lock_on_end;
             s.host.prevent_sleep = prevent_sleep;
+            s.host.auto_unlock = auto_unlock;
             changed
         });
         let gate = DesktopGate::load(hub.clone());

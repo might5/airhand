@@ -320,6 +320,26 @@
     <string name="privacy_unavailable_mac">Not available on the remote Mac: someone at that Mac has to allow Airhand in System Settings → Privacy &amp; Security → Accessibility first (it\'s needed to block its keyboard and mouse)</string>
     <string name="privacy_not_allowed">The remote computer\'s settings don\'t allow privacy mode (privacy_mode in config.toml)</string>
     <string name="privacy_note">Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it</string>
+    <!-- Remote unlock: types the remote computer's own lock-screen password for you, after you connect. Only works on that computer's user session (not the OS login screen / Linux greeter) and only when its Airhand tray has "allow remote unlock" on -->
+    <string name="unlock_toggle">Unlock screen</string>
+    <string name="unlock_menu">Unlock the remote screen</string>
+    <string name="unlock_menu_desc">Types the password into the remote lock screen for you</string>
+    <string name="unlock_clear">Clear the saved password</string>
+    <string name="unlock_clear_desc">Removes the password saved on this phone for this device</string>
+    <string name="unlock_cleared">Cleared the saved password</string>
+    <string name="unlock_sending">Unlocking the remote screen…</string>
+    <string name="unlock_done">Unlocked</string>
+    <string name="unlock_locked">The remote screen is locked</string>
+    <string name="unlock_unlocked">The remote screen is unlocked</string>
+    <string name="unlock_not_locked">The remote screen isn\'t locked anymore</string>
+    <string name="unlock_unsupported">This remote computer can\'t be unlocked from here (the login screen, or Airhand is too old)</string>
+    <string name="unlock_denied">Couldn\'t unlock: the password is wrong, or \"allow remote unlock\" is off on that computer</string>
+    <string name="unlock_timeout">The keys were sent, but the remote screen is still locked after 5 seconds: the password is probably wrong, or the system is blocking them</string>
+    <string name="unlock_title">Unlock the remote screen</string>
+    <string name="unlock_body">Enter the password of that computer\'s user account</string>
+    <string name="unlock_field">Password</string>
+    <string name="unlock_remember">Remember it on this phone</string>
+    <string name="unlock_send">Unlock</string>
 
     <!-- Game keys: buttons and a joystick over the picture when controlling a computer -->
     <string name="game_show">Show on the screen</string>

@@ -33,7 +33,7 @@ use tracing::{debug, info, warn};
 use super::Incoming;
 use super::clock::InputClock;
 use super::queue::{self, Outbox};
-use super::session::{Acks, MicSink, Request};
+use super::session::{Acks, MicSink, Request, UnlockRequest};
 use super::write::{FrameStreams, Writers, write_all};
 use crate::audio::Unbundler;
 use crate::direct;
@@ -263,6 +263,10 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::Audio { enabled } => Request::Audio(enabled),
         ControllerMsg::Mic { enabled } => Request::Mic(enabled),
         ControllerMsg::Privacy { on } => Request::Privacy(on),
+        ControllerMsg::Unlock { password, submit } => Request::Unlock(UnlockRequest {
+            password,
+            submit,
+        }),
         // 直连的回答交给直连任务，剪贴板里的文件交给 Files（都在读任务里）
         ControllerMsg::Direct(_) | ControllerMsg::Files(_) => return None,
     })

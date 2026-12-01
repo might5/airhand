@@ -140,6 +140,12 @@ object Commands {
     /** 打开 / 关闭对方的防窥模式（对方说过它的状态之后才有用，见 [RemoteSession.setPrivacy]） */
     fun privacy(sid: Int, on: Boolean): JSONObject = cmd("privacy", sid).put("on", on)
     fun clipboard(sid: Int, text: String): JSONObject = cmd("clipboard", sid).put("text", text)
+
+    /**
+     * 用对方本机用户的登录密码解锁它的屏幕（Rust 的 `Command::Unlock`）：密码只在这一次调用里出现，
+     * 不存进 [JSONObject] 以外的地方；结果由会话事件 `unlockResult` 回执，不在返回值里
+     */
+    fun unlock(sid: Int, password: String): JSONObject = cmd("unlock", sid).put("password", password).put("submit", true)
     fun disconnect(sid: Int): JSONObject = cmd("disconnect", sid)
 }
 
