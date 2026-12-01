@@ -168,6 +168,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
     private var accessory: UIHostingController<KeyBar>!
+    /// 等画面看门狗：连上了却一直没帧时主动要关键帧
+    private var waitTimer: Timer?
+    private var waitTicks = 0
 
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
@@ -277,6 +280,18 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         gestures.out = self
         session.decoder.onFirstFrame = { [weak self] in DispatchQueue.main.async { self?.ui.hasVideo = true; self?.updateOverlay() } }
+        // 连上了却一帧都不来（被控端换了显示器、刚被唤醒、关键帧丢在半路）时，光等没用：
+        // 每 4 秒主动要一次关键帧，等画面超时也能自己救回来
+        waitTimer?.invalidate()
+        waitTicks = 0
+        waitTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.session.phase == .live, !self.ui.hasVideo else { return }
+            self.waitTicks += 1
+            if self.waitTicks % 2 == 0 {
+                Log.warn("session: live 但 \(self.waitTicks * 2)s 没有画面，主动要关键帧")
+                self.session.decoder.requestKey()
+            }
+        }
         // 复用仍在连接的会话（回设备列表 → 再进同一台设备）时，解码器早就在出帧了：
         // 直接按「已经有过画面」起步，别等一次永远不来的首帧回调，否则会一直卡在「正在等待画面…」
         ui.hasVideo = session.phase == .live && session.decoder.framesShown > 0
@@ -367,6 +382,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        waitTimer?.invalidate()
+        waitTimer = nil
         session.decoder.setLayer(nil)
     }
 
@@ -402,6 +419,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let live = session.phase == .live
         let hide = live && ui.hasVideo
         overlayHost.view.isHidden = hide
+        // 等画面时（live 但一帧都没来）这层只剩一个转圈，却在球的上面，会把悬浮球整块吃掉：
+        // 表现为点球没反应、也开不出菜单取消连接。这层没有可点的东西，直接让触摸穿透。
+        overlayHost.view.isUserInteractionEnabled = !live
         menuButton.isHidden = !live
         if !live {
             closeOrb()

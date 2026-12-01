@@ -15,6 +15,18 @@ The same program is both the **host** (the device being controlled) and the **co
 > [!NOTE]
 > **Work in progress (0.4.0).** Build the relay, clients and web service from the same v10 revision; earlier builds cannot be mixed. Video uses one QUIC stream per frame. [Protocol versions](docs/development.md#protocol-versions)
 
+## This fork
+
+This repository is a fork of [sqlpxc/airhand](https://github.com/sqlpxc/airhand), kept for one use case: **running a Mac hands-off from a phone**. The protocol, the encoding pipeline, the relay and the bulk of the desktop and phone clients come from upstream; this branch concentrates on picking a remote machine up from a phone:
+
+- **Phone-first controls (iOS)**: a floating ball that drags to the physical screen edge, shows live frame rate and latency inside it, and stretches into a pill on long press; the menu opens above or below the ball instead of covering it, and the ball and every panel share one Liquid Glass surface (the system glass on iOS 26, a matching self-drawn glass on older versions)
+- **The same grouping on Android**: the floating menu mirrors the iOS groups, "More" expands in place, and disconnecting returns to the list in portrait
+- **Audio/video sync buffer up to 500 ms** on all three clients (80 ms by default), so the picture stays aligned with the sound on jittery links
+- **Screen recovery on macOS hosts**: when no frame arrives for about two seconds the capture stream is rebuilt on its own, and if that doesn't help the virtual display is recreated; the controller's power menu has a **Rebuild screen** entry for doing the same by hand
+- **Smaller fixes**: the macOS tray icon follows light and dark menu bars
+
+The protocol is not forked, and upstream changes are welcome to be merged in.
+
 ## Performance
 
 Every stage from capture to display is built for low latency:
@@ -185,3 +197,9 @@ How to run the tests, the debugging tools and the project conventions (protocol 
 ## License
 
 [MIT](LICENSE)
+
+## Credits
+
+Airhand was started by, and is still largely built by, [sqlpxc](https://github.com/sqlpxc/airhand) — the protocol, the relay, the encoding pipeline and the desktop and phone clients are his work. This fork exists because that foundation was good enough to build on; thanks for publishing it under the MIT license.
+
+The original copyright notice is kept: MIT © sqlpxc. Questions and changes about upstream behaviour itself belong in the original repository.

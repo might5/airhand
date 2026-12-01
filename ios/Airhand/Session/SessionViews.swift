@@ -7,6 +7,9 @@ struct SessionOverlay: View {
     let ui: SessionUIState
     let close: () -> Void
 
+    /// 等画面超过十来秒还是黑的：把可能的原因说出来，别让人对着一个转圈干等
+    @State private var waitedTooLong = false
+
     var body: some View {
         ZStack {
             Color.black.opacity(session.phase == .live ? 0.35 : 0.8).ignoresSafeArea()
@@ -17,6 +20,12 @@ struct SessionOverlay: View {
                     button(L.t("cancel"), close)
                 case .live:
                     spinner(L.t("session_waiting_video"))
+                    if waitedTooLong {
+                        Text(L.t("session_waiting_video_detail"))
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.sub)
+                            .multilineTextAlignment(.center)
+                    }
                 case .reconnecting:
                     spinner(L.t("session_reconnecting"))
                     button(L.t("disconnect"), close)
@@ -39,6 +48,11 @@ struct SessionOverlay: View {
             }
             .padding(32)
             .frame(maxWidth: 460)
+        }
+        .task {
+            waitedTooLong = false
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            if session.phase == .live && !ui.hasVideo { waitedTooLong = true }
         }
         .preferredColorScheme(.dark)
     }

@@ -103,6 +103,10 @@ final class VideoDecoder {
     /// 开关音画同步、声音结束：重新计算等待时间
     func refreshTiming() { queue.async { self.feed() } }
 
+    /// 外面等画面等太久了：主动要一个关键帧（被控端换了显示器、刚被唤醒、或者关键帧丢在半路时，
+    /// 光靠它自己发第一个关键帧可能永远等不到）
+    func requestKey() { queue.async { self.askKeyframe(force: true) } }
+
     /// 会话断了重连：之前排队的帧属于旧会话，丢掉（不再确认），从关键帧重新开始
     func resetStream() {
         queue.async {
