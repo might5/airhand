@@ -69,6 +69,9 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     let shape: S
     /// 染色浓度（球与卡片统一取 `OrbGlass.tint`）
     var tint: Double = OrbGlass.tint
+    /// 玻璃**底下**垫的衬底浓度（0 = 不垫）。卡片传 `OrbGlass.cardDim` 压暗底色，
+    /// 球保持 0：球面积小，透出来本来就像一块玻璃
+    var dim: Double = 0
 
     var body: some View {
         #if compiler(>=6.2)
@@ -89,7 +92,11 @@ struct OrbGlassSurface<S: InsettableShape>: View {
             let glass: Glass = OrbGlass.clearVariant
                 ? Glass.clear.tint(Theme.card.opacity(tint))
                 : Glass.regular.tint(Theme.card.opacity(tint))
-            return Color.clear.glassEffect(glass, in: shape)
+            return ZStack {
+                // 系统玻璃的厚度归系统管，想「比系统通透再暗一档」只能垫在玻璃下方
+                if dim > 0 { shape.fill(Theme.card.opacity(dim)) }
+                Color.clear.glassEffect(glass, in: shape)
+            }
         }
     #endif
 
