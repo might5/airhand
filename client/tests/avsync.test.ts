@@ -160,9 +160,9 @@ test("同步缓冲：关掉音画同步时缓冲不生效", () => {
 });
 
 test("缓冲档位：任意值收成最近的档位", () => {
-  assert.deepEqual([...BUFFER_LEVELS], [0, 40, 80, 120, 150, 300, 500]);
+  assert.deepEqual([...BUFFER_LEVELS], [0, 80, 120, 150, 300, 500]);
   assert.equal(clampBufferMs(0), 0);
-  assert.equal(clampBufferMs(35), 40);
+  assert.equal(clampBufferMs(35), 0);
   assert.equal(clampBufferMs(100), 80);
   assert.equal(clampBufferMs(140), 150);
   assert.equal(clampBufferMs(220), 150);
