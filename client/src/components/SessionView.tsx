@@ -5,6 +5,7 @@ import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { errorText, noticeText, problemText, sessionStateText } from "../lib/messages";
+import { CODEC_LABEL } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useSessionTitle, useStore, type TouchMode } from "../lib/store";
 import { useTouchable } from "../lib/touchable";
@@ -12,6 +13,7 @@ import {
   IconChevron,
   IconClipboard,
   IconCompact,
+  IconCpu,
   IconExpand,
   IconFit,
   IconGamepad,
@@ -40,7 +42,7 @@ import {
 } from "./Icons";
 import { FloatingBall } from "./FloatingBall";
 import { Popover } from "./Popover";
-import { QualityPanel } from "./QualityPanel";
+import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { UnlockDialog, UnlockStatus } from "./UnlockDialog";
 
 /** 把会话的 canvas 挂到当前位置（同一时刻只会挂在一个地方） */
@@ -288,10 +290,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
     s.focus();
   };
 
+  const st = s.stats;
   const live = s.state === "live";
   const MouseIcon = MOUSE_ICONS[s.mouseMode];
   // 同时看着好几个显示器（多屏）
   const showingAll = s.allDisplays && s.shown.length > 1;
+  const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
+  const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
 
   return (
     <div className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}>
@@ -319,13 +324,43 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <span className="host">{title}</span>
             </div>
           )}
-          {/* 状态条只留设备名与连接状态：安全码、帧率、码率、延迟、直连/中转、分辨率、编码格式
-              一概不显示（Web / iOS / Android / TV 统一策略），整条宽度让给设备名。
+          {/* 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧：帧率、码率、延迟、
+              直连/中转、音画同步延迟、分辨率、编码格式（Web / iOS / Android / TV 统一策略）。
               断开、重连、连接中这类状态文字必须留着，否则出问题看不出原因。 */}
-          {!live && (
-            <div className="addr-stats">
+          <div className="addr-stats">
+            {live ? (
+              <>
+                <span>{Math.round(st.fps)} fps</span>
+                {/* 窄屏上由 .stat-kbps 规则藏掉，只留 fps 与延迟两项 */}
+                <span className="stat-kbps">{fmtKbps(st.kbps)}</span>
+                <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>
+                {st.width > 0 && (
+                  <span className="muted" title={t("session.pathTitle")}>
+                    {st.direct ? t("session.direct") : t("session.relayed")}
+                  </span>
+                )}
+                {s.syncActive && s.syncStats.videoDelayMs >= 5 && (
+                  <span className="muted" title={t("session.syncTitle")}>
+                    {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
+                  </span>
+                )}
+                {st.width > 0 && (
+                  <span className="muted stat-res">
+                    {st.width}×{st.height}
+                  </span>
+                )}
+              </>
+            ) : (
               <span className="muted">{sessionStateText(s)}</span>
-            </div>
+            )}
+          </div>
+          {s.encoder && live && (
+            <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
+              <IconCpu size={13} />
+              <span className="tag-text">
+                {CODEC_LABEL[s.encoder.codec]} · {s.encoder.hardware ? t("session.hwEncoding") : t("session.swEncoding")}
+              </span>
+            </span>
           )}
         </div>
 

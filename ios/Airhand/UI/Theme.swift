@@ -2,21 +2,31 @@ import SwiftUI
 import UIKit
 
 /// 配色和图标的渐变一致（#7B5CFF → #4C7DFF → #12D3EE），深色界面，和 Android 版一样
+/// 全 App 的底色与层级：**一套中性灰**，和首页 `Home.bg` 的 #1C1C1C 同族。
+///
+/// 以前这里是一套偏蓝的深色（#0B0D14 / #151925 / #1D2231），首页换成 #1C1C1C 之后，
+/// 设置、共享本机、会话菜单、解锁这几页还是蓝的，点进弹层就换了套色板。
+/// 现在底色直接取首页那一档，菜单 / 弹层只靠**明暗**（card / cardHi）和描边分层，
+/// 不再出现任何一种独立配色的「蓝板」。可读性靠文字三级色（text / sub / faint）保证。
 enum Theme {
     static let c1 = Color(hex: 0x7B5CFF)
     static let c2 = Color(hex: 0x4C7DFF)
     static let c3 = Color(hex: 0x12D3EE)
     static let accent = Color(hex: 0x5B7CFF)
-    static let good = Color(hex: 0x35D49A)
-    static let warn = Color(hex: 0xF5B84A)
-    static let bad = Color(hex: 0xFF5D6C)
-    static let bg = Color(hex: 0x0B0D14)
-    static let card = Color(hex: 0x151925)
-    static let cardHi = Color(hex: 0x1D2231)
+    static let good = Color(hex: 0x4FB98A)
+    static let warn = Color(hex: 0xE0A94A)
+    static let bad = Color(hex: 0xF26574)
+    /// 页面底色：与首页 `Home.bg` 同一档 #1C1C1C
+    static let bg = Color(hex: 0x1C1C1C)
+    /// 一级面（卡片 / 菜单）：比底色亮一档，中性灰
+    static let card = Color(hex: 0x232323)
+    /// 二级面（弹层 / 对话框）：再亮一档
+    static let cardHi = Color(hex: 0x2A2A2A)
     static let stroke = Color.white.opacity(0.07)
-    static let text = Color(hex: 0xE9ECF5)
-    static let sub = Color(hex: 0xA9B0C3)
-    static let faint = Color(hex: 0x6B7389)
+    /// 文字三级：与首页 `Home.text / text2 / text3` 完全一致
+    static let text = Color(hex: 0xF1F0ED)
+    static let sub = Color(hex: 0xA2A19C)
+    static let faint = Color(hex: 0x6B6A65)
 
     static let gradient = LinearGradient(colors: [c1, c2, c3], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let softGradient = LinearGradient(colors: [c1.opacity(0.28), c2.opacity(0.18), c3.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -232,11 +242,12 @@ struct GlassBackdrop: View {
 
 /// 圆角卡片
 ///
-/// 只开了颜色口子（`fill` / `line`）：首页按桌面端的色板传实色 #252a36 + 细描边，
+/// 只开了颜色口子（`fill` / `line`）：首页传和设备行同一套的 `Home.cardFill`（白光渐变叠在 #1C1C1C 上）+ 细描边，
 /// 其它页面不传就还是原来的液态玻璃 + `Theme.stroke`，排版/圆角/内边距一处没动。
 struct Card<Content: View>: View {
     var padding: CGFloat = 16
-    var fill: Color?
+    /// 卡面填充：传 `Home.cardFill` 这类渐变也行（设备行同款），不传走液态玻璃
+    var fill: AnyShapeStyle?
     var line: Color = Theme.stroke
     @ViewBuilder var content: Content
 
@@ -542,8 +553,13 @@ enum Home {
     // 底色：定稿截图取的纯色 #1C1C1C（不带渐变、不带光晕，三端统一）
     static let bg = Color(hex: 0x1C1C1C)
 
-    // 卡片：实色 #252a36 + 1px rgba(255,255,255,0.06) + 顶部 1px 高光 + 一层外投影
-    static let card = Color(hex: 0x252A36)
+    // 卡面：和设备行**同一套**——white 5.5%→2% 的斜向渐变叠在 #1C1C1C 上，再配 1px 白 6% 描边。
+    // 以前登录卡/控制码卡是实色 #252A36（偏蓝的独立色板），和设备行摆在一起像两块不同产品的卡。
+    // 现在只有 `item` 一个来源：设备行、登录卡、控制码卡、设置卡、空态卡全都用它。
+    static let item = LinearGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0.02)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// 卡片填充（`Card(fill:)` 直接传这个）
+    static var cardFill: AnyShapeStyle { AnyShapeStyle(item) }
     static let cardLine = Color.white.opacity(0.06)
 
     // 输入槽 / 分隔线（--well / --edge / --edge-2）
@@ -582,12 +598,10 @@ enum Home {
     static let brand = LinearGradient(colors: [brandTop, brandBottom], startPoint: .top, endPoint: .bottom)
     static let brandText = Color(hex: 0x0B0B0C)
 
-    // 设备行：linear-gradient(160deg, white .055, white .02)
-    static let item = LinearGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0.02)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing)
-    // 图标底座（.avatar：rgba(0,0,0,0.28)）/ 头图（.hero-icon 的灰蓝竖向渐变）
+    // 图标底座（.avatar：rgba(0,0,0,0.28)）
+    // 原来这里还有一个灰蓝渐变 `hero`（#2C3140 → #202431）给「进行中的会话卡」用，
+    // 卡面统一到 `item` 之后它已无人引用，直接删掉，不再留一块偏蓝的色板。
     static let avatarFill = Color.black.opacity(0.28)
-    static let hero = LinearGradient(colors: [Color(hex: 0x2C3140), Color(hex: 0x202431)], startPoint: .top, endPoint: .bottom)
 
     // 设备缩略图里「屏幕上那张壁纸」：每个系统挑它最眼熟的一张，缩到 20pt 宽也能认出来
     /// macOS：紫罗兰→品红的流动壁纸

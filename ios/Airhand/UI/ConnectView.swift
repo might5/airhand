@@ -85,7 +85,7 @@ struct ConnectView: View {
     }
 
     private var setupCard: some View {
-        Card(fill: Home.card, line: Home.edge) {
+        Card(fill: Home.cardFill, line: Home.edge) {
             VStack(alignment: .leading, spacing: 10) {
                 Label(L.t("setup_server_title"), systemImage: "server.rack").font(.headline).foregroundStyle(Home.text)
                 Text(L.t("setup_server_body")).font(.subheadline).foregroundStyle(Home.text2)
@@ -106,7 +106,7 @@ struct ConnectView: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(Home.text3)
             }
             .padding(14)
-            .background(Home.hero, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Home.item, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -128,7 +128,7 @@ struct ConnectView: View {
     }
 
     private var codeCard: some View {
-        Card(padding: 18, fill: Home.card, line: Home.edge) {
+        Card(padding: 18, fill: Home.cardFill, line: Home.edge) {
             VStack(alignment: .leading, spacing: 14) {
                 CodeBoxes(digits: digits, focused: focused, error: app.connectError != nil)
                     .contentShape(Rectangle())
@@ -197,7 +197,7 @@ struct ConnectView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(text: L.t("my_devices"), color: Home.text2)
             if app.devices.list.isEmpty {
-                Card(fill: Home.card, line: Home.edge) {
+                Card(fill: Home.cardFill, line: Home.edge) {
                     HStack(spacing: 12) {
                         Image(systemName: "sparkles.tv").font(.title2).foregroundStyle(Home.text3)
                         Text(L.t("my_devices_empty")).font(.subheadline).foregroundStyle(Home.text2)
@@ -227,12 +227,10 @@ struct ConnectView: View {
     /// 内容只有一行：心电图（脉波）图标 + 一句标语。
     private var dock: some View {
         HStack(spacing: 8) {
+            // 心电图只做装饰，跟着旁边的文字一起用文字色（Home.text2），
+            // 不再走品牌紫→蓝→青渐变——dock 上唯一的彩色留给「当前这一步」的控制码焦点格。
             PulseLine()
-                .stroke(
-                    LinearGradient(colors: [Home.brand1, Home.brand2, Home.brand3],
-                                   startPoint: .leading, endPoint: .trailing),
-                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
-                )
+                .stroke(Home.text2, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
                 .frame(width: 22, height: 14)
             Text(L.t("home_tagline"))
                 .font(.system(size: 12.5, weight: .medium))
@@ -302,11 +300,8 @@ struct CodeBoxes: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Home.well)
-                    // 焦点格：一层很淡的品牌色（紫→青），和左上角图标同一套色，替掉原来的沙金
-                    if active {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Home.focusWell)
-                    }
+                    // 焦点格只在描边上做文章：2pt 品牌渐变描边 + 外发光，格子里不铺填充。
+                    // 以前这里叠过一层 Home.focusWell，整格发蓝，看着像被选中高亮的按钮，去掉。
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(boxLine(active: active), lineWidth: active || error ? 2 : 1)
                     Text(ch).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Home.text)
@@ -418,7 +413,7 @@ struct DeviceRow: View {
                 }
             }
             .padding(14)
-            .background(Home.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(Home.item, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(waiting ? Home.warn.opacity(0.4) : Home.edge))
         }
         .buttonStyle(.plain)

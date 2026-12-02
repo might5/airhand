@@ -30,7 +30,8 @@ struct ShareView: View {
             .background(
                 ZStack {
                     Theme.bg
-                    RadialGradient(colors: [Theme.c3.opacity(0.22), .clear], center: .top, startRadius: 0, endRadius: 420)
+                    // 顶部一层极淡的中性白光：给页面一点纵深，但不把整页染成青色（和首页同一套灰）
+                    RadialGradient(colors: [Color.white.opacity(0.055), .clear], center: .top, startRadius: 0, endRadius: 420)
                 }.ignoresSafeArea()
             )
             .navigationTitle(L.t("tab_share"))

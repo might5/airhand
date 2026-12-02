@@ -387,14 +387,15 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 }
 
-/** 首页卡片：实色 #252A36 + 1px rgba(255,255,255,0.07) 细描边（与 iOS `Card` / 桌面端 `.nt-card` 同规格） */
+/** 首页卡片：Home.cardBrush（白光 5.5%→2% 叠在 #1C1C1C 上）+ 1px rgba(255,255,255,0.07) 细描边
+ *  （与 iOS `Card(fill: Home.cardFill)` / 桌面端 `.nt-card` 同规格；登录卡和设备行现在同一套底面） */
 @Composable
 private fun HomeCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Home.card)
+            .background(Home.cardBrush)
             .border(1.dp, Home.edge, RoundedCornerShape(20.dp))
             .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -487,7 +488,7 @@ private fun EmptyDevices() {
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Home.card)
+            .background(Home.cardBrush)
             .border(1.dp, Home.edge, RoundedCornerShape(14.dp))
             .padding(vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -526,7 +527,7 @@ private fun DeviceRow(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Home.card)
+            .background(Home.cardBrush)
             .border(1.dp, Home.edge, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),

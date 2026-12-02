@@ -218,20 +218,13 @@ export function ConnectView() {
   );
 }
 
-/** 参考稿里的心电图（脉波）线，纯装饰；只画线，颜色由 CSS 的渐变描边决定 */
+/** 参考稿里的心电图（脉波）线，纯装饰；跟随文字色（currentColor），不再走品牌渐变 */
 function PulseMark() {
   return (
-    <svg width={22} height={14} viewBox="0 0 22 14" fill="none" aria-hidden>
-      <defs>
-        <linearGradient id="pulse-line" x1="0" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#7B5CFF" />
-          <stop offset="0.52" stopColor="#4C7DFF" />
-          <stop offset="1" stopColor="#12D3EE" />
-        </linearGradient>
-      </defs>
+    <svg width={22} height={14} viewBox="0 0 22 14" fill="none" aria-hidden style={{ color: "var(--text-2)" }}>
       <path
-        d="M0 7H3.2L5 4.6 6.8 7H9.2L10.9 0.8 12.6 13.2 14.3 7H16.8L18.3 5.1 19.8 7H22"
-        stroke="url(#pulse-line)"
+        d="M0 7H3.2L5 4.6L6.8 7H9.2L10.9 0.8L12.6 13.2L14.3 7H16.8L18.3 5.1L19.8 7H22"
+        stroke="currentColor"
         strokeWidth={1.6}
         strokeLinecap="round"
         strokeLinejoin="round"

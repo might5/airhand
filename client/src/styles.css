@@ -7,8 +7,9 @@
  * 每一帧都要重算），只有临时出现的弹出层、全屏时的悬浮工具栏会这样。
  */
 :root {
-  /* 窗口最底层：深蓝灰（参考设计稿主背景 #1a2035，压暗一档到 #171b26 免得整屏发亮）。
-   * 只带一点冷调，不出紫不出青；纯黑在暗环境里太扎眼 */
+  /* 窗口最底层：定稿截图取的纯色 #1C1C1C（不带渐变、不带光晕）。
+   * 这是全 App 唯一的地色——卡片、弹层、菜单都在它上面用白光透明度做层次，
+   * 不再出现 #252a36 / #20242f 这类偏蓝的独立色板。 */
   --bg: #1c1c1c;
   /* 面：由浅到深三档填充（不用半透明玻璃，用实色叠出来的层次） */
   --glass-1: rgba(255, 255, 255, 0.03);
@@ -22,8 +23,12 @@
   --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   /* 输入框、地址栏：比周围更深 */
   --well: rgba(0, 0, 0, 0.42);
-  /* 弹出层：实色，盖在任何东西上都看得清 */
-  --pop: #20242f;
+  /* 弹出层：中性灰实底，比 --bg 亮一档（同一套灰，只靠明暗分层），盖在任何东西上都看得清 */
+  --pop: #262626;
+  /* 一级面（卡片）：和设备行同一套白光渐变叠在 --bg 上 */
+  --surface: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  /* 输入槽的实底：--well 叠在 --surface 上的实际颜色（焦点格用它压住渐变填充） */
+  --well-solid: #181818;
   --blur: none;
   --line: rgba(255, 255, 255, 0.055);
   --line-2: rgba(255, 255, 255, 0.09);
@@ -1230,7 +1235,8 @@ kbd {
   width: min(400px, calc(100% - 40px));
   padding: 22px 22px 18px;
   border-radius: 18px;
-  background: linear-gradient(160deg, rgba(34, 38, 56, 0.9), rgba(20, 23, 34, 0.9));
+  /* 对话框：同一套中性灰，靠比页面亮一档 + 描边分层，不再用偏蓝的 #222638 */
+  background: linear-gradient(160deg, rgba(38, 38, 38, 0.94), rgba(28, 28, 28, 0.96));
   border: 1px solid var(--edge-2);
   box-shadow:
     var(--shadow),
@@ -1305,7 +1311,9 @@ kbd {
   gap: 16px;
   padding: 22px 24px;
   border-radius: 16px;
-  background: #252a36;
+  /* 登录 / 控制码卡：和下方 .device-item 设备行**同一套卡面**（白光 5.5%→2% 叠在 #1C1C1C 上），
+   * 以前是实色 #252a36（偏蓝），和下面的设备行摆在一起像两块不同产品的卡 */
+  background: var(--surface);
   border: 1px solid rgba(255, 255, 255, 0.07);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.05) inset,
@@ -1337,7 +1345,7 @@ kbd {
   display: grid;
   place-items: center;
   color: var(--text);
-  background: linear-gradient(180deg, #2c3140, #202431);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.02));
   border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.07) inset,
@@ -1399,11 +1407,14 @@ kbd {
 .code-box.gap {
   margin-left: 12px;
 }
-/* 焦点格：品牌三色渐变描边（#7B5CFF → #4C7DFF → #12D3EE）+ 同色柔光，与移动端一致 */
+/* 焦点格：只留品牌三色渐变描边（#7B5CFF → #4C7DFF → #12D3EE）+ 同色柔光，格子里不铺任何填充。
+ * 渐变 border-box 层会整块铺满，所以必须用一层不透明的中层把它压住，只让最外那 1px 露出来；
+ * 中层取 --well-solid（= --well 叠在 .nt-card 的 --surface 上的实际颜色），也就是没聚焦时的格子底色，
+ * 换卡片底色时这一层跟着改。以前这层是半透明白，渐变漏满整格，看起来就是一格蓝色填充。 */
 .code-box:focus {
   border-color: transparent;
   background:
-    linear-gradient(rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.045)) padding-box,
+    linear-gradient(var(--well-solid), var(--well-solid)) padding-box,
     linear-gradient(135deg, #7b5cff, #4c7dff 52%, #12d3ee) border-box;
   box-shadow:
     0 0 0 3px rgba(108, 125, 255, 0.16),
@@ -1798,9 +1809,9 @@ kbd {
 }
 .addr-title {
   min-width: 0;
-  /* 状态条现在只剩设备名与"已断开 / 重连中"这类状态文字（安全码、fps、码率、延迟、路径、
-     分辨率、编码标签都不再渲染），所以设备名直接占满剩下的宽度；太长仍按 ellipsis 收。 */
-  flex: 1 1 auto;
+  /* 让位顺序：设备名先缩（flex-shrink 2），统计信息后缩 —— 宁可名字短一点，
+     也别把 fps/码率/延迟那些数字挤成只剩几像素看不见 */
+  flex: 0 2 auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1836,9 +1847,7 @@ kbd {
 .addr-title.switcher.on {
   background: var(--hover-2);
 }
-/* 下面 .addr-code / .stat-kbps / .stat-res / .addr .tag 这套「窄了先藏哪一项」的规则留着当兜底：
- * 这些元素当前已不再渲染 —— 各端状态条统一不再显示控制码（Web / iOS / Android / TV 同一策略），
- * 只剩断线状态文字与设备名，规则本身没有实际视觉效果，删除前请先确认没有别处复用这些类名。 */
+/* 下面 .addr-code 的规则留着当兜底（状态条不再渲染控制码，但别处可能复用这个类名） */
 .addr-code {
   flex: none;
   color: var(--text-3);
@@ -2056,7 +2065,7 @@ kbd {
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #12161f;
+  background: #141414;
 }
 .canvas-host {
   position: absolute;
@@ -2127,7 +2136,7 @@ kbd {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(5, 6, 10, 0.5);
+  background: rgba(0, 0, 0, 0.5);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   z-index: 2;
@@ -2141,7 +2150,7 @@ kbd {
   gap: 10px;
   padding: 28px 30px;
   border-radius: 20px;
-  background: linear-gradient(160deg, rgba(36, 40, 58, 0.88), rgba(20, 23, 34, 0.88));
+  background: linear-gradient(160deg, rgba(40, 40, 40, 0.92), rgba(28, 28, 28, 0.94));
   border: 1px solid var(--edge-2);
   box-shadow:
     var(--shadow),
@@ -2478,7 +2487,7 @@ kbd {
   align-items: center;
   gap: 10px;
   padding: 0 6px 0 14px;
-  background: rgba(12, 14, 22, 0.92);
+  background: rgba(28, 28, 28, 0.92);
   border-bottom: 1px solid var(--line);
   font-size: 13px;
   z-index: 5;
@@ -2680,7 +2689,7 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 1;
   min-height: 0;
   position: relative;
-  background: #12161f;
+  background: #141414;
 }
 .tile-overlay {
   position: absolute;
@@ -2688,7 +2697,7 @@ input[type="range"]::-webkit-slider-thumb {
   display: grid;
   place-items: center;
   padding: 12px;
-  background: rgba(5, 6, 10, 0.6);
+  background: rgba(0, 0, 0, 0.6);
   color: var(--text-2);
   font-size: 13px;
   text-align: center;

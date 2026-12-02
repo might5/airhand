@@ -31,11 +31,15 @@ object Brand {
  * 深蓝灰底、实色卡片 + 1px 细描边、配色收敛为中性灰白（品牌紫青只留在应用标志上）、中性白金属主按钮。
  */
 object Home {
-    /** 定稿截图取的纯色底 #1C1C1C（不带渐变、不带光晕，三端统一） */
+    /** 定稿截图取的纯色底 #1C1C1C（不带渐变、不带光晕，三端统一）。全 App 唯一的地色 */
     val bg = Color(0xFF1C1C1C)
-    val card = Color(0xFF252A36)
-    val heroTop = Color(0xFF2C3140)
-    val heroBottom = Color(0xFF202431)
+    /** 卡片实底：中性灰，比 bg 亮一档（原来是偏蓝的 #252A36，和首页底色摆在一起是两块色板） */
+    val card = Color(0xFF232323)
+    /** 弹层实底：再亮一档，盖在卡片上也分得出层次 */
+    val pop = Color(0xFF262626)
+    /** .hero-icon 的灰白光渐变（原来是灰蓝 #2C3140→#202431） */
+    val heroTop = Color(0xFF2E2E2E)
+    val heroBottom = Color(0xFF202020)
     val text = Color(0xFFF1F0ED)
     val text2 = Color(0xFFA2A19C)
     val text3 = Color(0xFF6B6A65)
@@ -61,8 +65,10 @@ object Home {
     /** .hero-icon 的灰蓝渐变 */
     val heroBrush = Brush.linearGradient(listOf(heroTop, heroBottom))
     val brandBrush = Brush.linearGradient(listOf(brand1, brand2))
-    /** .device-item 的浅玻璃底：左上到右下的白光 */
-    val itemBrush = Brush.linearGradient(listOf(softer, Color(0x05FFFFFF)))
+    /** .device-item / .nt-card 的浅玻璃底：左上到右下的白光（5.5% → 2% 叠在 bg 上） */
+    val itemBrush = Brush.linearGradient(listOf(Color(0x0EFFFFFF), Color(0x05FFFFFF)))
+    /** 卡片统一用这一套底面（登录卡、控制码卡、设备行、进行中会话卡都是它） */
+    val cardBrush = itemBrush
     /** 顶部那道极淡的中性白光（桌面端 .newtab 的径向光，这里用纵向渐近似） */
     val topGlow = Brush.verticalGradient(listOf(Color(0x0BFFFFFF), Color(0x00FFFFFF)))
 
@@ -98,28 +104,31 @@ object Home {
     val laptopBase = Brush.verticalGradient(listOf(Color(0xFF515A6B), Color(0xFF2B303B)))
 }
 
+/* 深色配色：整套面全部收成中性灰（同一套 #1C1C1C 底 + 白光/明暗分层）。
+ * 原来这一串是 #0B0D14 / #151925 / #1B1F2D / #232838 的偏蓝色板，
+ * 菜单、对话框、二级页各自发蓝，和首页对不上。文字色也从冷白换成暖白。 */
 private val Dark = darkColorScheme(
     primary = Brand.accent,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF26305E),
-    onPrimaryContainer = Color(0xFFDDE1FF),
+    onPrimary = Color(0xFF0B0B0C),
+    primaryContainer = Color(0xFF2A2A2A),
+    onPrimaryContainer = Color(0xFFF1F0ED),
     secondary = Brand.c3,
-    onSecondary = Color(0xFF00363D),
-    secondaryContainer = Color(0xFF173A45),
-    onSecondaryContainer = Color(0xFFB8EEF7),
-    background = Color(0xFF0B0D14),
-    onBackground = Color(0xFFE9ECF5),
-    surface = Color(0xFF0B0D14),
-    onSurface = Color(0xFFE9ECF5),
-    surfaceVariant = Color(0xFF1B1F2B),
-    onSurfaceVariant = Color(0xFFA9B0C3),
-    surfaceContainerLowest = Color(0xFF07090E),
-    surfaceContainerLow = Color(0xFF11141D),
-    surfaceContainer = Color(0xFF151925),
-    surfaceContainerHigh = Color(0xFF1B1F2D),
-    surfaceContainerHighest = Color(0xFF232838),
-    outline = Color(0xFF3A4054),
-    outlineVariant = Color(0xFF262B3A),
+    onSecondary = Color(0xFF231A05),
+    secondaryContainer = Color(0xFF2E2A22),
+    onSecondaryContainer = Color(0xFFE8DCC4),
+    background = Color(0xFF1C1C1C),
+    onBackground = Color(0xFFF1F0ED),
+    surface = Color(0xFF1C1C1C),
+    onSurface = Color(0xFFF1F0ED),
+    surfaceVariant = Color(0xFF232323),
+    onSurfaceVariant = Color(0xFFA2A19C),
+    surfaceContainerLowest = Color(0xFF141414),
+    surfaceContainerLow = Color(0xFF1C1C1C),
+    surfaceContainer = Color(0xFF202020),
+    surfaceContainerHigh = Color(0xFF262626),
+    surfaceContainerHighest = Color(0xFF2C2C2C),
+    outline = Color(0xFF3A3A3A),
+    outlineVariant = Color(0xFF262626),
     error = Brand.bad,
     onError = Color.White,
     errorContainer = Color(0xFF4A1A22),
@@ -166,8 +175,9 @@ fun AirhandTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () 
 }
 
 /**
- * 首页（远程）专用的配色覆盖：把 M3 的 colorScheme 换成桌面端控制台那一套（底色 #171B26、
- * 卡片 #252A36、三级文字、沙色强调、中性白主按钮），排版与控件形态一律不动。
+ * 首页（远程）专用的配色覆盖：把 M3 的 colorScheme 换成桌面端控制台那一套（底色 #1C1C1C、
+ * 卡片 #232323、三级文字、沙色强调、中性白主按钮），排版与控件形态一律不动。
+ * 全 App 统一这一套中性灰，不再有偏蓝的独立色板。
  *
  * 只在「远程」页包一层，其它页面的配色保持原样。
  */
@@ -189,7 +199,8 @@ fun HomePalette(content: @Composable () -> Unit) {
             surfaceContainerLowest = Home.bg,
             surfaceContainerLow = Home.card,
             surfaceContainer = Home.card,
-            surfaceContainerHigh = Home.card,
+            // 菜单 / 对话框 / 二级面板再亮一档：同一套灰，靠明暗分层，不用另一块色板
+            surfaceContainerHigh = Home.pop,
             surfaceContainerHighest = Home.well,
             outline = Home.edge2,
             outlineVariant = Home.edge,

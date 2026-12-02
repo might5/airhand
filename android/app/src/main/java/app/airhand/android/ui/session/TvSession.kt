@@ -186,7 +186,7 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
             }
         }
 
-        if (info) InfoBar(name, Modifier.align(Alignment.TopStart).padding(24.dp))
+        if (info) InfoBar(session, name, Modifier.align(Alignment.TopStart).padding(24.dp))
 
         AnimatedVisibility(hint && !menu, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)) {
             Text(
@@ -254,10 +254,20 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
 }
 
 @Composable
-private fun InfoBar(name: String, modifier: Modifier) {
-    // 只留设备名：编码格式、分辨率、帧率、延时、码率、直连/中转与安全码这些控制码不再显示
+private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
+    val stats by session.stats.collectAsState()
+    val encoder by session.encoder.collectAsState()
+    // 不显示控制码（安全码），其余运行信息照旧：编码格式 + 分辨率、帧率、延时、码率、直连/中转
     //（Web / iOS / 手机端同一策略）
-    val parts = listOfNotNull(name.ifBlank { null })
+    val parts = listOfNotNull(
+        name.ifBlank { null },
+        encoder?.let { "${it.codec.label} ${it.width}×${it.height}" },
+        stats?.let { "${it.fps.roundToInt()} fps" },
+        stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
+        stats?.let { "%.1f Mbps".format(it.kbps / 1000) },
+        // 画面走的路：收到画面之后才知道
+        stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
+    )
     Text(
         parts.joinToString("  ·  "),
         color = Color.White,
@@ -394,7 +404,7 @@ fun TvMenuItem(
     ) {
         val fg = when {
             focused && danger -> Brand.bad
-            focused -> Color(0xFF0B0D14)
+            focused -> Color(0xFF1C1C1C)
             danger -> Brand.bad
             else -> Color.White
         }

@@ -788,6 +788,9 @@ private fun MainMenu(
     onClose: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val stats by session.stats.collectAsState()
+    val video by session.videoSize.collectAsState()
+    val encoder by session.encoder.collectAsState()
     val audioOn by session.audioOn.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
     val hostOs by session.hostOs.collectAsState()
@@ -800,8 +803,26 @@ private fun MainMenu(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name.ifBlank { Code.format(session.code) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // 只留设备名：编码格式、分辨率、帧率、延时、码率、直连/中转与安全码这些控制码不再显示
-            //（Web / iOS / TV 同一策略），弹层把空间让给下面的菜单项
+            // 不显示控制码（安全码 / 六位数字码），其余运行信息照旧：编码格式、分辨率、帧率、延时、
+            // 码率、直连/中转（Web / iOS / TV 同一策略）
+            val parts = listOfNotNull(
+                encoder?.codec?.label,
+                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { "${it.first}×${it.second}" },
+                stats?.let { "${it.fps.roundToInt()} fps" },
+                stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
+                stats?.let { if (it.kbps >= 1000) "%.1f Mbps".format(it.kbps / 1000) else "${it.kbps.roundToInt()} kbps" },
+                // 画面走的路：收到画面之后才知道
+                stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
+            )
+            // 一行放不下就整行不占位（以前拿控制码兜底，现在宁可空着也不显示控制码）
+            val line = parts.joinToString(" · ")
+            if (line.isNotEmpty()) {
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
     }
@@ -1685,7 +1706,7 @@ private fun KeysBar(kb: KeyboardController, os: OsKind, compact: Boolean = false
     Row(
         modifier
             .fillMaxWidth()
-            .background(Color(0xFF1B1F2B)),
+            .background(Color(0xFF202020)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -1726,7 +1747,7 @@ private fun Key(label: String, compact: Boolean = false, onClick: () -> Unit) {
             .widthIn(min = if (compact) 40.dp else 44.dp)
             .height(if (compact) 30.dp else 36.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF2C3244))
+            .background(Color(0xFF2C2C2C))
             .clickable(onClick = onClick)
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
@@ -1748,7 +1769,7 @@ private fun ModKey(label: String, kb: KeyboardController, m: KeyboardController.
                 when (st) {
                     KeyboardController.Sticky.LOCK -> Brand.accent
                     KeyboardController.Sticky.ONCE -> Brand.accent.copy(alpha = 0.45f)
-                    KeyboardController.Sticky.OFF -> Color(0xFF2C3244)
+                    KeyboardController.Sticky.OFF -> Color(0xFF2C2C2C)
                 },
             )
             .then(if (st == KeyboardController.Sticky.LOCK) Modifier.border(2.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)) else Modifier)

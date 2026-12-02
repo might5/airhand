@@ -91,6 +91,10 @@ struct OrbToolbar: View {
         min(barMax, max(0, geo.size.width - margin * 2))
     }
 
+    /// 窄屏（和 Web 端 `@container addr (max-width: 460px)` 同一个阈值）：窄了先藏码率、直连/中转、
+    /// 分辨率、编码格式这些次要项，只留 fps 与延迟，宁可滑动也不许把状态条顶出屏幕
+    private func isNarrow(_ width: CGFloat) -> Bool { width < 460 }
+
     /// 二级面板宽度：跟状态条同宽更好看，屏太窄就跟着收到 `barWidth` 以内
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
         min(420, barWidth(geo))
@@ -127,10 +131,17 @@ struct OrbToolbar: View {
                     .truncationMode(.middle)
                     // 设备名最多占状态条的一半：不给上限时它以 layoutPriority 把整行吃光，
                     // 后面那块可横滑的统计会被压成 0 宽，fps / 延迟整块看不见（Web 端同一处已修）
-                    // 状态条不再放安全码 / 帧率 / 码率 / 延时 / 直连 / 编码这些控制码，整条宽度都给设备名
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧；整条仍封顶
+                    .frame(maxWidth: max(72, width * 0.46), alignment: .leading)
                     .layoutPriority(1)
                     .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+
+                // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 9) { info(narrow: isNarrow(width)) }
+                        .padding(.horizontal, 1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { expanded.toggle() }
@@ -166,6 +177,39 @@ struct OrbToolbar: View {
         // 一行时圆角 = 高度一半（胶囊）；两行时收成圆角矩形，还是同一块玻璃
         .frame(width: width)
         .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous)) }
+    }
+
+    /// 状态条上的物理条件：帧率、码率、延迟、直连/中转、分辨率、编码格式。
+    /// 不显示控制码（安全码 / 六位数字码）—— 只把这一项去掉，别的照旧。
+    @ViewBuilder
+    private func info(narrow: Bool) -> some View {
+        if let st = session.stats {
+            infoText(Text("\(Int(st.fps.rounded())) fps"))
+            if !narrow {
+                infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"))
+            }
+            if let r = st.rttMs {
+                infoText(Text("\(Int(r.rounded())) ms"))
+            }
+            if !narrow {
+                infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")))
+                if st.width > 0, st.height > 0 {
+                    infoText(Text("\(st.width)×\(st.height)"))
+                }
+            }
+        }
+        if !narrow {
+            infoText(Text(session.quality.codec.label))
+        }
+    }
+
+    /// 信息小字统一这一套字号 / 颜色 / 阴影（玻璃上不投影会糊进画面）
+    private func infoText(_ t: Text) -> some View {
+        t.font(.system(size: 12, weight: .medium).monospacedDigit())
+            .foregroundStyle(inkSub)
+            .lineLimit(1)
+            .fixedSize()
+            .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
     }
 
     private var stateColor: Color {

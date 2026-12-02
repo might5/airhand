@@ -253,7 +253,8 @@ fun DeviceThumb(os: String?, size: Dp = 44.dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** dock 上那道脉波：一条平线 + 小起伏 + 尖峰 + 深谷 + 回落，品牌三色渐变描边 */
+/** dock 上那道脉波：一条平线 + 小起伏 + 尖峰 + 深谷 + 回落。
+ *  纯装饰，跟着旁边的标语用文字色（Home.text2），不再走品牌三色渐变 */
 @Composable
 fun PulseMark(width: Dp = 22.dp, height: Dp = 14.dp, modifier: Modifier = Modifier) {
     Canvas(modifier.size(width, height)) {
@@ -270,7 +271,7 @@ fun PulseMark(width: Dp = 22.dp, height: Dp = 14.dp, modifier: Modifier = Modifi
         }
         drawPath(
             path = path,
-            brush = Home.focusLine,
+            color = Home.text2,
             style = Stroke(width = max(1.4f, h * 0.12f), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
@@ -371,8 +372,9 @@ fun CodeInput(
                                 .weight(1f)
                                 .height(56.dp)
                                 .clip(shape)
+                                // 焦点格只在描边上做文章（2dp 品牌色描边），格子里不铺填充：
+                                // 以前这里叠了一层 Home.focusWell，整格发蓝，看着像被选中的按钮
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
-                                .then(if (active) Modifier.background(Home.focusWell) else Modifier)
                                 .border(stroke, shape),
                             contentAlignment = Alignment.Center,
                         ) {
