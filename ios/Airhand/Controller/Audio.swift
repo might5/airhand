@@ -167,7 +167,11 @@ final class AudioIO {
             try s.setCategory(.playback, mode: .default, options: [])
         }
         try? s.setPreferredSampleRate(48000)
-        try? s.setPreferredIOBufferDuration(0.005)
+        // IO 缓冲别再压到 5ms：5ms 在 iPhone 上等于音频硬件每秒被唤醒 200 次、整段会话都停在
+        // 低延迟供电状态，远程画面挂着不动手机也一直发热。12ms 仍在低延迟档（音乐类 App 的
+        // 常规值），多出的几毫秒由 avsync 以音频时钟为准吸收（`updateLatency` 会跟着变大），
+        // 画面不会因此拉开音画不同步
+        try? s.setPreferredIOBufferDuration(0.012)
         try s.setActive(true)
         if mic {
             try? engine.inputNode.setVoiceProcessingEnabled(true)
