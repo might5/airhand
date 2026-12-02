@@ -31,7 +31,8 @@ object Brand {
  * 深蓝灰底、实色卡片 + 1px 细描边、配色收敛为中性灰白（品牌紫青只留在应用标志上）、中性白金属主按钮。
  */
 object Home {
-    val bg = Color(0xFF171B26)
+    /** 定稿截图取的纯色底 #1C1C1C（不带渐变、不带光晕，三端统一） */
+    val bg = Color(0xFF1C1C1C)
     val card = Color(0xFF252A36)
     val heroTop = Color(0xFF2C3140)
     val heroBottom = Color(0xFF202431)
@@ -64,6 +65,37 @@ object Home {
     val itemBrush = Brush.linearGradient(listOf(softer, Color(0x05FFFFFF)))
     /** 顶部那道极淡的中性白光（桌面端 .newtab 的径向光，这里用纵向渐近似） */
     val topGlow = Brush.verticalGradient(listOf(Color(0x0BFFFFFF), Color(0x00FFFFFF)))
+
+    // ── 品牌三色：#7B5CFF → #4C7DFF → #12D3EE，与 iOS / 桌面端共用同一道渐变 ──
+    val brandPurple = Color(0xFF7B5CFF)
+    val brandBlue = Color(0xFF4C7DFF)
+    val brandCyan = Color(0xFF12D3EE)
+    /** 控制码焦点格的描边（左上紫 → 右下青） */
+    val focusLine = Brush.linearGradient(listOf(brandPurple, brandBlue, brandCyan))
+    /** 焦点格的淡渐变底（叠在 well 上，框亮但字仍压得住） */
+    val focusWell = Brush.linearGradient(
+        listOf(brandPurple.copy(alpha = 0.30f), brandBlue.copy(alpha = 0.16f), brandCyan.copy(alpha = 0.10f)),
+    )
+
+    // ── 设备缩略图的「屏幕上那张壁纸」：每个系统挑最眼熟的一张 ──
+    /** macOS：紫罗兰 → 品红 */
+    val wallpaperMac = Brush.linearGradient(listOf(Color(0xFF2B1D5E), Color(0xFF6C4BD8), Color(0xFFC387FF)))
+    /** Windows 11：深蓝底 + 中央蓝色 bloom */
+    val wallpaperWindows = Brush.linearGradient(listOf(Color(0xFF0A2148), Color(0xFF1467D8), Color(0xFF51B4FF)))
+    /** Linux（Ubuntu）：茄紫 → 橙 */
+    val wallpaperLinux = Brush.linearGradient(listOf(Color(0xFF2A0A16), Color(0xFFA6361F), Color(0xFFF0863A)))
+    /** iOS：紫 → 蓝青 */
+    val wallpaperIOS = Brush.linearGradient(listOf(Color(0xFF2A1B5C), Color(0xFF8B5CF6), Color(0xFF5AC8FA)))
+    /** Android：Material You 的青绿 */
+    val wallpaperAndroid = Brush.linearGradient(listOf(Color(0xFF0E2A2A), Color(0xFF2C8C7A), Color(0xFFA7E8C8)))
+    /** 系统不明：中性灰蓝，不假装是某个系统 */
+    val wallpaperGeneric = Brush.linearGradient(listOf(Color(0xFF2C3140), Color(0xFF555F75)))
+    /** 机身中框（手机 / 笔记本盖 / 显示器盖） */
+    val bezelPhoneIOS = Color(0xFF101218)
+    val bezelPhoneAndroid = Color(0xFF14161C)
+    val bezelLaptop = Color(0xFF191C23)
+    val bezelMonitor = Color(0xFF16191F)
+    val laptopBase = Brush.verticalGradient(listOf(Color(0xFF515A6B), Color(0xFF2B303B)))
 }
 
 private val Dark = darkColorScheme(

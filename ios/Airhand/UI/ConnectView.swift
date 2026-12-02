@@ -21,16 +21,18 @@ struct ConnectView: View {
                     if let s = app.session, s.phase == .live, !app.showingSession {
                         liveCard(s)
                     }
-                    codeCard
+                    codeSection
                     devices
                 }
                 .padding(.horizontal, 20)
-                .padding(.bottom, 32)
+                .padding(.bottom, 84)    // 给底部液态玻璃 dock 留出位置（装饰胶囊约 40pt + 4pt 底距 + 余量）
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .background(background)
+            // dock 浮在内容之上（不是 safeAreaInset）：滚动时玻璃底下的内容会跟着动，才是 dock 的观感
+            .overlay(alignment: .bottom) { dock }
             .toolbar(.hidden, for: .navigationBar)
         }
         .alert(L.t("rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -47,22 +49,19 @@ struct ConnectView: View {
         } message: { d in
             Text(L.t("device_delete_text", d.title))
         }
+
     }
 
-    /// 和桌面端 .app 同一套底色：深蓝灰 #171b26 打底，顶部一道极淡的中性白光，不带彩色
+    /// 和桌面端同一套底色：定稿截图取的纯色 #1C1C1C，不带渐变也不带光晕
     private var background: some View {
-        ZStack(alignment: .top) {
-            Home.bg.ignoresSafeArea()
-            RadialGradient(colors: [Color.white.opacity(0.04), .clear],
-                           center: UnitPoint(x: 0.5, y: -0.02), startRadius: 0, endRadius: 420)
-                .ignoresSafeArea()
-        }
+        Home.bg.ignoresSafeArea()
     }
 
     private var header: some View {
         HStack(alignment: .center) {
             HStack(spacing: 10) {
-                Image("Logo").resizable().frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                // 左上角就是 App 自己的图标（真实资源），不再自绘一套
+                AppMark(size: 34)
                 Text("Airhand").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Home.text)
             }
             Spacer()
@@ -70,11 +69,13 @@ struct ConnectView: View {
                 ServerPill(app: app)
                 Button { app.showSettings = true } label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(Home.text)
-                        .frame(width: 34, height: 34)
+                        // 和状态胶囊同高：iOS 标准栏按钮的 40pt 视觉框，比原来 34/15 明显大一圈
+                        .frame(width: 40, height: 40)
                         // 和工具栏、状态胶囊同一套液态玻璃，不再是纯色圆底
                         .background { GlassSurface(Circle()) }
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L.t("tab_settings"))
@@ -114,13 +115,21 @@ struct ConnectView: View {
 
     private var connecting: Bool { app.connectingCode != nil && app.connectingCode == Code.parse(digits) }
 
+    /// 标题在卡片外、左对齐；卡片里只留 6 个格子和下面的粘贴 / 连接
+    private var codeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L.t("connect_title")).font(.title3.weight(.bold)).foregroundStyle(Home.text)
+                Text(L.t("connect_hint")).font(.caption).foregroundStyle(Home.text3)
+            }
+            .padding(.leading, 4)
+            codeCard
+        }
+    }
+
     private var codeCard: some View {
-        Card(padding: 20, fill: Home.card, line: Home.edge) {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L.t("connect_title")).font(.title3.weight(.bold)).foregroundStyle(Home.text)
-                    Text(L.t("connect_hint")).font(.subheadline).foregroundStyle(Home.text2)
-                }
+        Card(padding: 18, fill: Home.card, line: Home.edge) {
+            VStack(alignment: .leading, spacing: 14) {
                 CodeBoxes(digits: digits, focused: focused, error: app.connectError != nil)
                     .contentShape(Rectangle())
                     .onTapGesture { focused = true }
@@ -210,10 +219,72 @@ struct ConnectView: View {
         }
     }
 
+    // ── 底部 dock（纯装饰）──
+
+    /// iOS 底部液态玻璃 dock：一颗悬浮的胶囊，只做装饰，不承担任何导航或切换作用。
+    /// 和悬浮球、菜单卡片用的是同一套玻璃（`OrbGlassSurface` + `OrbGlass.clearVariant`），
+    /// 所以它在深色底上是一块会透出内容的玻璃，而不是一块实心色板。
+    /// 内容只有一行：心电图（脉波）图标 + 一句标语。
+    private var dock: some View {
+        HStack(spacing: 8) {
+            PulseLine()
+                .stroke(
+                    LinearGradient(colors: [Home.brand1, Home.brand2, Home.brand3],
+                                   startPoint: .leading, endPoint: .trailing),
+                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 22, height: 14)
+            Text(L.t("home_tagline"))
+                .font(.system(size: 12.5, weight: .medium))
+                .kerning(0.3)
+                .foregroundStyle(Home.text2)
+                .fixedSize()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background { OrbGlassSurface(shape: Capsule(), dim: OrbGlass.cardDim) }
+        // 玻璃上下沿各一道细高光：液态玻璃靠边缘折光立住，纯 blur 看着像一块塑料
+        .overlay {
+            Capsule().strokeBorder(
+                LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.14)],
+                               startPoint: .top, endPoint: .bottom),
+                lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+        .padding(.bottom, 4)
+        .allowsHitTesting(false)     // 纯装饰：不拦滚动和点击
+        .accessibilityHidden(true)
+    }
+
     private func delete(_ d: SavedDevice) {
         if app.session?.code == d.code { app.closeSession() }
         app.devices.remove(d.code)
         app.show(L.t("device_deleted", d.title), action: L.t("undo")) { app.devices.restore(d) }
+    }
+}
+
+/// 参考稿风格的心电图（脉波）线：一线平走、两道小起伏、中间一记尖峰加回落，纯装饰。
+/// 只画线，颜色/线宽由调用方的 `stroke` 决定。
+struct PulseLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 22, sy = rect.height / 14
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.midY + (y - 7) * sy)
+        }
+        var path = Path()
+        path.move(to: p(0, 7))
+        path.addLine(to: p(3.2, 7))
+        path.addLine(to: p(5.0, 4.6))
+        path.addLine(to: p(6.8, 7))
+        path.addLine(to: p(9.2, 7))
+        path.addLine(to: p(10.9, 0.8))
+        path.addLine(to: p(12.6, 13.2))
+        path.addLine(to: p(14.3, 7))
+        path.addLine(to: p(16.8, 7))
+        path.addLine(to: p(18.3, 5.1))
+        path.addLine(to: p(19.8, 7))
+        path.addLine(to: p(22, 7))
+        return path
     }
 }
 
@@ -231,18 +302,32 @@ struct CodeBoxes: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Home.well)
+                    // 焦点格：一层很淡的品牌色（紫→青），和左上角图标同一套色，替掉原来的沙金
+                    if active {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Home.focusWell)
+                    }
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(error ? Home.bad.opacity(0.8) : (active ? Home.accent : Home.edge), lineWidth: active || error ? 2 : 1)
+                        .strokeBorder(boxLine(active: active), lineWidth: active || error ? 2 : 1)
                     Text(ch).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Home.text)
                     if active && ch.isEmpty {
-                        RoundedRectangle(cornerRadius: 1).fill(Home.accent).frame(width: 2, height: 24)
+                        // 光标也用同一道渐变，聚焦的这一格从框到光标是一整套颜色
+                        RoundedRectangle(cornerRadius: 1).fill(Home.focusLine).frame(width: 2, height: 24)
                             .modifier(Blink())
                     }
                 }
                 .frame(height: 58)
+                .shadow(color: active ? Home.focusGlow.opacity(0.45) : .clear, radius: 10)
                 if i == 2 { Spacer().frame(width: 6) }
             }
         }
+    }
+
+    /// 描边：出错优先红，其次是焦点格的品牌渐变，其余保持中性描边
+    private func boxLine(active: Bool) -> AnyShapeStyle {
+        if error { return AnyShapeStyle(Home.bad.opacity(0.8)) }
+        if active { return AnyShapeStyle(Home.focusLine) }
+        return AnyShapeStyle(Home.edge)
     }
 }
 
@@ -282,26 +367,50 @@ struct DeviceRow: View {
 
     private var connecting: Bool { app.connectingCode == device.code }
 
+    /// 会话正在跑：这台设备此刻确定在线
+    private var live: Bool { session?.phase == .live }
+
+    /// 第二行的状态词。没探测能力时只报"上次连接"，不假装在线
+    private var statusText: String? {
+        if live { return L.t("device_online") }
+        return nil
+    }
+
+    private var statusColor: Color {
+        if live { return Home.good }
+        if waiting || connecting { return Home.warn }
+        return Home.text3
+    }
+
+    private var detail: String {
+        var parts: [String] = []
+        if let s = statusText { parts.append(s) }
+        if !device.hostOs.isEmpty { parts.append(device.hostOs) }
+        if device.lastConnected > 0 { parts.append(relativeTime(device.lastConnected)) }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         Button {
             if waiting { return }
             app.connect(code: device.code)
         } label: {
-            HStack(spacing: 14) {
-                DeviceIcon(os: device.os, solid: Home.avatarFill, lineColor: Home.edge2, iconTint: Home.text)
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 13) {
+                DeviceThumb(os: device.os, size: 46)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(device.title).font(.headline).foregroundStyle(Home.text).lineLimit(1)
                     if waiting {
-                        Text(L.t("device_waiting")).font(.caption).foregroundStyle(Home.warn)
+                        Text(L.t("device_waiting")).font(.caption).foregroundStyle(Home.warn).lineLimit(1)
                     } else {
-                        Text([Code.format(device.code), device.hostOs, relativeTime(device.lastConnected)]
-                            .filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.caption).foregroundStyle(Home.text2).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Circle().fill(statusColor).frame(width: 6, height: 6)
+                            Text(detail).font(.caption).foregroundStyle(Home.text2).lineLimit(1)
+                        }
                     }
                 }
                 Spacer(minLength: 8)
                 if connecting {
-                    ProgressView().tint(Home.accent)
+                    ProgressView().tint(Home.brand2)
                 } else if waiting {
                     Button(L.t("cancel")) { app.closeSession() }.buttonStyle(SecondaryButtonStyle(tint: Home.text2, fill: Home.soft, line: Home.edge))
                 } else {

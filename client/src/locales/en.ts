@@ -79,6 +79,7 @@ const en: Record<MsgKey, Msg> = {
   "connect.pairingHint": "The 6-digit pairing code shown on the remote device (in the tray menu on a computer, under Share screen in Airhand on a phone). Once paired, it remembers this computer",
   "connect.customQuality": "Custom quality",
 
+  "home.tagline": "Remote desktop, within reach",
   "devices.title": "My devices",
   "devices.hint": "Computers you connect to are saved here. Click one to connect",
   "devices.hintWeb": "Can't save on the server: kept in this page only and cleared when it reloads",

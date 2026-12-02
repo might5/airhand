@@ -1,5 +1,7 @@
 package app.airhand.android.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +48,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,7 +71,9 @@ import app.airhand.android.R
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.ServerState
 import app.airhand.android.ui.theme.Brand
+import app.airhand.android.ui.theme.Home
 import app.airhand.android.ui.theme.Mono
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** 应用标志：渐变圆角方块 + 光标 */
@@ -98,6 +110,169 @@ fun OsAvatar(os: String?, size: Dp = 44.dp, tint: Color = MaterialTheme.colorSch
         contentAlignment = Alignment.Center,
     ) {
         Icon(osIcon(os), null, tint = tint, modifier = Modifier.size(size * 0.52f))
+    }
+}
+
+/**
+ * 设备缩略图：机身 + 该系统的标志性壁纸，与 iOS `DeviceThumb` / 桌面端 `.device-thumb` 同一套画法。
+ *
+ * 缩到 40dp 也认得出是手机还是笔记本：手机画中框和灵动岛 / 打孔，笔记本画屏幕盖加一条底座，
+ * 台式机画显示器加支架。系统不明时只画一块中性灰蓝屏，不假装是某个系统。
+ */
+@Composable
+fun DeviceThumb(os: String?, size: Dp = 44.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(size)) {
+        val s = this.size.minDimension
+        val cx = this.size.width / 2f
+        val cy = this.size.height / 2f
+
+        fun screen(l: Float, t: Float, w: Float, h: Float, r: Float, brush: Brush) {
+            drawRoundRect(
+                brush = brush,
+                topLeft = Offset(l, t),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(r, r),
+            )
+        }
+
+        fun bezel(l: Float, t: Float, w: Float, h: Float, r: Float, fill: Color) {
+            drawRoundRect(
+                color = fill,
+                topLeft = Offset(l, t),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(r, r),
+            )
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.16f),
+                topLeft = Offset(l, t),
+                size = Size(w, h),
+                cornerRadius = CornerRadius(r, r),
+                style = Stroke(width = max(1f, s * 0.014f)),
+            )
+        }
+
+        fun phone(wallpaper: Brush, bezelColor: Color, island: Boolean) {
+            val w = s * 0.46f
+            val h = s * 0.90f
+            val r = s * 0.135f
+            val l = cx - w / 2f
+            val t = cy - h / 2f
+            bezel(l, t, w, h, r, bezelColor)
+            val inset = s * 0.075f
+            screen(
+                l + inset / 2f, t + inset / 2f,
+                w - inset, h - inset,
+                r - s * 0.024f, wallpaper,
+            )
+            if (island) {
+                val iw = w * 0.46f
+                val ih = max(1.6f, s * 0.048f)
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.9f),
+                    topLeft = Offset(cx - iw / 2f, t + s * 0.10f - ih / 2f),
+                    size = Size(iw, ih),
+                    cornerRadius = CornerRadius(ih / 2f, ih / 2f),
+                )
+            } else {
+                val d = s * 0.055f
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.85f),
+                    radius = d / 2f,
+                    center = Offset(cx, t + s * 0.085f),
+                )
+            }
+        }
+
+        fun monitor(wallpaper: Brush, stand: Boolean) {
+            val w = s * 0.84f
+            val h = s * 0.54f
+            val r = s * 0.05f
+            var top = cy - h / 2f
+            if (stand) top -= s * 0.075f
+            val l = cx - w / 2f
+            bezel(l, top, w, h, r, Home.bezelMonitor)
+            screen(
+                l + s * 0.035f, top + s * 0.045f,
+                w - s * 0.07f, h - s * 0.09f,
+                r * 0.45f, wallpaper,
+            )
+            if (stand) {
+                drawRect(
+                    color = Color(0xFF2A2F3A),
+                    topLeft = Offset(cx - s * 0.045f, top + h),
+                    size = Size(s * 0.09f, s * 0.10f),
+                )
+                val bw = s * 0.36f
+                val bh = s * 0.055f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(listOf(Color(0xFF3B424F), Color(0xFF22262F))),
+                    topLeft = Offset(cx - bw / 2f, top + h + s * 0.10f),
+                    size = Size(bw, bh),
+                    cornerRadius = CornerRadius(s * 0.025f, s * 0.025f),
+                )
+            }
+        }
+
+        when (OsKind.of(os)) {
+            OsKind.IOS -> phone(Home.wallpaperIOS, Home.bezelPhoneIOS, island = true)
+            OsKind.ANDROID -> phone(Home.wallpaperAndroid, Home.bezelPhoneAndroid, island = false)
+            OsKind.MAC -> {
+                val w = s * 0.84f
+                val h = s * 0.56f
+                val r = s * 0.055f
+                val l = cx - w / 2f
+                val top = cy - h / 2f - s * 0.055f
+                bezel(l, top, w, h, r, Home.bezelLaptop)
+                screen(
+                    l + s * 0.035f, top + s * 0.035f,
+                    w - s * 0.07f, h - s * 0.07f,
+                    r * 0.5f, Home.wallpaperMac,
+                )
+                val bw = s * 0.98f
+                val bh = s * 0.075f
+                val bt = top + h + s * 0.035f
+                drawRoundRect(
+                    brush = Home.laptopBase,
+                    topLeft = Offset(cx - bw / 2f, bt),
+                    size = Size(bw, bh),
+                    cornerRadius = CornerRadius(s * 0.03f, s * 0.03f),
+                )
+                val nw = s * 0.16f
+                val nh = max(1f, s * 0.018f)
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.35f),
+                    topLeft = Offset(cx - nw / 2f, bt + nh / 2f),
+                    size = Size(nw, nh),
+                    cornerRadius = CornerRadius(nh / 2f, nh / 2f),
+                )
+            }
+            OsKind.WINDOWS -> monitor(Home.wallpaperWindows, stand = true)
+            OsKind.LINUX -> monitor(Home.wallpaperLinux, stand = true)
+            OsKind.UNKNOWN -> monitor(Home.wallpaperGeneric, stand = false)
+        }
+    }
+}
+
+/** dock 上那道脉波：一条平线 + 小起伏 + 尖峰 + 深谷 + 回落，品牌三色渐变描边 */
+@Composable
+fun PulseMark(width: Dp = 22.dp, height: Dp = 14.dp, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(width, height)) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(0f, h * 0.55f)
+            lineTo(w * 0.18f, h * 0.55f)
+            lineTo(w * 0.30f, h * 0.20f)
+            lineTo(w * 0.44f, h * 0.92f)
+            lineTo(w * 0.58f, h * 0.40f)
+            lineTo(w * 0.70f, h * 0.55f)
+            lineTo(w, h * 0.55f)
+        }
+        drawPath(
+            path = path,
+            brush = Home.focusLine,
+            style = Stroke(width = max(1.4f, h * 0.12f), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
@@ -184,18 +359,21 @@ fun CodeInput(
                         if (i == 3) Spacer(Modifier.width(6.dp))
                         val c = value.getOrNull(i)
                         val active = i == value.length && enabled
-                        val border = when {
-                            isError -> MaterialTheme.colorScheme.error
-                            active -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.outlineVariant
+                        val shape = RoundedCornerShape(12.dp)
+                        // 焦点格走品牌三色渐变（描边 + 淡渐变底），和 iOS / 桌面端同一道渐变
+                        val stroke = when {
+                            isError -> BorderStroke(2.dp, SolidColor(MaterialTheme.colorScheme.error))
+                            active -> BorderStroke(2.dp, Home.focusLine)
+                            else -> BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
                         }
                         Box(
                             Modifier
                                 .weight(1f)
                                 .height(56.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(shape)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
-                                .border(if (active || isError) 2.dp else 1.dp, border, RoundedCornerShape(12.dp)),
+                                .then(if (active) Modifier.background(Home.focusWell) else Modifier)
+                                .border(stroke, shape),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

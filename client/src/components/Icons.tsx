@@ -1,4 +1,5 @@
 // 内联线性图标（24×24，currentColor），不依赖任何图标库
+import { useId } from "react";
 import type { SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
@@ -372,3 +373,121 @@ export const IconWinRestore = () =>
     </>,
   );
 export const IconWinClose = () => win(<path d="M.5.5l9 9M9.5.5l-9 9" />);
+
+/**
+ * “我的设备”左侧的缩略图：不画真实截图，画那台机器的「机身 + 系统标志性壁纸」。
+ * 与 iOS `DeviceThumb` 同一套比例：手机有中框 + 灵动岛（iOS）/ 打孔（Android），
+ * Mac 是带底座的笔记本，Windows / Linux 是带支架的显示器，系统不明给中性灰蓝。
+ * 坐标按 100×100 设计，再用 size 等比缩放，所以列表里左右仍然对齐。
+ */
+export function DeviceThumb({ os, size = 44 }: { os: string; size?: number }) {
+  const uid = useId().replace(/:/g, "");
+  const s = (os || "").toLowerCase();
+  const kind = /ios|ipad|iphone/.test(s)
+    ? "ios"
+    : /android/.test(s)
+      ? "android"
+      : /mac|darwin|os ?x|apple/.test(s)
+        ? "mac"
+        : /win/.test(s)
+          ? "win"
+          : /linux|ubuntu|debian|fedora|centos|arch|unix|bsd|chrome ?os/.test(s)
+            ? "linux"
+            : "unknown";
+  // 每个系统的标志性壁纸：macOS 紫、Windows 11 蓝、Ubuntu 茄紫橙、iOS 紫青、Android 青绿、未知灰蓝
+  const paper: Record<string, string[]> = {
+    mac: ["#2B1D5E", "#6C4BD8", "#C387FF"],
+    win: ["#0A2148", "#1467D8", "#51B4FF"],
+    linux: ["#2A0A16", "#A6361F", "#F0863A"],
+    ios: ["#2A1B5C", "#8B5CF6", "#5AC8FA"],
+    android: ["#0E2A2A", "#2C8C7A", "#A7E8C8"],
+    unknown: ["#2C3140", "#555F75", "#555F75"],
+  };
+  const [c1, c2, c3] = paper[kind];
+  const gid = `dt-${uid}`;
+  const sid = `dt-scr-${uid}`;
+
+  // 屏幕：壁纸 + 左上角一道高光（缩到这么小也像一块亮着的屏）
+  const screen = (x: number, y: number, w: number, h: number, r: number) => (
+    <g>
+      <rect x={x} y={y} width={w} height={h} rx={r} fill={`url(#${gid})`} />
+      <rect x={x} y={y} width={w} height={h} rx={r} fill={`url(#${sid})`} />
+    </g>
+  );
+
+  let body: React.ReactNode;
+  if (kind === "ios" || kind === "android") {
+    const w = 46, h = 90, r = 13.5;
+    const x = (100 - w) / 2, y = (100 - h) / 2;
+    body = (
+      <g>
+        <rect
+          x={x} y={y} width={w} height={h} rx={r}
+          fill={kind === "ios" ? "#101218" : "#14161C"}
+          stroke="rgba(255,255,255,0.16)" strokeWidth={0.7}
+        />
+        {screen(x + 3.75, y + 3.75, w - 7.5, h - 7.5, r - 2.4)}
+        {kind === "ios" ? (
+          <rect x={50 - w * 0.23} y={y + 12.6} width={w * 0.46} height={4.8} rx={2.4} fill="rgba(0,0,0,0.9)" />
+        ) : (
+          <circle cx={50} cy={y + 11} r={2.75} fill="rgba(0,0,0,0.85)" />
+        )}
+      </g>
+    );
+  } else if (kind === "mac") {
+    const w = 84, h = 56, r = 5.5, bw = 98, bh = 7.5;
+    const top = 50 - (h + 3.5 + bh) / 2, left = (100 - w) / 2, bleft = (100 - bw) / 2;
+    body = (
+      <g>
+        <rect x={left} y={top} width={w} height={h} rx={r} fill="#191C23" stroke="rgba(255,255,255,0.16)" strokeWidth={0.7} />
+        {screen(left + 3.5, top + 3.5, w - 7, h - 7, r * 0.5)}
+        {/* 底座：比屏幕盖宽一点 */}
+        <linearGradient id={`${gid}-base`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#515A6B" />
+          <stop offset="1" stopColor="#2B303B" />
+        </linearGradient>
+        <rect x={bleft} y={top + h + 3.5} width={bw} height={bh} rx={3} fill={`url(#${gid}-base)`} />
+        <rect x={50 - 8} y={top + h + 4.4} width={16} height={1.8} rx={0.9} fill="rgba(0,0,0,0.35)" />
+      </g>
+    );
+  } else {
+    // Windows / Linux 显示器；系统不明时不给支架（不假装是某个系统）
+    const stand = kind !== "unknown";
+    const w = 84, h = 54, r = 5, sw = 9, sh = 10, fw = 36, fh = 5.5;
+    const total = stand ? h + sh + fh : h;
+    const top = 50 - total / 2, left = (100 - w) / 2, footLeft = (100 - fw) / 2;
+    body = (
+      <g>
+        <rect x={left} y={top} width={w} height={h} rx={r} fill="#16191F" stroke="rgba(255,255,255,0.16)" strokeWidth={0.7} />
+        {screen(left + 3.5, top + 4.5, w - 7, h - 9, r * 0.45)}
+        {stand && (
+          <>
+            <rect x={50 - sw / 2} y={top + h} width={sw} height={sh} fill="#2A2F3A" />
+            <linearGradient id={`${gid}-foot`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="#3B424F" />
+              <stop offset="1" stopColor="#22262F" />
+            </linearGradient>
+            <rect x={footLeft} y={top + h + sh} width={fw} height={fh} rx={2.5} fill={`url(#${gid}-foot)`} />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" fill="none" aria-hidden>
+      <defs>
+        <linearGradient id={gid} x1="0" y1="1" x2="1" y2="0">
+          <stop offset="0" stopColor={c1} />
+          <stop offset="0.55" stopColor={c2} />
+          <stop offset="1" stopColor={c3} />
+        </linearGradient>
+        <radialGradient id={sid} cx="0.26" cy="0.18" r="0.85">
+          <stop offset="0" stopColor="rgba(255,255,255,0.22)" />
+          <stop offset="1" stopColor="rgba(255,255,255,0)" />
+        </radialGradient>
+      </defs>
+      {body}
+    </svg>
+  );
+}

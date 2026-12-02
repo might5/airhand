@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 配色和图标的渐变一致（#7B5CFF → #4C7DFF → #12D3EE），深色界面，和 Android 版一样
 enum Theme {
@@ -10,8 +11,6 @@ enum Theme {
     static let warn = Color(hex: 0xF5B84A)
     static let bad = Color(hex: 0xFF5D6C)
     static let bg = Color(hex: 0x0B0D14)
-    /// 首页底色：和桌面端 styles.css 的 --bg 一致（#171b26，深蓝灰）
-    static let homeBg = Color(hex: 0x171B26)
     static let card = Color(hex: 0x151925)
     static let cardHi = Color(hex: 0x1D2231)
     static let stroke = Color.white.opacity(0.07)
@@ -27,6 +26,53 @@ extension Color {
     init(hex: UInt32, alpha: Double = 1) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
                   blue: Double(hex & 0xff) / 255, opacity: alpha)
+    }
+}
+
+// ───────────────────────────── App 图标 ─────────────────────────────
+
+/// 取 App 的真实图标（Assets 里的 `AppIcon`），不再自己另画一个。
+///
+/// app icon 不参与 `Image("...")` 的图片命名空间，所以按系统自己给的名字依次找：
+/// 先试 `AppIcon`（Xcode 15 之后 asset 里的单尺寸图标可以按名字取到），
+/// 取不到再从 Bundle 的 `CFBundleIcons → CFBundlePrimaryIcon → CFBundleIconFiles` 里取最后一个名字。
+/// 两者都没有（预览、单元测试这类没有宿主 App 的环境）才退回 `Logo` 图，保证不会画出空白。
+enum AppIconAsset {
+    static let image: UIImage? = {
+        if let img = UIImage(named: "AppIcon") { return img }
+        let info = Bundle.main.infoDictionary ?? [:]
+        for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+            guard let icons = info[key] as? [String: Any],
+                  let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+                  let files = primary["CFBundleIconFiles"] as? [String],
+                  let name = files.last,
+                  let img = UIImage(named: name) else { continue }
+            return img
+        }
+        return nil
+    }()
+}
+
+/// 首页左上角的 App 图标：真实图标资源 + iOS 图标的圆角比例（22.37%），
+/// 描一道极细的白色边，压在深色背景上有边缘但不显脏
+struct AppMark: View {
+    var size: CGFloat = 34
+
+    private var radius: CGFloat { size * 0.2237 }
+
+    var body: some View {
+        Group {
+            if let icon = AppIconAsset.image {
+                Image(uiImage: icon).resizable().interpolation(.high)
+            } else {
+                Image("Logo").resizable()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+        }
     }
 }
 
@@ -309,6 +355,125 @@ struct DeviceIcon: View {
     }
 }
 
+/// “我的设备”左侧的缩略图：不画真实截屏，按参考稿的写法画那台机器的「机身 + 系统标志性壁纸」。
+///
+/// 手机是会被认出来的那种机身——iOS 有灵动岛、Android 有打孔，边框是一圈深色中框；
+/// 电脑是机身形状本身：Mac 是带底座的笔记本，Windows / Linux 是带支架的显示器；
+/// 屏幕里填的是那个系统最眼熟的一张壁纸（macOS 紫罗兰、Windows 11 蓝 bloom、Ubuntu 茄紫橙、
+/// iOS 紫青、Material You 青绿）。系统不明时不假装是某个系统，只给中性灰蓝。
+/// 全部按 `size` 等比缩放，列表里左右仍然对齐。
+struct DeviceThumb: View {
+    let os: OsKind
+    var size: CGFloat = 46
+
+    var body: some View {
+        ZStack {
+            switch os {
+            case .ios:
+                phone(wallpaper: Home.wallpaperIOS, island: true, bezel: Color(hex: 0x101218))
+            case .android:
+                phone(wallpaper: Home.wallpaperAndroid, island: false, bezel: Color(hex: 0x14161C))
+            case .mac:
+                laptop
+            case .windows:
+                monitor(wallpaper: Home.wallpaperWindows)
+            case .linux:
+                monitor(wallpaper: Home.wallpaperLinux)
+            case .unknown:
+                monitor(wallpaper: Home.wallpaperGeneric, stand: false)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    // ── 手机：中框 + 屏幕 + 顶部特征（灵动岛 / 打孔） ──
+
+    private func phone(wallpaper: LinearGradient, island: Bool, bezel: Color) -> some View {
+        let w = size * 0.46, h = size * 0.90, r = size * 0.135
+        return ZStack {
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .fill(bezel)
+                .overlay { RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }
+            screen(wallpaper: wallpaper, width: w - size * 0.075, height: h - size * 0.075, radius: r - size * 0.024)
+            if island {
+                Capsule().fill(Color.black.opacity(0.9))
+                    .frame(width: w * 0.46, height: max(1.6, size * 0.048))
+                    .offset(y: -h / 2 + size * 0.10)
+            } else {
+                Circle().fill(Color.black.opacity(0.85))
+                    .frame(width: size * 0.055, height: size * 0.055)
+                    .offset(y: -h / 2 + size * 0.085)
+            }
+        }
+        .frame(width: w, height: h)
+        .shadow(color: .black.opacity(0.45), radius: size * 0.07, y: size * 0.02)
+    }
+
+    // ── Mac：屏幕盖 + 一条更宽的底座 ──
+
+    private var laptop: some View {
+        let w = size * 0.84, h = size * 0.56, r = size * 0.055
+        return VStack(spacing: size * 0.035) {
+            ZStack {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(Color(hex: 0x191C23))
+                    .overlay { RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }
+                screen(wallpaper: Home.wallpaperMac, width: w - size * 0.07, height: h - size * 0.07, radius: r * 0.5)
+            }
+            .frame(width: w, height: h)
+            // 底座：比屏幕盖宽一点，弧形下沿就是笔记本那一面
+            RoundedRectangle(cornerRadius: size * 0.03, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: 0x515A6B), Color(hex: 0x2B303B)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: size * 0.98, height: size * 0.075)
+                .overlay(alignment: .top) {
+                    Capsule().fill(Color.black.opacity(0.35)).frame(width: size * 0.16, height: max(1, size * 0.018))
+                }
+        }
+        .shadow(color: .black.opacity(0.45), radius: size * 0.06, y: size * 0.02)
+    }
+
+    // ── Windows / Linux：显示器 + 支架 + 脚 ──
+
+    private func monitor(wallpaper: LinearGradient, stand: Bool = true) -> some View {
+        let w = size * 0.84, h = size * 0.54, r = size * 0.05
+        return VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(Color(hex: 0x16191F))
+                    .overlay { RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6) }
+                screen(wallpaper: wallpaper, width: w - size * 0.07, height: h - size * 0.09, radius: r * 0.45)
+            }
+            .frame(width: w, height: h)
+            if stand {
+                Rectangle().fill(Color(hex: 0x2A2F3A)).frame(width: size * 0.09, height: size * 0.10)
+                RoundedRectangle(cornerRadius: size * 0.025, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: 0x3B424F), Color(hex: 0x22262F)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: size * 0.36, height: size * 0.055)
+            }
+        }
+        .shadow(color: .black.opacity(0.45), radius: size * 0.06, y: size * 0.02)
+    }
+
+    // ── 屏幕：壁纸 + 左上角一道高光，缩到这么小也像一块亮着的屏 ──
+
+    private func screen(wallpaper: LinearGradient, width: CGFloat, height: CGFloat, radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(wallpaper)
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(RadialGradient(colors: [Color.white.opacity(0.22), .clear],
+                                         center: UnitPoint(x: 0.26, y: 0.18), startRadius: 0, endRadius: width * 0.85))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.black.opacity(0.25), lineWidth: 0.5)
+            }
+            .frame(width: width, height: height)
+    }
+}
+
 /// 底部弹出的提示条（可以带一个操作）
 struct ToastView: View {
     let toast: AppModel.Toast
@@ -374,10 +539,8 @@ func relativeTime(_ t: Double) -> String {
 /// 首页正文只用这一套中性灰白，品牌紫青渐变只留在应用标志这类装饰处；
 /// 设置、共享本机等其它页面仍走 `Theme.*`，不受这套改动影响。
 enum Home {
-    // 底色：linear-gradient(180deg, #1c2233, #171b26 70%) + 中上部一道灰蓝光晕
-    static let bgTop = Color(hex: 0x1C2233)
-    static let bg = Color(hex: 0x171B26)
-    static let glow = Color(hex: 0x7A92C0)
+    // 底色：定稿截图取的纯色 #1C1C1C（不带渐变、不带光晕，三端统一）
+    static let bg = Color(hex: 0x1C1C1C)
 
     // 卡片：实色 #252a36 + 1px rgba(255,255,255,0.06) + 顶部 1px 高光 + 一层外投影
     static let card = Color(hex: 0x252A36)
@@ -394,8 +557,20 @@ enum Home {
     static let text2 = Color(hex: 0xA2A19C)
     static let text3 = Color(hex: 0x6B6A65)
 
-    // 唯一的彩色：沙色强调（--accent）加三个状态色
-    static let accent = Color(hex: 0xCBB896)
+    // 品牌色：直接取自 App 图标（紫 #7B5CFF → 蓝 #4C7DFF → 青 #12D3EE）。
+    // 只用在「当前这一步操作」的地方（控制码焦点格、dock 选中项），正文仍是中性灰白
+    static let brand1 = Color(hex: 0x7B5CFF)
+    static let brand2 = Color(hex: 0x4C7DFF)
+    static let brand3 = Color(hex: 0x12D3EE)
+    /// 控制码焦点格的描边：上紫下青，和图标同一道渐变
+    static let focusLine = LinearGradient(colors: [brand1, brand2, brand3], startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// 焦点格的底色（叠在 well 上）：很淡的品牌色，框亮但字仍压得住
+    static let focusWell = LinearGradient(colors: [brand1.opacity(0.30), brand2.opacity(0.16), brand3.opacity(0.10)],
+                                          startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// 焦点格的柔光（描边外一圈同色扩散）
+    static let focusGlow = Color(hex: 0x6C7DFF)
+
+    // 状态色
     static let good = Color(hex: 0x4FB98A)
     static let warn = Color(hex: 0xE0A94A)
     static let bad = Color(hex: 0xF26574)
@@ -413,4 +588,24 @@ enum Home {
     // 图标底座（.avatar：rgba(0,0,0,0.28)）/ 头图（.hero-icon 的灰蓝竖向渐变）
     static let avatarFill = Color.black.opacity(0.28)
     static let hero = LinearGradient(colors: [Color(hex: 0x2C3140), Color(hex: 0x202431)], startPoint: .top, endPoint: .bottom)
+
+    // 设备缩略图里「屏幕上那张壁纸」：每个系统挑它最眼熟的一张，缩到 20pt 宽也能认出来
+    /// macOS：紫罗兰→品红的流动壁纸
+    static let wallpaperMac = LinearGradient(colors: [Color(hex: 0x2B1D5E), Color(hex: 0x6C4BD8), Color(hex: 0xC387FF)],
+                                             startPoint: .bottomLeading, endPoint: .topTrailing)
+    /// Windows 11：深蓝底 + 中央蓝色光晕（bloom）
+    static let wallpaperWindows = LinearGradient(colors: [Color(hex: 0x0A2148), Color(hex: 0x1467D8), Color(hex: 0x51B4FF)],
+                                                 startPoint: .bottomTrailing, endPoint: .topLeading)
+    /// Linux（Ubuntu）：茄紫→橙
+    static let wallpaperLinux = LinearGradient(colors: [Color(hex: 0x2A0A16), Color(hex: 0xA6361F), Color(hex: 0xF0863A)],
+                                               startPoint: .bottomLeading, endPoint: .topTrailing)
+    /// iOS：紫→蓝青
+    static let wallpaperIOS = LinearGradient(colors: [Color(hex: 0x2A1B5C), Color(hex: 0x8B5CF6), Color(hex: 0x5AC8FA)],
+                                             startPoint: .bottomTrailing, endPoint: .topLeading)
+    /// Android：Material You 的青绿
+    static let wallpaperAndroid = LinearGradient(colors: [Color(hex: 0x0E2A2A), Color(hex: 0x2C8C7A), Color(hex: 0xA7E8C8)],
+                                                 startPoint: .bottomLeading, endPoint: .topTrailing)
+    /// 系统不明：中性灰蓝，不假装是某个系统
+    static let wallpaperGeneric = LinearGradient(colors: [Color(hex: 0x2C3140), Color(hex: 0x555F75)],
+                                                 startPoint: .bottomLeading, endPoint: .topTrailing)
 }

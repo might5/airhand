@@ -5,13 +5,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -53,6 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -72,11 +82,11 @@ import app.airhand.android.core.ServerState
 import app.airhand.android.data.SavedDevice
 import app.airhand.android.ui.CodeInput
 import app.airhand.android.ui.ConfirmDialog
+import app.airhand.android.ui.DeviceThumb
 import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.Logo
 import app.airhand.android.ui.Messages
-import app.airhand.android.ui.OsAvatar
-import app.airhand.android.ui.SectionTitle
+import app.airhand.android.ui.PulseMark
 import app.airhand.android.ui.ServerPill
 import app.airhand.android.ui.session.SessionActivity
 import app.airhand.android.ui.theme.Brand
@@ -142,7 +152,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val busyCode = session?.code.takeIf { phase is RemoteSession.Phase.Connecting }
     val waitingCode = session?.code.takeIf { phase is RemoteSession.Phase.WaitingHost }
 
-    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 24.dp)) {
+    Box(modifier) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
         item {
             Row(
                 Modifier
@@ -157,23 +168,28 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             }
         }
 
+        // 控制码：标题和提示在卡片外、左对齐（与 iOS 定稿一致），卡片里只留 6 格和按钮
         item {
-            Card(
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(Modifier.padding(20.dp)) {
-                    Text(stringResource(R.string.connect_title), style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
+                Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(R.string.connect_title),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Home.text,
+                    )
                     Text(
                         stringResource(R.string.connect_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Home.text3,
                     )
-                    Spacer(Modifier.height(16.dp))
+                }
+                HomeCard {
                     CodeInput(
                         value = code,
                         onValueChange = {
@@ -193,11 +209,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                             error ?: "",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 12.dp),
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (clipHasText && busyCode == null) {
                             TextButton(onClick = {
                                 val found = Code.find(app.clipboard.read())
@@ -207,7 +221,13 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                                 } else {
                                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.connect_no_code_in_clipboard)) }
                                 }
-                            }) {
+                            },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.textButtonColors(
+                                    containerColor = Home.soft,
+                                    contentColor = Home.text,
+                                ),
+                            ) {
                                 Icon(Icons.Outlined.ContentPaste, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(stringResource(R.string.connect_paste))
@@ -217,6 +237,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                         Button(
                             onClick = { connect(code) },
                             enabled = code.length == 6 && busyCode == null,
+                            shape = RoundedCornerShape(16.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                             // 桌面端主按钮：中性白金属底 + 深色字
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Home.brand1,
@@ -257,7 +279,15 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             }
         }
 
-        item { SectionTitle(stringResource(R.string.my_devices)) }
+        item {
+            Text(
+                stringResource(R.string.my_devices),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Home.text2,
+                modifier = Modifier.padding(start = 24.dp, end = 20.dp, top = 10.dp, bottom = 2.dp),
+            )
+        }
         if (devices.isEmpty()) {
             item { EmptyDevices() }
         }
@@ -280,6 +310,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 onDelete = { deleting = d },
             )
         }
+    }
+    // 底部液态玻璃胶囊：纯装饰，不参与任何导航，也不拦点击
+    DockTagline(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp))
     }
 
     // 对方要配对码、或者对方的身份变了（用户确认是重装了之后重新配对）：输入对方托盘菜单里的配对码再连
@@ -354,6 +387,56 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 }
 
+/** 首页卡片：实色 #252A36 + 1px rgba(255,255,255,0.07) 细描边（与 iOS `Card` / 桌面端 `.nt-card` 同规格） */
+@Composable
+private fun HomeCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Home.card)
+            .border(1.dp, Home.edge, RoundedCornerShape(20.dp))
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        content = content,
+    )
+}
+
+/**
+ * 底部液态玻璃胶囊：脉波 + 一句标语，纯装饰。
+ * 不承担任何导航 / 切换作用，也不拦内容滚动与点击。
+ */
+@Composable
+private fun DockTagline(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .clip(CircleShape)
+            .background(Home.card.copy(alpha = 0.62f))
+            .border(
+                BorderStroke(
+                    0.8.dp,
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.14f)),
+                    ),
+                ),
+                CircleShape,
+            )
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PulseMark(22.dp, 14.dp)
+        Text(
+            stringResource(R.string.home_tagline),
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.3.sp,
+            color = Home.text2,
+            maxLines = 1,
+        )
+    }
+}
+
 @Composable
 private fun ActiveSessionCard(name: String, os: String, onOpen: () -> Unit, onDisconnect: () -> Unit) {
     Card(
@@ -365,7 +448,7 @@ private fun ActiveSessionCard(name: String, os: String, onOpen: () -> Unit, onDi
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OsAvatar(os, 40.dp)
+            DeviceThumb(os, 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -402,7 +485,11 @@ private fun EmptyDevices() {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 24.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Home.card)
+            .border(1.dp, Home.edge, RoundedCornerShape(14.dp))
+            .padding(vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
@@ -437,14 +524,16 @@ private fun DeviceRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Home.card)
+            .border(1.dp, Home.edge, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            .padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OsAvatar(d.hostOs)
-        Spacer(Modifier.width(14.dp))
+        DeviceThumb(d.hostOs, 44.dp)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 d.title().ifBlank { Code.format(d.code) },

@@ -8,13 +8,13 @@ import { deviceTitle, matchDevice, relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
 import { problemText, sessionStateText } from "../lib/messages";
 import { bestCodec } from "../lib/codec";
-import { CODEC_LABEL, FPS, PRESETS, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
+import { FPS, matchPreset, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore, type Draft } from "../lib/store";
 
 /** 这些问题要用户输入配对码（对方的身份变了也是：重新配对才认新的身份） */
 const PAIRING_PROBLEMS = new Set(["pairingRequired", "pairingFailed", "pairingUnavailable", "hostKeyChanged"]);
-import { IconBolt, IconClose, IconMonitor, IconPencil, IconSearch, IconWarn, OsIcon } from "./Icons";
+import { DeviceThumb, IconBolt, IconClose, IconMonitor, IconPencil, IconSearch, IconWarn } from "./Icons";
 
 export function ConnectView() {
   const t = useT();
@@ -90,27 +90,25 @@ export function ConnectView() {
   return (
     <div className="newtab">
       <div className="nt-wrap">
-        <section className="nt-card">
-          <div className="nt-head">
-            <div className="hero-icon">
-              <IconMonitor size={26} />
-            </div>
-            <h1>{t("connect.title")}</h1>
-            <p className="muted">{t("connect.hint")}</p>
-          </div>
+        {/* 标题与提示在卡片外、左对齐：和移动端首页一致 */}
+        <div className="nt-sec-head">
+          <h1>{t("connect.title")}</h1>
+          <p>{t("connect.hint")}</p>
+        </div>
 
-          <div className="nt-field">
+        <section className="nt-card">
+          {(known || (code.length > 0 && !busy)) && (
             <div className="nt-label">
-              <span>
-                {t("connect.code")}
-                {known && <span className="nt-known">{t("devices.known", { name: deviceTitle(known) })}</span>}
-              </span>
+              <span>{known && <span className="nt-known">{t("devices.known", { name: deviceTitle(known) })}</span>}</span>
               {code.length > 0 && !busy && (
                 <button className="text-btn" onClick={() => (resetDraft(), inputs.current[0]?.focus())}>
                   {t("connect.clear")}
                 </button>
               )}
             </div>
+          )}
+
+          <div className="nt-field">
             <div
               className={`code-inputs ${error ? "invalid" : ""}`}
               onPaste={(e) => (e.preventDefault(), setFrom(0, e.clipboardData.getData("text")))}
@@ -184,28 +182,6 @@ export function ConnectView() {
             </div>
           )}
 
-          <div className="nt-field">
-            <div className="nt-label">
-              <span>{t("connect.quality")}</span>
-            </div>
-            <div className="segmented presets">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  className={preset === p.id ? "active" : ""}
-                  title={presetDesc(p.id)}
-                  onClick={() => store.patchDraft({ preset: p.id })}
-                  disabled={busy}
-                >
-                  {presetName(p.id)}
-                </button>
-              ))}
-            </div>
-            <div className="preset-desc muted small">
-              {presetDesc(preset)} · {t("connect.prefer", { codec: CODEC_LABEL[codec] })}
-            </div>
-          </div>
-
           {error && (
             <div className="error-box" role="alert">
               <IconWarn size={15} />
@@ -233,7 +209,34 @@ export function ConnectView() {
 
         <MyDevices onOpen={openDevice} disabled={busy || !online} />
       </div>
+      {/* 底部液态玻璃胶囊：脉波 + 标语，纯装饰，不响应点击 */}
+      <div className="nt-dock" aria-hidden>
+        <PulseMark />
+        <span>{t("home.tagline")}</span>
+      </div>
     </div>
+  );
+}
+
+/** 参考稿里的心电图（脉波）线，纯装饰；只画线，颜色由 CSS 的渐变描边决定 */
+function PulseMark() {
+  return (
+    <svg width={22} height={14} viewBox="0 0 22 14" fill="none" aria-hidden>
+      <defs>
+        <linearGradient id="pulse-line" x1="0" y1="0" x2="22" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#7B5CFF" />
+          <stop offset="0.52" stopColor="#4C7DFF" />
+          <stop offset="1" stopColor="#12D3EE" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M0 7H3.2L5 4.6 6.8 7H9.2L10.9 0.8 12.6 13.2 14.3 7H16.8L18.3 5.1 19.8 7H22"
+        stroke="url(#pulse-line)"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
@@ -367,9 +370,9 @@ function DeviceItem({
       onClick={() => !off && !editing && onOpen()}
       onKeyDown={(e) => e.key === "Enter" && !off && !editing && onOpen()}
     >
-      {/* 图标按对端系统来（苹果 / Windows / 安卓 / Linux），比白底首字母好认得多 */}
+      {/* 缩略图按对端系统画「机身 + 标志性壁纸」，比一个系统图标更好认 */}
       <span className="avatar" aria-hidden>
-        <OsIcon os={d.os} size={19} />
+        <DeviceThumb os={d.os} size={44} />
       </span>
       <span className="device-meta">
         {editing ? (

@@ -84,6 +84,7 @@ export default {
   "connect.customQuality": "自定义画质",
 
   // 我的设备（新建连接页）
+  "home.tagline": "远程桌面，触手可及",
   "devices.title": "我的设备",
   "devices.hint": "连接过的电脑自动保存在这里，点一下就连",
   "devices.hintWeb": "存不到服务器上：只在本页面里，刷新后清空",
