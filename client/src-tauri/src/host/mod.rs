@@ -134,7 +134,9 @@ pub(crate) fn set_auto_unlock(hub: &StatusHub, on: bool) {
     }
     // 勾选项被点击时系统已经翻转了勾选状态：没改成也要按现在的刷新一次
     let on = unlock::auto_unlock();
-    hub.send_modify(|s| s.host.auto_unlock = on.then_some(on));
+    // 关掉以后这一项还要留在菜单里：`None` 是"这个平台做不到"，不是"关着"。能不能显示看平台，勾没勾看 `on`
+    let shown = unlock::supported().then_some(on);
+    hub.send_modify(|s| s.host.auto_unlock = shown);
 }
 
 /// 菜单栏图标的菜单里切换"不自动睡眠"（macOS，见 [`power`]）：写进 config.toml，马上生效，菜单里跟着变。

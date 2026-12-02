@@ -139,9 +139,9 @@ impl Hosting {
                 // 要写配置文件，不在主线程上做
                 std::thread::spawn(move || host::set_auto_unlock(&hub, on));
             }
-            // 服务里的被控端没有这一项（`HostStatus::auto_unlock` 是 `None`，菜单里不显示）
+            // 服务里的被控端：交给服务去写，服务在安装目录里有写权限
             #[cfg(windows)]
-            Hosting::Service(_) => {}
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetAutoUnlock { on }),
         }
     }
 

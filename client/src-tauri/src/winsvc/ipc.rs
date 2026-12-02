@@ -94,6 +94,10 @@ pub enum ToAgent {
     SetLockOnEnd {
         on: bool,
     },
+    /// 托盘菜单里的"允许远程解锁本机屏幕"（见 `crate::host::unlock`）：写进 config.toml，马上生效
+    SetAutoUnlock {
+        on: bool,
+    },
     /// 托盘菜单里的"重启 Airhand"：把被控端整份停下来再启动（断开所有会话、向服务器发关闭帧，然后重新连上）。
     /// 服务进程本身不动，所以没人会去拉起它之外的东西（见 `crate::on_menu` 的 `restart`）
     RestartHost,
@@ -313,6 +317,11 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
             let hub = hub.clone();
             let _ =
                 tokio::task::spawn_blocking(move || crate::host::set_lock_on_end(&hub, on)).await;
+        }
+        ToAgent::SetAutoUnlock { on } => {
+            let hub = hub.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || crate::host::set_auto_unlock(&hub, on)).await;
         }
         ToAgent::SetAutostart { on } => {
             let r = tokio::task::spawn_blocking(move || {
@@ -570,6 +579,17 @@ mod tests {
         assert_eq!(next().await.host.lock_on_end, Some(false));
         assert!(!crate::host::ending::lock_on_end());
         crate::host::ending::set_lock_on_end(true);
+
+        // 托盘菜单里打开"允许远程解锁本机屏幕"：由服务里的被控端写进配置（以前这条命令没人接，勾不上）
+        send_line(&mut w, &ToAgent::SetAutoUnlock { on: true })
+            .await
+            .unwrap();
+        assert_eq!(next().await.host.auto_unlock, Some(true));
+        // 关掉之后这一项还要留在菜单里（只是没勾），不能变成 None 让托盘把整项藏起来
+        send_line(&mut w, &ToAgent::SetAutoUnlock { on: false })
+            .await
+            .unwrap();
+        assert_eq!(next().await.host.auto_unlock, Some(false));
 
         // 被控端不在（"重启"的那一小会儿）：命令不能把这一侧的管道处理弄挂
         send_line(&mut w, &ToAgent::NewCode).await.unwrap();
