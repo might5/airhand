@@ -1752,9 +1752,19 @@ kbd {
   container-type: inline-size;
   container-name: addr;
 }
-/* 地址栏窄了：先藏编码标签（画质面板里也有），再藏分辨率 */
+/* 尾部空白吸收器：设备名、统计、编码标识三者从左往右紧密排，多余宽度全部丢到最右边。
+   没有它的话（统计也不 grow 时），空白会夹在编码标签后面，看起来仍然不整齐；
+   它只在有剩余空间时占位，空间不够时宽度被压到 0，不会影响其它项。 */
+.addr::after {
+  content: "";
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 地址栏略窄：先牺牲分辨率（画质面板里还能看到），再牺牲直连/中转。
+   编码软硬标识（H265 H/W 这类）任何宽度都不藏 —— 它是最能解释"画面糊、机器烫"的线索，
+   Web / iOS / Android / TV 四端统一保留。 */
 @container addr (max-width: 560px) {
-  .addr .tag {
+  .addr .stat-res {
     display: none;
   }
 }
@@ -1858,7 +1868,10 @@ kbd {
  * flex-basis 用 auto 而不是 0：basis 为 0 时一旦要收缩就先被压成 0，
  * 手机竖屏上只剩二三十像素，看起来就是"状态条被吃掉了"。 */
 .addr-stats {
-  flex: 1 1 auto;
+  /* 关键：不 grow、也不靠右贴边 —— 统计紧跟在设备名后面排，剩余空白由 .addr::after 在尾部吸收。
+     以前是 flex:1 + safe flex-end，设备名短的时候整串统计被推到最右边，左边留下大片空白，
+     看起来就像"前面空着、后面挤成一团"。 */
+  flex: 0 1 auto;
   /* 留够"连接已断开"这类最短状态文字的宽度，再窄就压设备名，不要把状态文字裁掉 */
   min-width: 64px;
   overflow-x: auto;
@@ -1866,7 +1879,7 @@ kbd {
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   display: flex;
-  justify-content: safe flex-end;
+  justify-content: flex-start;
   gap: 12px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -1898,7 +1911,9 @@ kbd {
   white-space: nowrap;
 }
 .addr .tag {
-  flex: 0 1 auto;
+  /* 不参与收缩：宁可让统计先缩（分辨率、直连/中转已在窄屏断点里让位），
+     也不要把编码软硬标识压成省略号 —— 四端统一"编码标识最后才让位"。 */
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
 }

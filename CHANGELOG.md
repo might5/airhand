@@ -3,6 +3,25 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.5-rc.7 — 2026-12-03
+
+### 变更
+
+- **会话信息栏「前面空着、后面显示不全」四端一起修。** 根因不是某一端写错，而是四端都在窄屏下按「先砍内容」处理，砍掉的恰好是编码软硬标识：iOS 设备名固定占状态条 46% 宽度、Web 窄屏直接 `display:none` 掉编码标、安卓把软硬解拆成独立一项且写中文、电视端整条信息没有限宽。
+  - **iOS**（`ios/Airhand/Session/OrbToolbar.swift`）：设备名不再固定 `max(72, width*0.46)`，改为按文字自然宽度自适应（`nameWidth`，上限状态条四成且不小于 64pt），短名只占自己那点宽度，统计区紧跟其后；信息顺序重排为 fps → 延迟 → 码率 → 编码软硬标识 →（不挤时）分辨率 / 直连中转，**窄屏也保留编码标识**，仍然横滑兜底、不换行、不顶出状态条；窄屏字号 12 → 11.5、项间距 9 → 7。
+  - **Web / 桌面端**（`client/src/styles.css`）：`@container addr (max-width:560px)` 里原本 `.addr .tag { display: none }` 把编码标识整块藏了，现在取消，改成先牺牲分辨率（`.stat-res`），更窄（460px 以下已有规则）再牺牲码率与直连/中转；`.addr-stats` 由 `flex:1 1 auto` + `justify-content: safe flex-end` 改为 `flex:0 1 auto` + `flex-start`，统计紧随设备名，剩余空白交给新增的 `.addr::after` 在尾部吸收，不再整体贴右留一大片空档。不裁切、不横向滚动。
+  - **安卓手机**（`PhoneSession.kt` StatsHud）：软硬解原来是独立一项、文案是中文「硬件 / 软件」，与其它三端不一致，改为并入编码项：`H265 H/W`（硬解，`Home.warn` 橙）/ `H264 S/W`（软解，次要色），中文项去掉，`HudItem` 增加 `AnnotatedString` 重载。
+  - **安卓电视**（`TvSession.kt` InfoBar）：设备名单独成块、限宽 240dp 单行省略，不再把整行信息挤到看不见，编码软硬标识与其它端同色同写法，单行不换行。
+- **iOS 首页状态与设置合成一颗药丸**（`ios/Airhand/UI/ConnectView.swift`）：原来「状态胶囊 + 旁边一颗独立齿轮圆钮」占两处位置、看着是两件东西，现在收成一整颗胶囊——左 7pt 状态点（连接中转 `ProgressView`）+ 文案，右齿轮（点击打开设置），同一块液态玻璃 `GlassSurface(Capsule())`、同一道描边，齿轮不再自带圆底。
+- **iOS 首页粘贴按钮改成胶囊玻璃**：系统 `PasteButton` 画不出玻璃，改为自绘外观（图标 + `connect_paste` 文案、52pt 高、胶囊玻璃 + 描边），`PasteButton` 降到 `.tint(.clear)` + `opacity(0.02)` 只作点击载体铺满整颗药丸。
+- **iOS 首页纵向间距整体放宽一档**：区块间距 20 → 28，卡片内 padding 与行距同步放大（`setupCard` 20/14、`codeCard` 22/18、`codeSection` 14/6、`devices` 14、设备行 16），顶部补 4pt，底部 84pt 给底部 dock 留位。
+- iOS 状态文案统一为「在线 / 连接中… / 离线」（英文 `Online / Connecting… / Offline`，`ios/Shared/L10n.swift`）。
+
+### 说明
+
+- 上一版 rc.6 的安卓 job 失败与本仓库代码无关：Gradle 拉 `kotlin-reflect:2.0.20` 等依赖时 Maven Central 返回 `429 Too Many Requests`，iOS / macOS / Windows 与服务端 job 均 success；本次重跑继续出安卓包。
+- 帧率、延时、码率、分辨率、直连/中转这些字段本身的显示阈值没动，只调整了挤压顺序；网页 `tsc --noEmit` 通过、`styles.css` 经 postcss 解析通过；iOS 全量 `swiftc -parse` 通过；安卓本机无 JDK / Android SDK，只做静态自查，出包以 CI 为准。
+
 ## v0.4.5-rc.6 — 2026-12-03
 
 ### 变更

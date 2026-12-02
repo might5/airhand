@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -275,8 +277,9 @@ private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
             append(" ${e.width}×${e.height}")
         }
     }
+    // 设备名单独成块并限宽 + 单行省略：名字再长也不许把后面的编码 / fps / 延迟挤走或挤到第二行
+    val host = name.ifBlank { null }
     val parts = listOfNotNull(
-        name.ifBlank { null }?.let { AnnotatedString(it) },
         codecPart,
         stats?.let { AnnotatedString("${it.fps.roundToInt()} fps") },
         stats?.rttMs?.let { AnnotatedString(stringResource(R.string.latency_ms, it.roundToInt())) },
@@ -284,16 +287,37 @@ private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
         // 画面走的路：收到画面之后才知道
         stats?.takeIf { it.width > 0 }?.let { AnnotatedString(stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed)) },
     )
-    val line = parts.reduceOrNull { acc, p -> acc + "  ·  " + p } ?: AnnotatedString("")
-    Text(
-        line,
-        color = Color.White,
-        fontSize = 16.sp,
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.6f))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    )
+    val line = parts.reduceOrNull { acc, p -> acc + "  ·  " + p }
+    if (line != null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color.Black.copy(alpha = 0.6f))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            if (host != null) {
+                Text(
+                    host,
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    // 上限 240dp：名字长了就在名字上截断，信息栏始终一行、不折行
+                    modifier = Modifier.widthIn(max = 240.dp),
+                )
+                Text("  ·  ", color = Color.White, fontSize = 16.sp, maxLines = 1, softWrap = false)
+            }
+            Text(
+                line,
+                color = Color.White,
+                fontSize = 16.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
 }
 
 @Composable

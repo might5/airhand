@@ -716,13 +716,25 @@ private fun StatsHud(session: RemoteSession) {
     val (w, h) = video ?: st?.takeIf { it.width > 0 }?.let { it.width to it.height } ?: (0 to 0)
     // 走的路：收到画面之后才知道
     val link = st?.takeIf { w > 0 }?.let { stringResource(if (it.direct) R.string.hud_path_direct else R.string.hud_path_relayed) } ?: none
-    val codec = (dec?.codec ?: encoder?.codec)?.label ?: none
+    // 编码格式：短名 + 软硬标识并成一项（Web / iOS / TV 一致），硬解的 H/W 用 warn 橙高亮，软解 S/W 用次要色。
+    // 以前是「编码格式: H265」「解码器: 硬件」两项中文，占地方又和别端不一样。
+    val codecHw = dec?.hardware ?: encoder?.hardware
+    val codec = (dec?.codec ?: encoder?.codec)?.let { c ->
+        buildAnnotatedString {
+            append(c.label)
+            if (codecHw != null) {
+                append(" ")
+                withStyle(SpanStyle(color = if (codecHw) Home.warn else Color.White.copy(alpha = 0.7f))) {
+                    append(if (codecHw) "H/W" else "S/W")
+                }
+            }
+        }
+    } ?: AnnotatedString(none)
     val fps = st?.let { "%.1f fps".format(Locale.US, it.fps) } ?: none
     val resolution = if (w > 0) "$w×$h" else none
     val bitrate = st?.kbps?.takeIf { it > 0f }?.let {
         if (it >= 1000f) "%.1f Mbps".format(Locale.US, it / 1000f) else "${it.roundToInt()} kbps"
     } ?: none
-    val hardware = dec?.let { stringResource(if (it.hardware) R.string.hud_decoder_hw else R.string.hud_decoder_sw) } ?: none
     val decodeTime = dec?.decodeMs?.let { "%.1f ms".format(Locale.US, it) } ?: none
     val rtt = st?.rttMs?.let { "${it.roundToInt()} ms" } ?: none
     val jitter = st?.jitterMs?.let { "%.1f ms".format(Locale.US, it) } ?: none
@@ -745,7 +757,6 @@ private fun StatsHud(session: RemoteSession) {
             HudItem(stringResource(R.string.hud_fps), fps)
             HudItem(stringResource(R.string.hud_resolution), resolution)
             HudItem(stringResource(R.string.hud_bitrate), bitrate)
-            HudItem(stringResource(R.string.hud_decoder), hardware)
             HudItem(stringResource(R.string.hud_decode_time), decodeTime)
             HudItem(stringResource(R.string.hud_rtt), rtt)
             HudItem(stringResource(R.string.hud_jitter), jitter)
@@ -755,7 +766,11 @@ private fun StatsHud(session: RemoteSession) {
 }
 
 @Composable
-private fun HudItem(label: String, value: String) {
+private fun HudItem(label: String, value: String) = HudItem(label, AnnotatedString(value))
+
+/** 值可以带局部着色（编码项把 H/W 染成 warn 橙、S/W 染成次要色）。 */
+@Composable
+private fun HudItem(label: String, value: AnnotatedString) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             "$label: ",

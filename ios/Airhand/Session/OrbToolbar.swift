@@ -124,21 +124,23 @@ struct OrbToolbar: View {
                     .fill(stateColor)
                     .frame(width: 8, height: 8)
                     .shadow(color: .black.opacity(0.4), radius: 1, y: 0.5)
-                Text(session.hostName.isEmpty ? Code.format(session.code) : session.hostName)
+                Text(displayName)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(ink)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    // 设备名最多占状态条的一半：不给上限时它以 layoutPriority 把整行吃光，
-                    // 后面那块可横滑的统计会被压成 0 宽，fps / 延迟整块看不见（Web 端同一处已修）
+                    // 设备名按内容自适应：短名只占自己的宽度，统计区紧随其后；
+                    // 只有长名才在 `nameWidth` 给的上限处截断，把空间让给 fps / 延迟 / 码率 / 编码软硬标识。
+                    // 以前是固定 max(72, width*0.46)，名字再短也撑满近半行，统计被推到最右、
+                    // 窄屏直接被裁掉（编码软硬标识就是这么丢的）
                     // 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧；整条仍封顶
-                    .frame(maxWidth: max(72, width * 0.46), alignment: .leading)
+                    .frame(width: nameWidth(width), alignment: .leading)
                     .layoutPriority(1)
                     .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
 
                 // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 9) { info(narrow: isNarrow(width)) }
+                    HStack(spacing: isNarrow(width) ? 7 : 9) { info(narrow: isNarrow(width)) }
                         .padding(.horizontal, 1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,48 +181,60 @@ struct OrbToolbar: View {
         .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous)) }
     }
 
-    /// 状态条上的物理条件：帧率、码率、延迟、直连/中转、分辨率、编码格式。
-    /// 不显示控制码（安全码 / 六位数字码）—— 只把这一项去掉，别的照旧。
+    /// 状态条上显示的名字：没有主机名就退回控制码
+    private var displayName: String {
+        session.hostName.isEmpty ? Code.format(session.code) : session.hostName
+    }
+
+    /// 设备名要占的宽度：按内容自适应，只有超长才截断。
+    /// 上限取状态条宽的四成（且不小于 64pt），保证 fps / 延迟 / 码率 / 编码软硬标识始终有地方放。
+    private func nameWidth(_ width: CGFloat) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
+        let natural = (displayName as NSString).size(withAttributes: [.font: font]).width
+        return min((natural + 2).rounded(.up), max(64, width * 0.40))
+    }
+
+    /// 状态条上的物理条件，按重要度排序：
+    /// ① fps ② 延迟 ms ③ 码率 ④ 编码软硬标识（H265 H/W 橙色、H264 S/W 次要色）这四项必须留；
+    /// ⑤ 分辨率 ⑥ 直连/中转 只在不挤的时候出现——窄屏先牺牲这两项，仍不够就让统计区横滑，绝不换行、不顶出状态条。
+    /// 不显示控制码（安全码 / 六位数字码）。
     @ViewBuilder
     private func info(narrow: Bool) -> some View {
         if let st = session.stats {
-            infoText(Text("\(Int(st.fps.rounded())) fps"))
-            if !narrow {
-                infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"))
-            }
+            infoText(Text("\(Int(st.fps.rounded())) fps"), narrow: narrow)
             if let r = st.rttMs {
-                infoText(Text("\(Int(r.rounded())) ms"))
+                infoText(Text("\(Int(r.rounded())) ms"), narrow: narrow)
             }
+            infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"), narrow: narrow)
             if !narrow {
-                infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")))
+                infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")), narrow: narrow)
                 if st.width > 0, st.height > 0 {
-                    infoText(Text("\(st.width)×\(st.height)"))
+                    infoText(Text("\(st.width)×\(st.height)"), narrow: narrow)
                 }
             }
         }
-        if !narrow {
-            // 编码格式：优先用被控端报上来的实际编码，还没收到（连接中）就用设置里的格式
-            if let e = session.encoder {
-                infoCodec(Text(e.codec.label + " ").foregroundColor(inkSub)
-                    + Text(Codec.mark(hardware: e.hardware))
-                    .foregroundColor(e.hardware ? Home.warn : inkSub.opacity(0.66)))
-            } else {
-                infoText(Text(session.quality.codec.label))
-            }
+        // 编码格式：优先用被控端报上来的实际编码，还没收到（连接中）就用设置里的格式。
+        // 窄屏也保留——软硬标识看不到正是要修的问题
+        if let e = session.encoder {
+            infoCodec(Text(e.codec.label + " ").foregroundColor(inkSub)
+                + Text(Codec.mark(hardware: e.hardware))
+                .foregroundColor(e.hardware ? Home.warn : inkSub.opacity(0.66)), narrow: narrow)
+        } else {
+            infoText(Text(session.quality.codec.label), narrow: narrow)
         }
     }
 
     /// 编码项：编码名用字面色、软硬标识自带上色，所以颜色由调用方拼好，这里只统一样式
-    private func infoCodec(_ t: Text) -> some View {
-        t.font(.system(size: 12, weight: .medium).monospacedDigit())
+    private func infoCodec(_ t: Text, narrow: Bool) -> some View {
+        t.font(.system(size: narrow ? 11.5 : 12, weight: .medium).monospacedDigit())
             .lineLimit(1)
             .fixedSize()
             .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
     }
 
     /// 信息小字统一这一套字号 / 颜色 / 阴影（玻璃上不投影会糊进画面）
-    private func infoText(_ t: Text) -> some View {
-        t.font(.system(size: 12, weight: .medium).monospacedDigit())
+    private func infoText(_ t: Text, narrow: Bool) -> some View {
+        t.font(.system(size: narrow ? 11.5 : 12, weight: .medium).monospacedDigit())
             .foregroundStyle(inkSub)
             .lineLimit(1)
             .fixedSize()

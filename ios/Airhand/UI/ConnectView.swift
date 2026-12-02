@@ -13,7 +13,9 @@ struct ConnectView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                // 区块间距 20 → 28、卡片内 padding 与行距同步放大：首页原来上下挤在一起，
+                // 卡片之间几乎贴边；这里统一放宽一档，不是只动一两处
+                VStack(alignment: .leading, spacing: 28) {
                     header
                     if app.settings.server.trimmingCharacters(in: .whitespaces).isEmpty {
                         setupCard
@@ -25,6 +27,7 @@ struct ConnectView: View {
                     devices
                 }
                 .padding(.horizontal, 20)
+                .padding(.top, 4)
                 .padding(.bottom, 84)    // 给底部液态玻璃 dock 留出位置（装饰胶囊约 40pt + 4pt 底距 + 余量）
                 .frame(maxWidth: 640)
                 .frame(maxWidth: .infinity)
@@ -64,29 +67,16 @@ struct ConnectView: View {
                 AppMark(size: 34)
                 Text("Airhand").font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(Home.text)
             }
-            Spacer()
-            HStack(spacing: 10) {
-                ServerPill(app: app)
-                Button { app.showSettings = true } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(Home.text)
-                        // 和状态胶囊同高：iOS 标准栏按钮的 40pt 视觉框，比原来 34/15 明显大一圈
-                        .frame(width: 40, height: 40)
-                        // 和工具栏、状态胶囊同一套液态玻璃，不再是纯色圆底
-                        .background { GlassSurface(Circle()) }
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L.t("tab_settings"))
-            }
+            Spacer(minLength: 8)
+            // 状态与设置合成同一颗药丸（左状态点 + 文字 + 右齿轮），齿轮不再单独占一颗圆形按钮
+            ServerPill(app: app)
         }
-        .padding(.top, 12)
+        .padding(.top, 8)
     }
 
     private var setupCard: some View {
-        Card(fill: Home.cardFill, line: Home.edge) {
-            VStack(alignment: .leading, spacing: 10) {
+        Card(padding: 20, fill: Home.cardFill, line: Home.edge) {
+            VStack(alignment: .leading, spacing: 14) {
                 Label(L.t("setup_server_title"), systemImage: "server.rack").font(.headline).foregroundStyle(Home.text)
                 Text(L.t("setup_server_body")).font(.subheadline).foregroundStyle(Home.text2)
                 Button(L.t("go_settings")) { app.showSettings = true }.buttonStyle(SecondaryButtonStyle(tint: Home.text, fill: Home.soft, line: Home.edge))
@@ -105,7 +95,7 @@ struct ConnectView: View {
                 Spacer()
                 Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(Home.text3)
             }
-            .padding(14)
+            .padding(16)
             .background(Home.item, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -117,8 +107,8 @@ struct ConnectView: View {
 
     /// 标题在卡片外、左对齐；卡片里只留 6 个格子和下面的粘贴 / 连接
     private var codeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(L.t("connect_title")).font(.title3.weight(.bold)).foregroundStyle(Home.text)
                 Text(L.t("connect_hint")).font(.caption).foregroundStyle(Home.text3)
             }
@@ -128,8 +118,8 @@ struct ConnectView: View {
     }
 
     private var codeCard: some View {
-        Card(padding: 18, fill: Home.cardFill, line: Home.edge) {
-            VStack(alignment: .leading, spacing: 14) {
+        Card(padding: 22, fill: Home.cardFill, line: Home.edge) {
+            VStack(alignment: .leading, spacing: 18) {
                 CodeBoxes(digits: digits, focused: focused, error: app.connectError != nil)
                     .contentShape(Rectangle())
                     .onTapGesture { focused = true }
@@ -148,16 +138,7 @@ struct ConnectView: View {
                         .transition(.opacity)
                 }
                 HStack(spacing: 10) {
-                    PasteButton(payloadType: String.self) { strings in
-                        guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
-                            DispatchQueue.main.async { app.show(L.t("connect_no_code_in_clipboard")) }
-                            return
-                        }
-                        DispatchQueue.main.async { digits = code }
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .buttonBorderShape(.roundedRectangle(radius: 12))
-                    .tint(Home.soft)
+                    pastePill
                     Button {
                         if connecting { app.closeSession() } else { submit() }
                     } label: {
@@ -172,6 +153,37 @@ struct ConnectView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: app.connectError)
+    }
+
+    /// 粘贴：药丸形状的液态玻璃，和状态胶囊 / 工具栏同一套玻璃衬底。
+    ///
+    /// 系统 `PasteButton` 只能改 tint 和圆角形状，画不出玻璃，所以这里自己画外观：
+    /// 一层胶囊玻璃 + 图标文字，`PasteButton` 只作为透明点击载体铺满整颗药丸。
+    private var pastePill: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "doc.on.clipboard").font(.system(size: 14, weight: .medium))
+            Text(L.t("connect_paste")).font(.subheadline.weight(.semibold))
+        }
+        .foregroundStyle(Home.text)
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .background { GlassSurface(Capsule()) }
+        .overlay { Capsule().strokeBorder(Home.edge) }
+        .overlay {
+            PasteButton(payloadType: String.self) { strings in
+                guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
+                    DispatchQueue.main.async { app.show(L.t("connect_no_code_in_clipboard")) }
+                    return
+                }
+                DispatchQueue.main.async { digits = code }
+            }
+            .labelStyle(.titleAndIcon)
+            .buttonBorderShape(.capsule)
+            .tint(.clear)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .opacity(0.02)   // 只留点击：外观由上面的胶囊玻璃负责
+        }
+        .contentShape(Capsule())
     }
 
     private func onDigits(_ v: String) {
@@ -194,7 +206,7 @@ struct ConnectView: View {
     // ── 我的设备 ──
 
     private var devices: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             SectionTitle(text: L.t("my_devices"), color: Home.text2)
             if app.devices.list.isEmpty {
                 Card(fill: Home.cardFill, line: Home.edge) {
@@ -335,16 +347,58 @@ private struct Blink: ViewModifier {
     }
 }
 
-/// 与服务器的连接状态
+/// 与服务器的连接状态 + 设置入口：**一颗**药丸。
+///
+/// 以前是「状态胶囊 + 旁边一颗独立齿轮圆钮」两个控件，占位宽、看着是两件东西；
+/// 参照定稿截图收成一整颗胶囊：左状态点 + 文案 + 右齿轮，同一块液态玻璃、同一道描边，
+/// 齿轮只是胶囊里的右半段（点击仍打开设置），不再自带圆形底。
 struct ServerPill: View {
     let app: AppModel
 
-    var body: some View {
+    /// 三种连接状态各自的点色 / 文案 / 是否在转
+    private var state: (color: Color, text: String, spinning: Bool) {
         switch app.controller.server {
-        case .connected: StatusPill(color: Home.good, text: L.t("server_online"), fill: Home.soft, line: Home.edge, textColor: Home.text2)
-        case .connecting: StatusPill(color: Home.warn, text: L.t("server_connecting"), spinning: true, fill: Home.soft, line: Home.edge, textColor: Home.text2)
-        case .disconnected: StatusPill(color: Home.bad, text: L.t("server_offline"), fill: Home.soft, line: Home.edge, textColor: Home.text2)
+        case .connected: return (Home.good, L.t("server_online"), false)
+        case .connecting: return (Home.warn, L.t("server_connecting"), true)
+        case .disconnected: return (Home.bad, L.t("server_offline"), false)
         }
+    }
+
+    var body: some View {
+        let s = state
+        HStack(spacing: 4) {
+            HStack(spacing: 6) {
+                if s.spinning {
+                    ProgressView().controlSize(.mini).tint(s.color)
+                } else {
+                    Circle().fill(s.color)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: s.color.opacity(0.8), radius: 4)
+                }
+                Text(s.text)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Home.text2)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 2)
+
+            Button { app.showSettings = true } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Home.text)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 5)
+            .accessibilityLabel(L.t("tab_settings"))
+        }
+        .frame(height: 40)
+        // 和工具栏、状态胶囊同一套液态玻璃：整颗药丸一块玻璃，齿轮不是另一块
+        .background { GlassSurface(Capsule()) }
+        .overlay(Capsule().strokeBorder(Home.edge))
     }
 }
 
@@ -412,7 +466,7 @@ struct DeviceRow: View {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Home.text3)
                 }
             }
-            .padding(14)
+            .padding(16)
             .background(Home.item, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(waiting ? Home.warn.opacity(0.4) : Home.edge))
         }
