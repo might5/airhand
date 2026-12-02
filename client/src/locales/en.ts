@@ -214,6 +214,8 @@ const en: Record<MsgKey, Msg> = {
   "session.toNative": "Switch to actual size (1:1)",
   "session.toFit": "Switch to fit window",
   "session.hideBar": "Focus mode: hide the tabs and toolbar, show only the remote screen",
+  "session.more": "More buttons",
+  "session.less": "Hide the extra buttons",
   "session.restoreBar": "Leave focus mode, show the tabs and toolbar",
   "session.showBar": "Show toolbar",
   "session.collapseBar": "Hide toolbar (Esc)",

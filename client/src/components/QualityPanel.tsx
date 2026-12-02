@@ -141,7 +141,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
                   key={c}
                   className={activeCodec === c ? "active" : ""}
                   disabled={!ok}
-                  onClick={() => apply({ codec: c })}
+                  onClick={() => apply({ codec: c, manualCodec: true })}
                   title={ok ? codecHint(c) : why}
                 >
                   {CODEC_LABEL[c]}

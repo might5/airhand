@@ -218,6 +218,8 @@ class RemoteSession(
     /** 最近发给对方的画质设置 */
     @Volatile
     private var sentSettings: Quality? = null
+    /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
+    private var settingsSentAt = 0L
 
     /** 这次连接在握手里让对方发声音了没有 */
     @Volatile
@@ -499,13 +501,25 @@ class RemoteSession(
                 val best = pickCodec(codecs)
                 if (quality.value.codec != best) setQuality(quality.value.copy(codec = best)) else refreshSettings()
             }
-            "encoder" -> encoder.value = EncoderInfo(
-                Codec.fromWire(e.optString("codec")) ?: Codec.H264,
-                e.optString("name"),
-                e.optBoolean("hardware"),
-                e.optInt("width"),
-                e.optInt("height"),
-            )
+            "encoder" -> {
+                val info = EncoderInfo(
+                    Codec.fromWire(e.optString("codec")) ?: Codec.H264,
+                    e.optString("name"),
+                    e.optBoolean("hardware"),
+                    e.optInt("width"),
+                    e.optInt("height"),
+                )
+                encoder.value = info
+                // 报上来的格式和这里请求的不一样：被控端那台机器出不了请求的格式（回退到别的了，
+                // 见 host/pipeline.rs 的 degrade_codec），跟着改成实际在用的，
+                // 否则每次改画质都会重新请求一遍它出不了的格式、白黑一次。
+                // 刚发过设置的两秒内不算：那可能是换格式之前那个编码器的报告
+                val asked = quality.value.codec
+                if (info.codec != asked && System.currentTimeMillis() - settingsSentAt > 2000) {
+                    Log.w(TAG, "host fell back to ${info.codec.wire} (asked for ${asked.wire})")
+                    setQuality(quality.value.copy(codec = info.codec, manualCodec = false))
+                }
+            }
             "displays" -> {
                 displays.value = DisplayInfo.parseList(e.optJSONArray("displays"))
                 currentDisplay.value = e.optInt("current")
@@ -653,6 +667,7 @@ class RemoteSession(
     private fun sendSettings() {
         val s = currentSettings()
         sentSettings = s
+        settingsSentAt = System.currentTimeMillis()
         command { Commands.settings(it, s) }
     }
 
@@ -714,7 +729,11 @@ class RemoteSession(
         app.updateSettings { it.copy(codec = c?.wire ?: "") }
         val host = hello.value?.codecs ?: return
         val next = pickCodec(host)
-        if (quality.value.codec != next) setQuality(quality.value.copy(codec = next))
+        // 选了具体格式就是手动选的（被控端要优先保住它），"自动"这一项不算
+        val manual = c != null
+        if (quality.value.codec != next || quality.value.manualCodec != manual) {
+            setQuality(quality.value.copy(codec = next, manualCodec = manual))
+        }
     }
 
     fun selectDisplay(index: Int) {

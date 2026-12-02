@@ -1,22 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// 悬浮球旁的操作层：主栏是 iOS 家庭 App 长按控件弹出的那种整块圆角卡片 + 纵向列表行，
-/// 点开某一行在里侧 / 上下弹出二级面板。
+/// 专注模式的状态条：和桌面控制台、Web 控制台同一条样式 —— 贴屏幕上沿的一条液态玻璃悬浮胶囊，
+/// 左边是这台机器的状态（主机名、安全码、帧率 / 码率 / 延时、直连或中转、编码格式），
+/// 右边一排按钮（快捷键、声音、画质、画布、显示器、方向、防窥、鼠标锁、文件、断开……）和一颗展开箭头。
 ///
 /// 和桌面版专注模式的悬浮球同一套交互：点球叫出 / 收起，拖球时收起，点画面空白处收起。
-/// 原来那张整页弹出的菜单（`SessionMenu`）不再使用，功能和子页面都收进这里。
+/// 原来那张整页弹出的菜单（`SessionMenu`）和悬浮球旁的整块纵向卡片（旧版本 `OrbToolbar`）都不再使用：
+/// - 状态条贴顶且宽度封顶、左右各留 8pt，小屏 / 竖屏也整条在屏幕里，不会溢出去；
+/// - 状态信息装不下时横向滚动，按钮装不下时那一行横向滑动；
+/// - 按钮那一行可以点箭头收起 / 展开，收起时只剩一条胶囊。
+/// 卡片的玻璃渲染与悬浮球共用 `OrbGlassSurface`，液态玻璃观感保持不变。
 struct OrbToolbar: View {
     let app: AppModel
     @Bindable var session: RemoteSession
     let ui: SessionUIState
+    /// 悬浮球现在的落点。状态条改成贴屏幕顶之后位置跟球无关了，这个参数只为不改调用方保留
     @ObservedObject var anchor: OrbAnchor
     let actions: SessionMenuActions
+
     @State private var page: OrbPage?
-    /// 「更多」就地展开：条目直接长在主栏卡片里（排在「更多」行下方），不再另弹一块面板
-    @State private var moreOpen = false
-    /// 量出来的整组高度：用来把它整体夹进屏幕
-    @State private var groupHeight: CGFloat = 0
+    /// 按钮那一行是否展开：收起只剩一条状态（信息 + 展开箭头），展开多出一行可横向滑动的按钮
+    @State private var expanded = true
     @Environment(\.verticalSizeClass) private var vSize
     /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
     /// 用 `colorSchemeContrast` 读这个开关：`\.accessibilityContrast` 在当前 SDK 下不是合法的
@@ -31,298 +36,248 @@ struct OrbToolbar: View {
 
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
+            ZStack(alignment: .top) {
                 // 点画面空白处收起（下层的远程画面这一下不响应，和桌面端点球收起一致）
                 Color.clear
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                group(geo)
-                // 量一下整组实际高度：只有知道多高，才能把它整体挪进屏幕里
-                .background {
-                    GeometryReader { g in
-                        Color.clear.preference(key: OrbGroupHeightKey.self, value: g.size.height)
+                VStack(alignment: .center, spacing: gap) {
+                    statusBar(width: barWidth(geo))
+                    if let p = page {
+                        panel(p, width: panelWidth(geo), maxHeight: panelRoom(geo))
+                            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onPreferenceChange(OrbGroupHeightKey.self) { groupHeight = $0 }
-                .offset(x: xOffset(geo), y: yOffset(geo))
+                // 整条状态条贴屏幕上沿、左右各留 margin：不管竖屏、横屏还是小屏，永远整条在屏幕里
+                .frame(maxWidth: .infinity, alignment: .top)
+                .padding(.top, anchor.top + 6)
+                .padding(.horizontal, margin)
             }
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
-        .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: page)
-        // 「更多」展开 / 收起：卡片高度变化、整组跟着往上挪，跟二级面板同一套动画
-        .animation(.snappy(duration: 0.28, extraBounce: 0.08), value: moreOpen)
-        .animation(.easeOut(duration: 0.16), value: anchor.right)
+        .animation(.snappy(duration: 0.26, extraBounce: 0.06), value: page)
+        .animation(.snappy(duration: 0.26, extraBounce: 0.06), value: expanded)
     }
 
-    /// 屏幕可用高度（扣掉上下安全区与边距）
-    private func limit(_ geo: GeometryProxy) -> CGFloat {
-        max(180, geo.size.height - anchor.top - anchor.bottom - 16)
-    }
-
-    // 主栏一列列表行、二级面板最宽 292、两者间距 8
-    private let barWidth: CGFloat = 212
+    // 状态条最宽 560、两侧留 8：再宽的屏也是居中一条，不会拉成一条横贯全屏的长条
+    private let barMax: CGFloat = 560
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
-    /// 面板标题行固定占掉的高度：算面板内容预算（`OrbFitScroll.overhead`）时先扣掉它。
-    /// 关闭小叉已经去掉，标题行只剩一行字 = 上留白 + 单行高，跟着一起收（原来是 32）。
+    private let infoHeight: CGFloat = 40
+    private let buttonsHeight: CGFloat = 46
+    /// 面板标题行固定占掉的高度：算面板内容预算（`OrbFitScroll.overhead`）时先扣掉它
     private var panelHeaderHeight: CGFloat { panelTitleTop + panelTitleHeight }
-    /// 标题行上方留白：内容要贴着标题行，这里只留最小呼吸位
     private let panelTitleTop: CGFloat = 5
-    /// 标题行自身高度（footnote 单行）
     private let panelTitleHeight: CGFloat = 18
 
-    // ───────────── 悬浮菜单玻璃 / 可读性的可调参数（见 UI/Theme.swift） ─────────────
+    // ───────────── 玻璃 / 可读性的可调参数（见 UI/Theme.swift） ─────────────
     // 玻璃参数 `OrbGlass`（染色浓度 / clear 变体）与共享玻璃 `OrbGlassSurface` 都放在 UI/Theme.swift：
-    // 主栏、二级面板、悬浮球走同一段渲染代码，改一处三处一起变。
+    // 状态条、二级面板、悬浮球走同一段渲染代码，改一处三处一起变。
 
     // ── 跟随系统辅助功能的配色 ──
-    /// 是否处于「增强对比度」
     private var strong: Bool { contrast == .increased }
-    /// 主文字 / 行图标：默认 Theme.text（亮色），增强对比度提到纯白
     private var ink: Color { strong ? .white : Theme.text }
-    /// 次级文字（面板标题、开关状态值）
     private var inkSub: Color { strong ? Theme.text : Theme.sub }
-    /// 弱文字（箭头、空状态提示这类次要文字）
     private var inkFaint: Color { strong ? Theme.sub : Theme.faint }
-    /// 分隔线与卡片描边：增强对比度时更亮更实
     private var hairline: Color { strong ? Color.white.opacity(0.28) : Theme.stroke }
 
-    /// 竖屏窄屏：左右并排塞不下（球 + 主栏 + 面板一摆就顶满屏宽，只能压住球），
-    /// 改成上下弹——竖向空间长得多
-    private func stacked(_ geo: GeometryProxy) -> Bool {
-        geo.size.width < 640 && geo.size.height > geo.size.width
+    /// 状态条宽度：屏宽减两侧 margin，封顶 560
+    private func barWidth(_ geo: GeometryProxy) -> CGFloat {
+        min(barMax, max(220, geo.size.width - margin * 2))
     }
 
-    /// 面板宽度和主栏一样宽（之前最宽放到 292，弹出来比主栏胖一圈，很难看）。
-    /// 只在屏幕实在塞不下时才跟着收，保证整组（主栏 + 间距 + 面板）连同两侧边距都进屏幕
+    /// 二级面板宽度：跟状态条同宽更好看，屏太窄就跟着收到 `barWidth` 以内
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
-        let cap = stacked(geo) ? geo.size.width - margin * 2 - 16 : geo.size.width - barWidth - gap - margin * 2
-        return min(barWidth, max(150, cap))
+        min(420, barWidth(geo))
     }
 
-    /// 上下弹时主栏和面板同宽、左边缘对齐才好看
-    private func columnWidth(_ geo: GeometryProxy) -> CGFloat {
-        max(barWidth, page == nil ? barWidth : panelWidth(geo))
+    /// 面板最多能有多高：屏幕高度扣掉状态条和上下安全区，剩下的都给它（内容超高时 `OrbFitScroll` 滚动）
+    private func panelRoom(_ geo: GeometryProxy) -> CGFloat {
+        // 按钮行收起时那块高度也归面板用
+        max(200, geo.size.height - anchor.top - margin - infoHeight - (expanded ? buttonsHeight : 0) - gap * 2 - 16)
     }
 
-    private func groupWidth(_ geo: GeometryProxy) -> CGFloat {
-        if stacked(geo) { return columnWidth(geo) }
-        return page == nil ? barWidth : barWidth + gap + panelWidth(geo)
-    }
-
-    /// 上下弹时到底能有多高：球上方或下方能让出来的那段空间（留一点余量给球本身）
-    private func stackedRoom(_ geo: GeometryProxy) -> CGFloat {
-        let above = anchor.y - anchor.radius - 6 - (anchor.top + margin)
-        let below = (geo.size.height - anchor.bottom - margin) - (anchor.y + anchor.radius + 6)
-        let room = anchor.y > geo.size.height / 2 ? above : below
-        return max(280, min(room, limit(geo)))
-    }
-
-    /// 卡片背景：只做「一层底垫在内容后面」，不再套 GlassEffectContainer / 挂 glassEffectID。
-    ///
-    /// 之前为了两块玻璃融合把整组内容包进 GlassEffectContainer 并挂 glassEffectID，实机上玻璃层被提到了
-    /// 内容之上：面板只剩一块磨砂板，里面的文字图标全被压在底下糊掉。这几层现在拿掉，玻璃回归普通背景层。
-    ///
-    /// 渲染与悬浮球**共用** `OrbGlassSurface`：同一段代码、同一个变体、同一个染色浓度 `OrbGlass.tint`，
-    /// 卡片不再单独调淡（之前的 `cardTint = 0.24` 已删除，避免卡片与球看着两套玻璃）。
-    ///
-    /// 唯一的差别是衬底：卡片传 `OrbGlass.cardDim`（玻璃底下垫一层半透明深色），
-    /// 球不传、保持 0。原因是球面积小、压在画面上透出来本来就像一块玻璃；
-    /// 卡片面积一大，底下是明亮画面时整块跟着发亮，白字就糊了。
-    /// 垫的这层只压暗底色，系统的「透明 / 色调」偏好照旧生效，通透感也还在。
-    /// 「增强对比度」下再垫深一档，让底色更实、文字更稳。
+    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一个染色浓度，
+    /// 卡片不再单独调淡。唯一的差别是衬底：卡片传 `OrbGlass.cardDim`（玻璃底下垫一层半透明深色），
+    /// 球不传、保持 0——球面积小压在画面上本来就像玻璃，卡片面积一大底下亮画面会顶得白字发糊。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
         OrbGlassSurface(shape: shape, dim: strong ? min(1, OrbGlass.cardDim + 0.15) : OrbGlass.cardDim)
     }
 
-    /// 整组布局：竖屏窄屏上下弹（球在下半屏就往上弹，在上半屏就往下弹），宽屏依旧左右并排。
-    /// 上下弹只占一列宽度，怎么拖都不会被球压住。
-    @ViewBuilder
-    private func group(_ geo: GeometryProxy) -> some View {
-        if stacked(geo) {
-            let w = columnWidth(geo)
-            let room = stackedRoom(geo) - gap
-            // 只有主栏时把可用高度全给它（「更多」就地展开要地方）；同时有二级面板才按 54 / 40 分
-            let barRoom = page == nil ? room : room * 0.54
-            VStack(spacing: gap) {
-                if anchor.y > geo.size.height / 2 {
-                    secondary(geo, width: w, maxHeight: room * 0.40)
-                    bar(width: w, maxHeight: barRoom)
-                } else {
-                    bar(width: w, maxHeight: barRoom)
-                    secondary(geo, width: w, maxHeight: room * 0.40)
+    // ── 状态条 ──
+
+    /// 和桌面控制台专注模式同一条：左边是这台机器的状态，右边一排按钮。
+    /// 液态玻璃 + 悬浮胶囊：整条是浮在画面上的一块玻璃，收起时是一颗胶囊，展开时多出按钮行。
+    private func statusBar(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(stateColor)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: .black.opacity(0.4), radius: 1, y: 0.5)
+                Text(session.hostName.isEmpty ? Code.format(session.code) : session.hostName)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                    .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+
+                // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 9) { info }
+                        .padding(.horizontal, 1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button {
+                    withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { expanded.toggle() }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(ink)
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                        .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? L.t("bar_collapse") : L.t("bar_expand"))
             }
-        } else {
-            HStack(alignment: .center, spacing: gap) {
-                if anchor.right {
-                    secondary(geo, width: panelWidth(geo), maxHeight: limit(geo))
-                    bar(width: barWidth, maxHeight: limit(geo))
-                } else {
-                    bar(width: barWidth, maxHeight: limit(geo))
-                    secondary(geo, width: panelWidth(geo), maxHeight: limit(geo))
+            .padding(.horizontal, 12)
+            .frame(height: infoHeight)
+
+            if expanded {
+                Rectangle()
+                    .fill(strong ? Color.white.opacity(0.30) : Color.white.opacity(0.08))
+                    .frame(height: 1)
+                    .padding(.horizontal, 10)
+                // 按钮多了就横着滑，滑不过去看不到也能滑回来；不给它撑宽状态条的机会
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) { buttons }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
                 }
+                .frame(height: buttonsHeight)
             }
         }
-    }
-
-    /// 水平位置：上下弹时以球心为中心夹进屏幕；并排时贴着球往屏幕里侧展开
-    /// （球在右侧整组落球左边，球在左侧落球右边，里侧放不下才退回另一侧），
-    /// 最后无论如何都夹在 [margin, 屏宽-margin] 里
-    private func xOffset(_ geo: GeometryProxy) -> CGFloat {
-        let w = min(groupWidth(geo), geo.size.width - margin * 2)
-        let maxLeft = max(margin, geo.size.width - w - margin)
-
-        if stacked(geo) {
-            let left = min(max(anchor.x - w / 2, margin), maxLeft)
-            return left + w / 2 - geo.size.width / 2
-        }
-
-        let gapToBall: CGFloat = 6
-        let atLeft = anchor.x - anchor.radius - gapToBall - w
-        let atRight = anchor.x + anchor.radius + gapToBall
-
-        let fitsLeft = atLeft >= margin && atLeft <= maxLeft
-        let fitsRight = atRight >= margin && atRight <= maxLeft
-
-        let x: CGFloat
-        if anchor.right {
-            x = fitsLeft ? atLeft : (fitsRight ? atRight : atLeft)
-        } else {
-            x = fitsRight ? atRight : (fitsLeft ? atLeft : atRight)
-        }
-        return min(max(x, margin), maxLeft) + w / 2 - geo.size.width / 2
-    }
-
-    /// 垂直位置：上下弹时整块贴在球的上方 / 下方，跟球彻底错开；
-    /// 并排时贴着球心居中，会顶出上下安全区就整体往里挪
-    private func yOffset(_ geo: GeometryProxy) -> CGFloat {
-        let h = groupHeight
-        let top = anchor.top + margin
-        let bottom = geo.size.height - anchor.bottom - margin
-        let half = h > 0 ? h / 2 : 0
-
-        if stacked(geo) {
-            if anchor.y > geo.size.height / 2 {
-                let want = anchor.y - anchor.radius - 6 - half   // 底边贴着球的上沿
-                return max(top + half, want) - geo.size.height / 2
-            }
-            let want = anchor.y + anchor.radius + 6 + half       // 顶边贴着球的下沿
-            return min(bottom - half, want) - geo.size.height / 2
-        }
-
-        let lo = top + half
-        let hi = bottom - half
-        let y = lo <= hi ? min(max(anchor.y, lo), hi) : top + half
-        return y - geo.size.height / 2
-    }
-
-    // ── 主栏 ──
-
-    /// 主栏：整块圆角卡片里一串纵向列表行（iOS 家庭 App 长按图标弹出的那种），
-    /// 三组之间用细分隔线断开，行与行之间不加框线、不加底色块
-    private func bar(width: CGFloat, maxHeight: CGFloat) -> some View {
-        OrbFitScroll(maxHeight: maxHeight) {
-            VStack(spacing: 0) {
-                // 组一：最高频的开关与当前画质
-                if !session.viewOnly {
-                    item("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
-                }
-                item(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
-                    session.setAudio(!session.audioOn)
-                }
-                // 横竖屏切换：只在手机上能转（iPad 的 rotate 是 nil，不显示这一行），图标/文案跟着当前方向走
-                if let r = actions.rotate {
-                    item(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
-                         landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"),
-                         action: r)
-                }
-                if computer {
-                    item(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
-                         ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
-                         on: ui.effectiveMode == "touch") {
-                        actions.mode(ui.effectiveMode == "touch" ? "trackpad" : "touch")
-                    }
-                }
-                item("sparkles.tv", L.t("menu_quality"), on: page == .quality, chevron: true) { select(.quality) }
-
-                divider
-
-                // 组二：要再弹一层的二级页
-                if !session.viewOnly {
-                    item("command", L.t("menu_shortcuts"), on: page == .shortcuts, chevron: true) { select(.shortcuts) }
-                    item("doc.on.clipboard", L.t("menu_clipboard"), on: page == .clipboard, chevron: true) { select(.clipboard) }
-                }
-                item("ellipsis.circle", L.t("menu_more"), on: moreOpen, chevron: true, expanded: moreOpen) { toggleMore() }
-                if moreOpen {
-                    // 就地展开：条目直接接在「更多」行下面，后面的分组线、断开行被往下推，
-                    // 整组高度变大后由 yOffset 自动上移，保证整块卡片还在屏幕里
-                    more
-                        .transition(.opacity)
-                }
-
-                divider
-
-                // 组三：断开留在最外面：藏进「更多」里要点两次，容易着急
-                // 图标用电源符号：和下面「回到首页」的 house 一眼能分开（之前两行都是
-                // rectangle.portrait.and.arrow.forward，看着像同一个动作）
-                item("power", L.t("disconnect"), danger: true) { actions.disconnect() }
-            }
-            .padding(6)
-        }
+        // 一行时圆角 = 高度一半（胶囊）；两行时收成圆角矩形，还是同一块玻璃
         .frame(width: width)
-        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+        .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous)) }
     }
 
-    /// 组与组之间的细线：左端缩进 54（18 + 22 + 14，正好对齐文字左边缘），右端缩进 14
-    /// 「增强对比度」下这条线要更明显（深色玻璃上 0.08 的白线会糊掉）
-    private var divider: some View {
-        Rectangle()
-            .fill(strong ? Color.white.opacity(0.30) : Color.white.opacity(0.08))
-            .frame(height: 1)
-            .padding(.leading, 54)
-            .padding(.trailing, 14)
-    }
-
-    private func select(_ p: OrbPage) {
-        page = page == p ? nil : p
-    }
-
-    /// 「更多」就地展开 / 收起；顺便把已经开着的二级面板收掉（两块同时开着太挤）
-    private func toggleMore() {
-        withAnimation(.snappy(duration: 0.28, extraBounce: 0.08)) {
-            let open = !moreOpen
-            moreOpen = open
-            if open { page = nil }
+    private var stateColor: Color {
+        switch session.phase {
+        case .live: return Theme.good
+        case .connecting, .reconnecting, .waitingHost: return Theme.warn
+        default: return Theme.bad
         }
     }
 
-    /// 从展开的条目里进二级页：先把「更多」收起来，免得两套列表叠在一起
-    private func show(_ p: OrbPage) {
-        withAnimation(.snappy(duration: 0.28, extraBounce: 0.08)) {
-            moreOpen = false
-            page = p
+    /// 状态条上的物理条件信息：安全码、帧率、码率、延时、直连 / 中转、编码格式
+    @ViewBuilder
+    private var info: some View {
+        infoText(Text(Code.format(session.code)))
+        if let st = session.stats {
+            infoText(Text("\(Int(st.fps.rounded())) fps"))
+            infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"))
+            if let r = st.rttMs {
+                infoText(Text("\(Int(r.rounded())) ms"))
+            }
+            infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")))
         }
+        infoText(Text(session.quality.codec.label))
+    }
+
+    /// 信息小字统一这一套字号 / 颜色 / 阴影（玻璃上不投影会糊进画面）
+    private func infoText(_ t: Text) -> some View {
+        t.font(.system(size: 12, weight: .medium).monospacedDigit())
+            .foregroundStyle(inkSub)
+            .lineLimit(1)
+            .fixedSize()
+            .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
+    }
+
+    // ── 按钮行 ──
+
+    @ViewBuilder
+    private var buttons: some View {
+        if !session.viewOnly {
+            chip("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
+        }
+        chip(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
+            session.setAudio(!session.audioOn)
+        }
+        chip("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
+        if !session.viewOnly {
+            chip("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
+        }
+        if session.displays.count > 1 {
+            chip("display.2", L.t("menu_displays"), on: page == .displays) { select(.displays) }
+        }
+        if let r = actions.rotate {
+            chip(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                 landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"), action: r)
+        }
+        if computer {
+            chip(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
+                 ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
+                 on: ui.effectiveMode == "touch") {
+                actions.mode(ui.effectiveMode == "touch" ? "trackpad" : "touch")
+            }
+        }
+        moreButtons
+        chip("power", L.t("disconnect"), danger: true) { actions.disconnect() }
+    }
+
+    /// 状态条上的一个按钮：竖排图标 + 小字，选中时底下垫一层淡淡的玻璃。
+    /// 图标下的小字固定 9.5pt 且只留一行：按钮高度统一，按钮行不会被文字撑高。
+    private func chip(_ icon: String, _ title: String, on: Bool = false, danger: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .regular))
+                    .frame(height: 19)
+                Text(title)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(danger ? Theme.bad : ink)
+            .frame(minWidth: 46)
+            .padding(.horizontal, 6)
+            .frame(height: 38)
+            .background {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(on ? Color.white.opacity(strong ? 0.24 : 0.15) : Color.clear)
+            }
+            .contentShape(Rectangle())
+            .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
     // ── 二级面板 ──
 
-    @ViewBuilder
-    private func secondary(_ geo: GeometryProxy, width: CGFloat, maxHeight: CGFloat) -> some View {
-        if let p = page {
-            panel(p, width: width, maxHeight: maxHeight)
-                .transition(.opacity.combined(with: .scale(scale: 0.96,
-                                                           anchor: stacked(geo) ? (anchor.y > geo.size.height / 2 ? .bottom : .top)
-                                                                                : (anchor.right ? .trailing : .leading))))
-        }
+    /// 点同一个按钮两次就是收起（`select` 本身是 toggle）
+    private func select(_ p: OrbPage) {
+        page = page == p ? nil : p
+    }
+
+    private func show(_ p: OrbPage) {
+        withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { page = p }
     }
 
     private func panel(_ p: OrbPage, width: CGFloat, maxHeight: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 标题行：只有一行标题，右上角的关闭小叉已去掉（收起走「主栏再点同一行」或「点球」，
+            // 标题行：只有一行标题，右上角的关闭小叉已去掉（收起走「状态条上再点同一个按钮」或「点球」，
             // `select` 本来就是 toggle，`toggleOrb` 也会整块收起，关闭途径没丢）
             HStack(spacing: 0) {
                 Text(title(p)).font(.footnote.weight(.semibold)).foregroundStyle(inkSub)
@@ -373,7 +328,10 @@ struct OrbToolbar: View {
         VStack(spacing: 2) {
             ForEach(Preset.allCases) { p in
                 row(L.t("preset_\(p.rawValue)"), L.t("preset_\(p.rawValue)_desc"), check: Preset.match(session.quality) == p) {
-                    session.setQuality(p.quality(session.quality.codec))
+                    // 换预设不动格式的选择方式：手动选的就还是手动选的
+                    var q = p.quality(session.quality.codec)
+                    q.manualCodec = session.quality.manualCodec
+                    session.setQuality(q)
                     app.settings.preset = p.rawValue
                 }
             }
@@ -596,73 +554,48 @@ struct OrbToolbar: View {
         }
     }
 
-    // 更多：其余能用的都在这儿，跟主栏同一套纵向列表行，分两组
-    private var more: some View {
-        VStack(spacing: 0) {
-            if session.micState != nil, !session.viewOnly {
-                item(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
-                    session.setMic(!session.micOn)
-                }
-            }
-            if computer {
-                item(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
-                    session.mouseLock.toggle()
-                }
-                item("arrow.clockwise", L.t("menu_restart_capture")) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    session.system(.restartCapture)
-                    page = nil
-                }
-            }
-            if session.privacyState != nil, !session.viewOnly {
-                item("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false, chevron: true) {
-                    show(.privacy)
-                }
-            }
-            if session.displays.count > 1 {
-                item("display.2", L.t("menu_displays"), on: page == .displays, chevron: true) { show(.displays) }
-            }
-            // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
-            // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这一行
-            if session.unlockable, !session.viewOnly {
-                item("lock.open", L.t("unlock_menu")) {
-                    session.askUnlock(nil)
-                    page = nil
-                }
-                // 记着密码才显示清除：键是被控端的公钥指纹，换一台设备各存各的
-                if session.hasSavedUnlock {
-                    item("key.slash", L.t("unlock_clear")) {
-                        session.forgetUnlockPassword()
-                        app.show(L.t("unlock_cleared"))
-                    }
-                }
-            }
-
-            divider
-
-            if computer, !session.viewOnly {
-                item("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) {
-                    actions.game()
-                    page = nil
-                }
-            }
-            if !session.viewOnly {
-                item("doc.badge.arrow.up", L.t("menu_files")) {
-                    actions.files()
-                    page = nil
-                }
-            }
-            item("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) {
-                actions.fit()
-                page = nil
-            }
-            item("hand.raised", L.t("menu_help")) { actions.tips() }
-            // 「回到首页」用 house：和上面「断开」的电源符号区分开，方向是回首页而不是断开会话
-            item("house", L.t("menu_minimize")) {
-                actions.minimize()
-                page = nil
+    /// 状态条上的其余按钮：都在同一行里横着滑，不再有「更多」那层折叠
+    @ViewBuilder
+    private var moreButtons: some View {
+        if session.micState != nil, !session.viewOnly {
+            chip(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
+                session.setMic(!session.micOn)
             }
         }
+        if computer {
+            chip(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
+                session.mouseLock.toggle()
+            }
+            chip("arrow.clockwise", L.t("menu_restart_capture")) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                session.system(.restartCapture)
+            }
+        }
+        if session.privacyState != nil, !session.viewOnly {
+            chip("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false) { select(.privacy) }
+        }
+        // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
+        // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这个按钮
+        if session.unlockable, !session.viewOnly {
+            chip("lock.open", L.t("unlock_menu")) { session.askUnlock(nil) }
+            // 记着密码才显示清除：键是被控端的公钥指纹，换一台设备各存各的
+            if session.hasSavedUnlock {
+                chip("key.slash", L.t("unlock_clear")) {
+                    session.forgetUnlockPassword()
+                    app.show(L.t("unlock_cleared"))
+                }
+            }
+        }
+        if computer, !session.viewOnly {
+            chip("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) { actions.game() }
+        }
+        if !session.viewOnly {
+            chip("doc.badge.arrow.up", L.t("menu_files")) { actions.files() }
+        }
+        chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) { actions.fit() }
+        chip("hand.raised", L.t("menu_help")) { actions.tips() }
+        // 「回到首页」用 house：和「断开」的电源符号区分开，方向是回首页而不是断开会话
+        chip("house", L.t("menu_minimize")) { actions.minimize() }
     }
 
     /// 菜单里的一行：左侧 22pt 图标只上色、没有底色块也没有阴影，右侧可选箭头。
@@ -737,14 +670,6 @@ struct OrbToolbar: View {
 
 enum OrbPage: String {
     case quality, shortcuts, clipboard, displays, privacy
-}
-
-/// 量整组高度的 preference（子视图把自己高度往上抛，父视图据此夹取位置）
-struct OrbGroupHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
 }
 
 /// 卡片内容区：高度 = min(内容自然高度 h, 预算 room)。h ≤ room 就是内容高度（顶部紧贴标题行、不留白）；

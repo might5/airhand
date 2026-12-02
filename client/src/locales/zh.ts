@@ -220,6 +220,8 @@ export default {
   "session.toNative": "切换为原始大小（1:1）",
   "session.toFit": "切换为适应窗口",
   "session.hideBar": "专注模式：收起标签栏和工具栏，只显示远程画面",
+  "session.more": "更多按钮",
+  "session.less": "收起多出来的按钮",
   "session.restoreBar": "退出专注模式，显示标签栏和工具栏",
   "session.showBar": "打开工具栏",
   "session.collapseBar": "收起工具栏（Esc）",

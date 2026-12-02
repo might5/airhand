@@ -1650,6 +1650,9 @@ kbd {
   border-bottom: 1px solid var(--line);
   position: relative;
   z-index: 5;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 /* 像地址栏：连的是哪台、现在怎么样 */
 .addr {
@@ -1716,11 +1719,14 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* 放不下时统计信息先被裁掉（从右边裁，帧率和延迟留到最后），主机名最后才省略 */
+/* 放不下时统计信息可以横向划着看（手机、窄窗口）：从右边排起，帧率和延迟留到最后才被挤出去 */
 .addr-stats {
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   display: flex;
   justify-content: safe flex-end;
   gap: 12px;
@@ -1728,6 +1734,9 @@ kbd {
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
   white-space: nowrap;
+}
+.addr-stats::-webkit-scrollbar {
+  display: none;
 }
 .rtt.good {
   color: var(--good);
@@ -1767,13 +1776,22 @@ kbd {
   background: rgba(203, 184, 150, 0.1);
 }
 .tb-right {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 2px;
 }
+/* 收起状态下藏起来的那一半按钮（见 SessionView 里的 tb-extra） */
+.tb-extra {
+  display: contents;
+}
+.tb-extra.collapsed {
+  display: none;
+}
 .tb-btn {
   position: relative;
+  flex: none;
   height: 32px;
   display: inline-flex;
   align-items: center;
@@ -1806,6 +1824,60 @@ kbd {
   height: 18px;
   margin: 0 4px;
   background: var(--line-2);
+}
+/*
+ * 次要按钮的分组容器：平时 display: contents，不参与布局（只是 JS 里按窄屏整组收起用）
+ */
+/*
+ * 窗口窄了（手机网页、竖屏、窄窗口）：状态条整体要留在屏幕里。
+ * 地址栏单独占一行，按钮折到下面一行；按钮只留图标，长文字的按钮也不再挤成一排。
+ * 按钮太多时由「更多」按钮收起一半（见 SessionView 的 tb-extra），剩下的按行折。
+ */
+@media (max-width: 900px) {
+  /* 按钮只留图标：文字标签（屏幕 3、画质）都不占地方了，提示还在 title 里 */
+  .tb-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tb-btn > span:not(.tb-dot) {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .toolbar {
+    height: auto;
+    min-height: var(--toolbar-h);
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 6px;
+    padding: 6px 8px;
+  }
+  .addr {
+    flex: 1 1 100%;
+  }
+  .tb-right {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+  }
+  .tb-sep {
+    display: none;
+  }
+  /* 菜单从按钮下方展开时不要顶出左右边界 */
+  .popover {
+    max-width: calc(100vw - 16px);
+  }
+}
+/* 再窄一些：安全码也藏起来（标题栏和画质面板里还有），只留主机名和状态 */
+@media (max-width: 380px) {
+  .addr .addr-code {
+    display: none;
+  }
+  .addr-stats {
+    gap: 8px;
+  }
 }
 /* 工具栏按钮上的状态小圆点 */
 .tb-dot {

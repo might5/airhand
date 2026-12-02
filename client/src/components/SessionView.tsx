@@ -178,6 +178,22 @@ export function useToolbarReveal(active: boolean, toolbar: RefObject<HTMLElement
   return revealed;
 }
 
+/** 工具栏宽度不够摆下所有按钮（手机、竖屏、窄窗口）时返回 true，见下面的 tb-extra */
+const NARROW_BAR = 640;
+
+export function useNarrowToolbar(ref: RefObject<HTMLElement | null>) {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    // 工具栏自己就是容器（见 styles.css 的 container-type）：拿它的宽度判断，不看窗口宽度
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW_BAR));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return narrow;
+}
+
 export function SessionView({ s }: { s: RemoteSession }) {
   // 订阅语言切换（文案直接用导入的 t）
   useT();
@@ -204,6 +220,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
       s.closedReason?.kind === "hostKeyChanged");
   const toolbarRef = useRef<HTMLElement>(null);
   const reveal = useToolbarReveal(immersive, toolbarRef);
+  // 工具栏太窄（手机、竖屏、窄窗口）时只留常用的几个按钮，其余收进「更多」里：状态条不许顶出屏幕
+  const narrow = useNarrowToolbar(toolbarRef);
+  const [moreOpen, setMoreOpen] = useState(false);
   // 专注模式：工具栏默认收着，点悬浮球才出来；菜单开着的时候不收起（见下面的 CSS :has(.popover)）
   const compact = useStore((st) => st.chrome === "compact");
   /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
@@ -349,6 +368,18 @@ export function SessionView({ s }: { s: RemoteSession }) {
         </div>
 
         <div className="tb-right">
+          {narrow && (
+            <button
+              className={`tb-btn icon ${moreOpen ? "on" : ""}`}
+              title={moreOpen ? t("session.less") : t("session.more")}
+              onClick={() => {
+                setMenu(null);
+                setMoreOpen((v) => !v);
+              }}
+            >
+              <IconChevron size={16} style={{ transform: moreOpen ? "rotate(180deg)" : undefined }} />
+            </button>
+          )}
           {s.displays.length > 1 && (
             <div className="menu-anchor">
               <button className="tb-btn" onClick={() => toggleMenu("display")} title={t("session.switchDisplay")}>
@@ -445,6 +476,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             {menu === "quality" && <QualityPanel s={s} onClose={closeMenu} />}
           </div>
 
+          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
           <div className="menu-anchor">
             <button className={`tb-btn icon ${menu === "keys" ? "on" : ""}`} title={t("session.shortcuts")} onClick={() => toggleMenu("keys")}>
               <IconKeyboard size={17} />
@@ -592,6 +624,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </Dropdown>
             )}
           </div>
+          </div>
+
           <div className="menu-anchor">
             <button
               className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
@@ -656,6 +690,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </Dropdown>
             )}
           </div>
+          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
           {s.micState !== null && s.micState !== "unsupported" && (
             // 支持麦克风转发时才显示，Windows 缺驱动时也能打开开关触发安装
             <div className="menu-anchor">
@@ -768,6 +803,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
           >
             {immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
           </button>
+          </div>
           <span className="tb-sep" />
           {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
           <div className="menu-anchor">

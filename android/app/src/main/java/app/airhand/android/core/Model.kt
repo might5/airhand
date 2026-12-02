@@ -27,6 +27,8 @@ data class Quality(
     val maxShort: Int,
     val adaptive: Boolean = true,
     val codec: Codec = Codec.H264,
+    /** 编码格式是手动选的（设置里点了具体格式，不是"自动"）：被控端先保住它，出不了画面才降档 */
+    val manualCodec: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("fps", fps)
@@ -34,6 +36,8 @@ data class Quality(
         .put("maxShort", maxShort)
         .put("adaptive", adaptive)
         .put("codec", codec.wire)
+        // 只有手动选的才写：自动走原来的回退，线上一律不带这一位
+        .also { if (manualCodec) it.put("manualCodec", true) }
 }
 
 /** 画质预设：与桌面控制台（client/src/lib/presets.ts）相同 */

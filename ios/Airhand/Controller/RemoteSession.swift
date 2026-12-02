@@ -109,6 +109,8 @@ final class RemoteSession {
     @ObservationIgnored private var mic: MicCapture?
     @ObservationIgnored private var sender: InputSender!
     @ObservationIgnored private var sentSettings: Quality?
+    /// 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的
+    @ObservationIgnored private var settingsSentAt = Date.distantPast
     @ObservationIgnored private var sentAudio = false
     /// 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持着。跟着对方说的状态变。只在主线程上用
     @ObservationIgnored private var privacyWanted = false
@@ -417,7 +419,21 @@ final class RemoteSession {
         case "encoder":
             let info = EncoderInfo(codec: Codec.fromWire(e.str("codec")) ?? .h264, name: e.str("name") ?? "", hardware: e.bool("hardware"),
                                    width: e.int("width") ?? 0, height: e.int("height") ?? 0)
-            main { self.encoder = info }
+            main {
+                let asked = self.quality.codec
+                self.encoder = info
+                // 报上来的格式和这里请求的不一样：被控端那台机器出不了请求的格式（回退到别的了，
+                // 见 host/pipeline.rs 的 degrade_codec），跟着改成实际在用的，
+                // 否则每次改画质都会重新请求一遍它出不了的格式、白黑一次。
+                // 刚发过设置的两秒内不算：那可能是换格式之前那个编码器的报告
+                if info.codec != asked, Date().timeIntervalSince(self.settingsSentAt) > 2 {
+                    Log.warn("host fell back to \(info.codec.wire) (asked for \(asked.wire))")
+                    var q = self.quality
+                    q.codec = info.codec
+                    q.manualCodec = false
+                    self.setQuality(q)
+                }
+            }
         case "displays":
             let list = DisplayInfo.parseList(e.arr("displays"))
             let cur = e.int("current") ?? 0
@@ -546,6 +562,7 @@ final class RemoteSession {
     private func sendSettings() {
         let s = currentSettings()
         sentSettings = s
+        settingsSentAt = Date()
         command { Commands.settings($0, s) }
     }
 
@@ -599,9 +616,11 @@ final class RemoteSession {
         app?.settings.codec = c?.wire ?? ""
         guard let host = hello?.codecs else { return }
         let next = pickCodec(host)
-        if quality.codec != next {
+        // 选了具体格式就是手动选的（被控端要优先保住它），"自动"这一项不算
+        if quality.codec != next || quality.manualCodec != (c != nil) {
             var q = quality
             q.codec = next
+            q.manualCodec = c != nil
             setQuality(q)
         }
     }

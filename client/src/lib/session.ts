@@ -156,6 +156,8 @@ export class RemoteSession {
   /** 对方支持的系统操作（手机的返回、主页……）；电脑为空 */
   hostActions: SystemAction[] = [];
   encoder: EncoderState | null = null;
+  /** 上一次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
+  private codecAskedAt = 0;
   stats: Stats = { fps: 0, kbps: 0, rttMs: null, width: 0, height: 0, decodeMs: 0, direct: false };
   /** 画面上方的提示（显示时才变成文字，见 messages.ts） */
   notice: SessionNotice | null = null;
@@ -721,6 +723,13 @@ export class RemoteSession {
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
         this.encoder = { codec: ev.codec, name: ev.name, hardware: ev.hardware, width: ev.width, height: ev.height };
+        // 被控端报上来的格式和这里请求的不一样：它那台机器出不了请求的格式（回退到别的了，
+        // 见被控端 host/pipeline.rs 的 degrade_codec）。跟着改成实际在用的，
+        // 否则每次改画质都会重新请求一遍它出不了的格式、白黑一次
+        if (ev.codec !== this.settings.codec && performance.now() - this.codecAskedAt > 2000) {
+          console.warn(`host fell back to ${ev.codec} (asked for ${this.settings.codec})`);
+          this.updateSettings({ ...this.settings, codec: ev.codec, manualCodec: false });
+        }
         break;
       case "mic":
         this.micState = ev.state;
@@ -926,7 +935,7 @@ export class RemoteSession {
       const to = bestCodec(decoders, this.hostCodecs);
       console.warn(`can't decode ${codec} here, switching to ${to}`);
       this.notice = { kind: "codecFallback", codec: CODEC_LABEL[codec], to: CODEC_LABEL[to] };
-      this.updateSettings({ ...this.settings, codec: to });
+      this.updateSettings({ ...this.settings, codec: to, manualCodec: false });
     } else {
       console.warn(`can't decode ${codec} here`);
     }
@@ -1502,7 +1511,8 @@ export class RemoteSession {
   private fitCodec() {
     const decoders = store.get().decoders;
     if (codecUsable(this.settings.codec, decoders, this.hostCodecs)) return;
-    this.updateSettings({ ...this.settings, codec: bestCodec(decoders, this.hostCodecs) });
+    // 自动挑的格式：不算手动选的，被控端该降档就降档
+    this.updateSettings({ ...this.settings, codec: bestCodec(decoders, this.hostCodecs), manualCodec: false });
   }
 
   /**
@@ -1521,6 +1531,9 @@ export class RemoteSession {
 
   private pushSettings() {
     if (this.sid === null) return;
+    // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
+    // 别把刚换的格式又按旧报告改回去
+    this.codecAskedAt = performance.now();
     this.command({ cmd: "settings", sid: this.sid, settings: this.effectiveSettings() });
   }
 
@@ -1911,5 +1924,6 @@ function sameView(a: StreamView[], b: StreamView[]): boolean {
 function sameQuality(a: QualitySettings, b: QualitySettings): boolean {
   return a.fps === b.fps && a.bitrateKbps === b.bitrateKbps && a.maxShort === b.maxShort
     && a.adaptive === b.adaptive && a.codec === b.codec
+    && !!a.manualCodec === !!b.manualCodec
     && !!a.drawCursor === !!b.drawCursor;
 }

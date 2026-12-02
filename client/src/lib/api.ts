@@ -28,6 +28,12 @@ export interface QualitySettings {
   adaptive: boolean;
   codec: Codec;
   /**
+   * 编码格式是手动选的（画质面板里点的）：被控端先保住它，出不了画面时按同格式重试几次才降档
+   * （见 `host/pipeline.rs` 的 `degrade_codec`）。自动协商（连上时按对方支持什么挑、对方换了格式跟着走）
+   * 不带这一位，走原来的自动回退
+   */
+  manualCodec?: boolean;
+  /**
    * 让对方把光标画进画面里（游戏模式，见 input.ts）。不是画质的一部分：由会话按鼠标模式在发出去的时候加上
    * （session.ts 的 effectiveSettings），保存的画质里没有它
    */

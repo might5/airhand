@@ -932,6 +932,13 @@ pub struct QualitySettings {
     #[cbor(n(5), skip_if = "is_false")]
     #[serde(default)]
     pub draw_cursor: bool,
+    /// 编码格式是控制端**手动选的**（画质面板里点的那一项）：被控端先保住这个格式，
+    /// 出不了画面时按同格式重建几次才降档（见 `host/pipeline.rs` 的 `degrade_codec`）。
+    /// 自动协商（按本机能解什么挑、跟着实际在用的格式走）不写这一位，走原来的自动回退。
+    /// 不写（默认）不写进线上的数组
+    #[cbor(n(6), default, skip_if = "is_false")]
+    #[serde(default)]
+    pub manual_codec: bool,
 }
 
 /// 默认是 false 的开关不写进线上的数组（光标、介绍里的防窥模式）
@@ -948,6 +955,7 @@ impl Default for QualitySettings {
             adaptive: true,
             codec: Codec::H264,
             draw_cursor: false,
+            manual_codec: false,
         }
     }
 }
@@ -1321,10 +1329,11 @@ mod tests {
             adaptive: true,
             codec: Codec::AV1,
             draw_cursor: true,
+            manual_codec: true,
         };
         assert_eq!(
             serde_json::to_value(q).unwrap(),
-            json!({ "fps": 60, "bitrateKbps": 8000, "maxShort": 1080, "adaptive": true, "codec": "av1", "drawCursor": true })
+            json!({ "fps": 60, "bitrateKbps": 8000, "maxShort": 1080, "adaptive": true, "codec": "av1", "drawCursor": true, "manualCodec": true })
         );
         // 省略光标设置时使用默认值
         let old: QualitySettings = serde_json::from_value(
@@ -1332,6 +1341,7 @@ mod tests {
         )
         .unwrap();
         assert!(!old.draw_cursor);
+        assert!(!old.manual_codec);
         let events = vec![
             InputEvent::MouseMove {
                 x: 0.5,

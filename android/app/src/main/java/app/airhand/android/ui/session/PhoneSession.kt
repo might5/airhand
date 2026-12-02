@@ -1121,7 +1121,7 @@ private fun Quality(session: RemoteSession) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable { session.setQuality(p.quality(q.codec)) }
+                .clickable { session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec)) }
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

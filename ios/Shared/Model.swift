@@ -25,9 +25,14 @@ struct Quality: Equatable {
     var maxShort: Int
     var adaptive = true
     var codec: Codec = .h264
+    /// 编码格式是手动选的（不是"自动"那一项）：被控端先保住它，出不了画面才降档。
+    /// 和桌面控制台一样只在选了具体格式时才发，自动走原来的回退
+    var manualCodec = false
 
     var json: JSON {
-        ["fps": fps, "bitrateKbps": kbps, "maxShort": maxShort, "adaptive": adaptive, "codec": codec.wire]
+        var d: JSON = ["fps": fps, "bitrateKbps": kbps, "maxShort": maxShort, "adaptive": adaptive, "codec": codec.wire]
+        if manualCodec { d["manualCodec"] = true }
+        return d
     }
 }
 

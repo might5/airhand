@@ -42,12 +42,22 @@ const REFINE_AFTER: Duration = Duration::from_millis(200);
 /// 补的这一帧不到这么大，说明已经没什么可补的了
 const REFINE_DONE_BYTES: usize = 512;
 /// 请求的编码格式建起来了却这么久一帧都没编出来：这个格式在这台机器上产不出画面（见 [`degrade_codec`]）。
-/// 编码器每轮都会编一次（画面静止时重编上一帧补画质），所以这么久没出帧只有"卡住"一种可能
-const CODEC_IDLE_LIMIT: Duration = Duration::from_secs(3);
+/// 编码器每轮都会编一次（画面静止时重编上一帧补画质），所以这么久没出帧只有"卡住"一种可能。
+/// 原来 3 秒就换：刚连上、切显示器、系统忙的时候硬件编码器偶尔一晃就是好几秒，会被当成
+/// "这个格式用不了"直接降一档（控制端反馈太激进），放宽到 12 秒
+const CODEC_IDLE_LIMIT: Duration = Duration::from_secs(12);
 /// 控制端已经拿到关键帧还在这么短的时间里继续要这么多次：它解不出这个格式的画面（见 [`degrade_codec`]）。
-/// 正常的缺帧、换路、切回界面也会要，但不会这么密集
-const CODEC_UNRESOLVED_WINDOW: Duration = Duration::from_secs(5);
-const CODEC_UNRESOLVED_LIMIT: u32 = 10;
+/// 正常的缺帧、换路、切回界面也会要，但不会这么密集。原来 5 秒 10 次太容易被"刚连上那阵子"撞上，
+/// 放宽到 20 秒 30 次：控制端真解不出来时会一直要，照样判得出来
+const CODEC_UNRESOLVED_WINDOW: Duration = Duration::from_secs(20);
+const CODEC_UNRESOLVED_LIMIT: u32 = 30;
+/// 硬件编码器连续失败这么多次才不再试硬件；GPU 零拷贝连续失败这么多次才改用内存里的画面。
+/// 编出一帧就清零（只有"连续"才算数）：偶发几次失败不该直接把硬件编码退成软件编码
+const HW_FAILURES_MAX: u32 = 6;
+const GPU_FAILURES_MAX: u32 = 3;
+/// 控制端手点选的格式（`QualitySettings::manual_codec`）出不了画面时，先按同一个格式重建这么多次，
+/// 还是不行才降档：手动选的格式要优先保住（见 [`degrade_codec`]）
+const MANUAL_RETRIES: u32 = 2;
 
 pub struct Pipeline {
     ctrl: Arc<Ctrl>,
@@ -217,7 +227,11 @@ fn drop_encoder(enc: &mut Option<Encoder>) {
 /// 记下它，本会话不再用，换成下一个还可能可用的格式（AV1 → H.265 → H.264）。
 ///
 /// 已经在用 H.264 就不再换：它双方都一定支持，再坏也不是格式的问题（调用方照旧重试）。
-/// 跳过这台机器没有硬件编码器的格式换也没用（见 [`available_codecs`]）
+/// 跳过这台机器没有硬件编码器的格式换也没用（见 [`available_codecs`]）。
+///
+/// 只有真的降了档才走到这里：控制端手点选的格式（`manual_codec`）在调用方那里已经先按同格式
+/// 重建过 `MANUAL_RETRIES` 次，还不行才轮到这一档；降档的同时把 `manual_codec` 清掉，
+/// 免得控制端下次送来画质设置时又被当成"手动选的"重新钉回那个用不了的格式
 fn degrade_codec(settings: &mut QualitySettings, failed: &mut Vec<Codec>) -> bool {
     let want = settings.codec;
     if !failed.contains(&want) {
@@ -234,6 +248,7 @@ fn degrade_codec(settings: &mut QualitySettings, failed: &mut Vec<Codec>) -> boo
         Codec::H264
     };
     settings.codec = next;
+    settings.manual_codec = false;
     warn!(
         from = ?want,
         to = ?next,
@@ -256,6 +271,10 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
     let mut gpu_failures = 0u32;
     // 这台机器（或者控制端）出不了画面的编码格式：本会话不再试（见 [`degrade_codec`]）
     let mut failed_codecs: Vec<Codec> = Vec::new();
+    // 控制端手点选的格式已经按同格式重建了几次（手动优先：先保住它，再谈降档）
+    let mut manual_retries = 0u32;
+    // 上一版画质设置里的格式：换了格式就把"这个格式不行"的记录作废（手动选的更要作废）
+    let mut prev_codec = settings.codec;
     // 当前编码器上次编出帧的时刻（建好时先给一个）：太久不出帧就是卡住了，换格式
     let mut last_output: Option<Instant> = None;
     let (mut frame_seq, mut cursor_seq, mut shape_seq) = (0u64, 0u64, 0u64);
@@ -282,10 +301,19 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
             ver = v;
             let prev_short = settings.max_short;
             settings = *ctrl.settings.lock().unwrap();
+            // 控制端手动换了格式：之前记下的"这个格式不行"作废，按它要的重新试一次
+            // （手动优先，见 [`degrade_codec`]）
+            if settings.codec != prev_codec {
+                failed_codecs.retain(|c| *c != settings.codec);
+                manual_retries = 0;
+                prev_codec = settings.codec;
+            }
             // 控制端又送来一个这台机器上出不了画面的格式（它的设置里还记着）：继续用退下来的格式，
             // 别每次改画质都黑一次（见 [`degrade_codec`]）
             if failed_codecs.contains(&settings.codec) {
                 degrade_codec(&mut settings, &mut failed_codecs);
+                prev_codec = settings.codec;
+                manual_retries = 0;
             }
             // 只有 macOS 在采集时缩放，其余平台改分辨率不用换采集
             let resized = cfg!(target_os = "macos") && settings.max_short != prev_short;
@@ -430,7 +458,23 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
         // 换成下一个格式重来；已经在用 H.264 又没有卡死就照旧，什么也不做
         let stuck = enc.is_some() && last_output.is_some_and(|t| t.elapsed() > CODEC_IDLE_LIMIT);
         if ctrl.degrade.swap(false, Ordering::AcqRel) || stuck {
+            // 手动选的格式先不让：按同一个格式重建几次（MANUAL_RETRIES）还不行才降档。
+            // 用户自己在画质面板点的格式，被一次偶发卡顿顺手改掉是最难受的
+            if settings.manual_codec && manual_retries < MANUAL_RETRIES {
+                manual_retries += 1;
+                warn!(
+                    codec = ?settings.codec,
+                    retry = manual_retries,
+                    "the manually picked format isn't producing frames, retrying it"
+                );
+                drop_encoder(&mut enc);
+                last_output = None;
+                ctrl.force_key.store(true, Ordering::Release);
+                continue;
+            }
             if degrade_codec(&mut settings, &mut failed_codecs) {
+                prev_codec = settings.codec;
+                manual_retries = 0;
                 drop_encoder(&mut enc);
                 last_output = None;
                 ctrl.force_key.store(true, Ordering::Release);
@@ -453,8 +497,8 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 &frame,
                 &settings,
                 ctrl.flow.bitrate_kbps(),
-                hw_failures < 3,
-                gpu_failures < 2,
+                hw_failures < HW_FAILURES_MAX,
+                gpu_failures < GPU_FAILURES_MAX,
             ) {
                 Ok(e) => {
                     let mut info = e.info().clone();
@@ -468,12 +512,19 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                             "the encoder fell back to another format"
                         );
                         failed_codecs.push(settings.codec);
+                        // 手动选的格式这台机器根本编不了：别再按"手动优先"反复重试，
+                        // 记下实际用的格式，之后就跟自动协商一样走
+                        settings.manual_codec = false;
+                        prev_codec = settings.codec;
                     }
                     if !send(&HostMsg::Encoder(info)) {
                         break;
                     }
                     enc = Some(e);
                     last_output = Some(Instant::now());
+                    hw_failures = 0;
+                    gpu_failures = 0;
+                    manual_retries = 0;
                     force = true;
                 }
                 Err(e) => {
@@ -518,6 +569,10 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                     break;
                 }
                 last_output = Some(Instant::now());
+                // 这一帧编出来了：失败计数是"连续"的，清零（见 HW_FAILURES_MAX）
+                hw_failures = 0;
+                gpu_failures = 0;
+                manual_retries = 0;
                 let size = media::HEADER_LEN + ef.data.len();
                 if size > media::MAX_VIDEO_PACKET {
                     notice(Notice::CaptureFailed {
@@ -577,8 +632,10 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 }
                 // 硬件编码器、GPU 零拷贝都试遍了还编不出来：这个格式在这台机器上大概就是产不出画面，
                 // 直接换下一个（否则重建多少次都在这儿卡一轮）
-                if hw_failures >= 3 && gpu_failures >= 2 {
+                if hw_failures >= HW_FAILURES_MAX && gpu_failures >= GPU_FAILURES_MAX {
                     degrade_codec(&mut settings, &mut failed_codecs);
+                    prev_codec = settings.codec;
+                    manual_retries = 0;
                 }
                 drop_encoder(&mut enc);
                 ctrl.force_key.store(true, Ordering::Release);
@@ -606,6 +663,20 @@ mod tests {
         assert_eq!(s.codec, Codec::H264);
         assert!(!degrade_codec(&mut s, &mut failed));
         assert!(failed.contains(&Codec::AV1));
+    }
+
+    /// 手动选的格式降档之后不再是"手动"的：否则控制端下次送来画质设置时又被钉回那个用不了的格式
+    #[test]
+    fn degrade_codec_clears_the_manual_flag() {
+        let mut s = QualitySettings {
+            codec: Codec::H265,
+            manual_codec: true,
+            ..QualitySettings::default()
+        };
+        let mut failed = Vec::new();
+        assert!(degrade_codec(&mut s, &mut failed));
+        assert!(!s.manual_codec);
+        assert_eq!(s.codec, Codec::H264);
     }
     #[test]
     fn stopping_encoder_interrupts_a_full_output_queue() {
