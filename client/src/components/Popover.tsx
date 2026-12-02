@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
-
-/** 弹出层底边离窗口底边至少留这么多 */
-const BOTTOM_MARGIN = 12;
+import { fitPopover } from "../lib/popoverFit";
 
 /**
  * 弹出层（工具栏菜单、画质面板、主菜单）：点击外面或按 Esc 时关闭。
@@ -11,6 +9,7 @@ const BOTTOM_MARGIN = 12;
  *
  * 弹出层下面还剩多高写在 CSS 变量 `--pop-max-h` 里（窗口变大变小时更新）：内容多的弹出层（画质面板）
  * 用它做 max-height、放不下就滚动，窗口很矮时也不会有一截跑到窗口外面。
+ * 横向同理：放不下时会整体推回窗口内（见 lib/popoverFit.ts）。
  */
 export function Popover({ className, onClose, children }: { className: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -35,15 +34,16 @@ export function Popover({ className, onClose, children }: { className: string; o
     const el = ref.current;
     const anchor = el?.parentElement;
     if (!el || !anchor) return;
-    const fit = () => {
-      // offsetTop 是相对 .menu-anchor 的布局位置，不受弹出动画（translateY）影响；
-      // 锚点用 getBoundingClientRect：全屏时悬浮工具栏是用 transform 放下来的
-      const top = anchor.getBoundingClientRect().top + el.offsetTop;
-      el.style.setProperty("--pop-max-h", `${Math.max(160, window.innerHeight - top - BOTTOM_MARGIN)}px`);
-    };
+    const fit = () => fitPopover(el, anchor);
     fit();
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    // 面板内容变了（画质面板切换预设、语言切换、底部编码器信息出现）宽度可能变，重新收一次
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    ro?.observe(el);
+    return () => {
+      window.removeEventListener("resize", fit);
+      ro?.disconnect();
+    };
   }, []);
   return (
     // 标签栏整个是窗口的拖动区域：弹出层里的空白处不能拖动窗口
