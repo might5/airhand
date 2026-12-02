@@ -84,19 +84,50 @@ struct ConnectView: View {
         }
     }
 
+    /// 会话刚接上时 hostOs 可能还是空的（对端还没回 grant），这时用“我的设备”里存过的系统兜底，
+    /// 否则同一台机器会在上面显示中性图标、在下面显示它的真实机身，看起来像两台
+    private func liveOs(_ s: RemoteSession) -> OsKind {
+        if s.os != .unknown { return s.os }
+        return app.devices.list.first { $0.code == s.code }?.os ?? .unknown
+    }
+
     private func liveCard(_ s: RemoteSession) -> some View {
         Button { app.showingSession = true } label: {
-            HStack(spacing: 12) {
-                DeviceIcon(os: s.os, size: 40, solid: Home.avatarFill, lineColor: Home.edge2, iconTint: Home.text)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 13) {
+                // 和下面“我的设备”共用同一枚拟物图标（DeviceThumb）：同一台机器在两处长得一样，
+                // 不再用 SF Symbol 的扁平方框，靠机身轮廓区分系统
+                DeviceThumb(os: liveOs(s), size: 46)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(s.hostName).font(.headline).foregroundStyle(Home.text)
-                    Text(L.t("session_live_card")).font(.caption).foregroundStyle(Home.text2)
+                    HStack(spacing: 6) {
+                        Circle().fill(Home.good).frame(width: 6, height: 6)
+                        Text(L.t("session_live_card")).font(.caption).foregroundStyle(Home.text2)
+                    }
                 }
-                Spacer()
-                Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(Home.text3)
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Home.text3)
             }
             .padding(16)
-            .background(Home.item, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background {
+                // 高亮：会话还在跑，这张卡要压过下面的普通设备行——底色叠一层品牌渐变，
+                // 外圈一圈品牌描边，再加一层同色柔光，不是只把文字调亮
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Home.item)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(LinearGradient(colors: [Home.brand1.opacity(0.18), Home.brand3.opacity(0.10)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [Home.brand1.opacity(0.85), Home.brand3.opacity(0.55)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing),
+                                  lineWidth: 1.2)
+            }
+            .shadow(color: Home.brand1.opacity(0.26), radius: 14, y: 4)
         }
         .buttonStyle(.plain)
     }
