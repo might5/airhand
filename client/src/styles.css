@@ -1751,69 +1751,49 @@ kbd {
      不看视口 —— 全屏/专注模式下这条悬浮状态条比视口窄，按视口判断永远判不准 */
   container-type: inline-size;
   container-name: addr;
+  /* .addr-mirror（量宽度的镜像）用它做包含块，脱离文档流后不占位、不影响布局 */
+  position: relative;
 }
-/* 尾部空白吸收器：设备名、统计、编码标识三者从左往右紧密排，多余宽度全部丢到最右边。
-   没有它的话（统计也不 grow 时），空白会夹在编码标签后面，看起来仍然不整齐；
-   它只在有剩余空间时占位，空间不够时宽度被压到 0，不会影响其它项。 */
-.addr::after {
-  content: "";
-  flex: 1 1 auto;
-  min-width: 0;
+/* 窄屏上「藏哪几项」不再按固定阈值切档，而是由 useStatFit（SessionView.tsx）实测每项固有宽度、
+  按 .addr-stats 真实可用宽度逐项塞：塞不下的项打上 .stat-off，其余照旧显示。
+   以前 >560 全显 / <560 藏分辨率 / <460 只留 fps 与延迟，阈值是拍出来的 —— 手机竖屏必然落进最窄档，
+   还有几十像素富余也把码率藏了；而且只看容器宽度、不管设备名占了多少，名字短时同样被砍。 */
+.addr-stats .stat-off {
+  display: none;
 }
-/* 地址栏略窄：先牺牲分辨率（画质面板里还能看到），再牺牲直连/中转。
-   编码软硬标识（H265 H/W 这类）任何宽度都不藏 —— 它是最能解释"画面糊、机器烫"的线索，
-   Web / iOS / Android / TV 四端统一保留。 */
-@container addr (max-width: 560px) {
-  .addr .stat-res {
-    display: none;
-  }
+/* 量固有宽度用的镜像：同一组统计项、同样的字号与间距，但完全不可见、不参与布局。
+   位置钉在 .addr 左侧外面，尺寸不撑开任何东西。 */
+.addr-mirror {
+  position: absolute;
+  top: 0;
+  left: -9999px;
+  display: flex;
+  /* 必须 max-content + 不许压缩：默认 shrink-to-fit 会被 .addr 的宽度卡住，
+     子项跟着被 flex 压缩，量出来的宽度就比真实渲染小，又会把本该藏掉的项塞进去 */
+  width: max-content;
+  max-width: none;
+  flex-wrap: nowrap;
+  gap: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
 }
-/* 窄屏（手机竖屏、手机横屏、窄窗口）：状态条只留 fps 与延迟两项，其余统计一律收起。
-   码率与"直连 / 音画 xx ms / 分辨率"都是补充信息，手机上一屏塞六项只能横向划着看，
-   不如只给最关键的两项，整条状态不滚动就能看全。
-   断开/连接中时整条只有一个状态文字，不能用这条规则把它一起藏掉（:not(:only-child) 就是为此）。 */
-@container addr (max-width: 460px) {
-  .addr .stat-kbps,
-  .addr .stat-res {
-    display: none;
-  }
-  .addr-stats > span.muted:not(:only-child) {
-    display: none;
-  }
-  /* 只剩两项后不再参与收缩：让它按内容宽度定住，轮到设备名去让位。
-     否则浏览器仍按 shrink 把这两项一起压窄，"18 ms" 会被裁掉半截还得横向划。
-     选择器带 .addr 提高优先级，因为基础规则 .addr-stats 写在文件更靠后的位置。 */
-  .addr .addr-stats {
-    flex: 1 0 auto;
-  }
+.addr-mirror > span {
+  flex: 0 0 auto;
 }
-/* 手机横屏（屏高很矮，844×390 / 780×360 这类）：地址栏虽然宽过 460（专注模式的工具栏更宽），
-   但屏幕高度只有 300 多，一串统计只能横向划着看，和竖屏是同一个体验问题，按同一条策略收敛。
-   用屏高而不是屏宽判断：宽屏桌面窗口高度都远大于 480，不会被这条规则误伤。 */
-@media (max-height: 480px) {
-  @container addr (min-width: 461px) {
-    .addr .stat-kbps,
-    .addr .stat-res {
-      display: none;
-    }
-    .addr-stats > span.muted:not(:only-child) {
-      display: none;
-    }
-    .addr .addr-stats {
-      flex: 1 0 auto;
-    }
-  }
-}
-/* 再把安全码也收起来（标题栏和画质面板里都有），把宽度让给 fps / 延迟两项核心数据。
-   按地址栏自己的宽度判断，不用视口宽度：全屏/专注模式里这条悬浮状态条比视口窄一圈，
-   视口 430、地址栏只有 372 的时候也该收。 */
+/* 再把安全码也收起来（标题栏和画质面板里都有）。 */
 @container addr (max-width: 420px) {
   .addr .addr-code {
     display: none;
   }
 }
 @container addr (max-width: 340px) {
-  .addr-stats {
+  .addr-stats,
+  /* 镜像的间距必须跟着一起改，否则量出来的宽度比实际渲染大，会误判成"放不下" */
+  .addr-mirror {
     gap: 8px;
   }
 }
@@ -1864,20 +1844,18 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* 放不下时统计信息可以横向划着看（手机、窄窗口）：从右边排起，帧率和延迟留到最后才被挤出去
- * flex-basis 用 auto 而不是 0：basis 为 0 时一旦要收缩就先被压成 0，
- * 手机竖屏上只剩二三十像素，看起来就是"状态条被吃掉了"。 */
+/* 统计区：紧跟设备名靠左排，内容是「帧率 → 延迟 → 码率 → 编码软硬 → 分辨率 → 直连/中转 → 音画同步」。
+ * 关键在于它拿走设备名剩下的全部宽度（flex: 1 1 0，basis 为 0 才不随内容忽宽忽窄），
+ * 再由 useStatFit 按这个真实可用宽度决定谁留下 —— 所以永远不会有横向滚动，
+ * 也不会出现「统计被推到最右边、左边一大片空白」（以前的 flex-end）。
+ * 原来按固定阈值整组砍项的断点规则已删除，改由测量决定。 */
 .addr-stats {
-  /* 关键：不 grow、也不靠右贴边 —— 统计紧跟在设备名后面排，剩余空白由 .addr::after 在尾部吸收。
-     以前是 flex:1 + safe flex-end，设备名短的时候整串统计被推到最右边，左边留下大片空白，
-     看起来就像"前面空着、后面挤成一团"。 */
-  flex: 0 1 auto;
-  /* 留够"连接已断开"这类最短状态文字的宽度，再窄就压设备名，不要把状态文字裁掉 */
-  min-width: 64px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
+  flex: 1 1 0;
+  /* 不用 64px 下限：宽度就是"设备名之后真正剩下的空间"，少于多少都照实告诉 useStatFit，
+     让它把能塞的项塞进这几十像素，而不是先把统计区顶宽再去压设备名 */
+  min-width: 0;
+  /* 兜底：理论上量过宽度不会溢出，万一字体异步加载导致瞬时变宽，也只在胶囊里裁掉，不出现滚动条 */
+  overflow: hidden;
   display: flex;
   justify-content: flex-start;
   gap: 12px;
@@ -1886,8 +1864,18 @@ kbd {
   color: var(--text-2);
   white-space: nowrap;
 }
-.addr-stats::-webkit-scrollbar {
-  display: none;
+/* 每一项都按自己的内容宽度定住（藏不藏由 useStatFit 决定，不靠 flex 挤压）：
+   被压窄的话 "18 ms" 会被裁成 "18 m"，看起来像坏了。 */
+.addr-stats > span {
+  flex: 0 0 auto;
+}
+/* 非 live 时里面只有一个状态文字（"正在连接…"/"对方已断开"），让它占满并自己省略，
+   否则被上面的 flex:0 0 auto 顶出去，右边会被 overflow:hidden 生硬地切掉 */
+.addr-stats > span:only-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .rtt.good {
   color: var(--good);
@@ -1911,8 +1899,9 @@ kbd {
   white-space: nowrap;
 }
 .addr .tag {
-  /* 不参与收缩：宁可让统计先缩（分辨率、直连/中转已在窄屏断点里让位），
-     也不要把编码软硬标识压成省略号 —— 四端统一"编码标识最后才让位"。 */
+  /* 编码标签现在是统计区里的第四项（帧率 → 延迟 → 码率 → 编码软硬），并且被标成必须项：
+     空间不够时被藏掉的是它右边的分辨率、直连/中转、音画同步，它自己永不压缩、永不隐藏。
+     四端统一"编码标识必须可见"。 */
   flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;

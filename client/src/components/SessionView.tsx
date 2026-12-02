@@ -194,6 +194,92 @@ export function useNarrowToolbar(ref: RefObject<HTMLElement | null>) {
   return narrow;
 }
 
+/** 设备名被压缩时的保底宽度（像素）：圆点 + 两三个字，再窄就认不出是哪台机器了 */
+const MIN_NAME_W = 96;
+
+/** 状态条统计项「放不下才藏」。
+ *
+ *  以前是按地址栏宽度切几档（>560 全显示、<560 藏分辨率、<460 只留 fps 与延迟）：
+ *  阈值是拍出来的，手机竖屏必然落进最窄那一档，明明还有几十像素富余也把码率藏了；
+ *  而且判定的是容器宽度，跟设备名占了多少无关 —— 名字短的时候一样被砍。
+ *
+ *  现在改成真测量：`mirror` 是一份不可见、不参与布局的同一组项（宽度等于它们各自的固有宽度），
+ *  拿 `.addr-stats` 真实分到的可用宽度去逐项塞，塞不下的打 `stat-off`。
+ *  `data-must` 的项（帧率、延迟、编码软硬标识）先落位、永不隐藏；
+ *  其余项按 DOM 顺序（= 优先级从左到右）依次尝试；一旦某项放不下，它右边的全部一起让位，
+ *  所以隐藏顺序永远是「音画同步 → 直连/中转 → 分辨率 → 码率」，不会跳着留更靠后的项，也不横向滚动。
+ */
+function useStatFit(box: RefObject<HTMLDivElement | null>, mirror: RefObject<HTMLDivElement | null>) {
+  const [off, setOff] = useState<string[]>([]);
+  useLayoutEffect(() => {
+    const b = box.current;
+    const m = mirror.current;
+    if (!b || !m) return;
+    const fit = () => {
+      const kids = Array.from(m.children) as HTMLElement[];
+      // 没有统计项（断开 / 连接中，只有一个状态文字）：把上一轮的宽度地板撤掉，
+      // 否则那条居中的状态文字会被硬撑到几百像素宽
+      if (!kids.length) {
+        b.style.minWidth = "";
+        setOff((prev) => (prev.length ? [] : prev));
+        return;
+      }
+      const cs = getComputedStyle(b);
+      const gap = parseFloat(cs.columnGap) || 0;
+      const width = kids.map((k) => k.getBoundingClientRect().width);
+      // 第一轮：必须项（帧率、延迟、编码软硬）先落位 —— 它们之间各算一个间距
+      let mustTotal = 0;
+      const must: boolean[] = [];
+      kids.forEach((k, i) => {
+        const isMust = k.dataset.must === "1";
+        must.push(isMust);
+        if (isMust) mustTotal += (mustTotal > 0 ? gap : 0) + width[i];
+      });
+      // 量之前先把上一轮的地板清零：地板本身会挡住 flex 收缩，窗口从宽变窄时
+      // 统计区就永远缩不回去，量出来的可用宽度只会越来越宽，该藏的项也就永远藏不掉。
+      // 清零后拿到的是「设备名保持自然宽时统计区能分到多少」，这是与地板无关的稳定基准。
+      b.style.minWidth = "0px";
+      const avail = b.clientWidth;
+      if (avail <= 0) return;
+      // 设备名可以让位：名字自己有省略号，宁可短一点也别把统计数字挤没。
+      // 能抢的宽度 = 名字当前宽 - 保底宽（保底 = 圆点 + 两三个字，还认得出是哪台机器）。
+      // 这个「可用宽度 + 可抢宽度」化简后等于 内容宽 - 间距 - 保底宽，与名字当前多宽无关，
+      // 所以不会出现「压了就多显示、多显示了又放开」的来回抖动。
+      const nameEl = b.parentElement?.querySelector<HTMLElement>(".addr-title");
+      const nameW = nameEl ? nameEl.getBoundingClientRect().width : 0;
+      const cap = avail + Math.max(0, nameW - MIN_NAME_W);
+      // 第二轮：可选项目按优先级（DOM 顺序）依次塞。一旦有一项塞不下，它右边的全部一起藏 ——
+      // 保证隐藏顺序严格是「音画同步 → 直连/中转 → 分辨率 → 码率」，绝不跳过某项留着更靠后的
+      let used = mustTotal;
+      let blocked = false;
+      const out: string[] = [];
+      kids.forEach((k, i) => {
+        if (must[i]) return;
+        if (!blocked && width[i] > 0 && used + gap + width[i] <= cap) {
+          used += gap + width[i];
+          return;
+        }
+        blocked = true;
+        out.push(k.dataset.key || String(i));
+      });
+      // 把统计区的地板钉在「最终要显示的那些项」的宽度上：flex 才会真的从设备名身上拿走空间
+      const floor = `${Math.ceil(used)}px`;
+      if (b.style.minWidth !== floor) b.style.minWidth = floor;
+      setOff((prev) => (prev.join("\u0000") === out.join("\u0000") ? prev : out));
+    };
+    fit();
+    // 只盯「.addr 的宽度」和「镜像的宽度」，绝不盯 .addr-stats 自己：
+    // fit 会改它自己的 min-width，盯着它就会形成 ResizeObserver 自触发死循环。
+    // .addr 的宽度由工具栏决定、不受内容影响，镜像是内容固有宽度的代理，两者足够覆盖所有变化。
+    const ro = new ResizeObserver(() => fit());
+    const host = b.parentElement;
+    if (host) ro.observe(host);
+    ro.observe(m);
+    return () => ro.disconnect();
+  }, [box, mirror]);
+  return off;
+}
+
 export function SessionView({ s }: { s: RemoteSession }) {
   // 订阅语言切换（文案直接用导入的 t）
   useT();
@@ -222,6 +308,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const reveal = useToolbarReveal(immersive, toolbarRef);
   // 工具栏太窄（手机、竖屏、窄窗口）时只留常用的几个按钮，其余收进「更多」里：状态条不许顶出屏幕
   const narrow = useNarrowToolbar(toolbarRef);
+  // 地址栏统计项：真量宽度决定谁留谁藏，不再按固定阈值整组砍掉（见 useStatFit）
+  const statsRef = useRef<HTMLDivElement>(null);
+  const statsMirrorRef = useRef<HTMLDivElement>(null);
+  const statsOff = useStatFit(statsRef, statsMirrorRef);
   const [moreOpen, setMoreOpen] = useState(false);
   // 专注模式：工具栏默认收着，点悬浮球才出来；菜单开着的时候不收起（见下面的 CSS :has(.popover)）
   const compact = useStore((st) => st.chrome === "compact");
@@ -298,6 +388,55 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
 
+  /** 地址栏统计项，数组顺序 = 从左到右的显示顺序 = 从右往左的隐藏优先级（末尾最先被藏）。
+   *  must 的三项（帧率、延迟、编码软硬）任何宽度下都留着，其余项放不下才让位。 */
+  const statItems: { key: string; must?: boolean; node: ReactNode }[] = [];
+  if (live) {
+    statItems.push(
+      { key: "fps", must: true, node: <>{Math.round(st.fps)} fps</> },
+      { key: "rtt", must: true, node: <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span> },
+      { key: "kbps", node: <>{fmtKbps(st.kbps)}</> },
+    );
+    if (s.encoder) {
+      statItems.push({
+        key: "codec",
+        must: true,
+        node: (
+          <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
+            <IconCpu size={13} />
+            <span className="tag-text">
+              {CODEC_LABEL[s.encoder.codec]}{" "}
+              <span className={s.encoder.hardware ? "codec-hw" : "codec-sw"}>{codecMark(s.encoder.hardware)}</span>
+            </span>
+          </span>
+        ),
+      });
+    }
+    if (st.width > 0) {
+      statItems.push({ key: "res", node: <span className="muted">{st.width}×{st.height}</span> });
+    }
+    if (st.width > 0) {
+      statItems.push({
+        key: "path",
+        node: (
+          <span className="muted" title={t("session.pathTitle")}>
+            {st.direct ? t("session.direct") : t("session.relayed")}
+          </span>
+        ),
+      });
+    }
+    if (s.syncActive && s.syncStats.videoDelayMs >= 5) {
+      statItems.push({
+        key: "sync",
+        node: (
+          <span className="muted" title={t("session.syncTitle")}>
+            {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
+          </span>
+        ),
+      });
+    }
+  }
+
   return (
     <div className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}>
       {immersive && <div className="hot-edge" />}
@@ -324,45 +463,29 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <span className="host">{title}</span>
             </div>
           )}
-          {/* 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧：帧率、码率、延迟、
-              直连/中转、音画同步延迟、分辨率、编码格式（Web / iOS / Android / TV 统一策略）。
+          {/* 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧：帧率、延迟、码率、
+              编码软硬标识、分辨率、直连/中转、音画同步延迟（Web / iOS / Android / TV 统一策略）。
+              顺序即优先级：越靠右越先被藏，帧率、延迟、编码标识任何宽度下都在。
               断开、重连、连接中这类状态文字必须留着，否则出问题看不出原因。 */}
-          <div className="addr-stats">
+          <div className="addr-stats" ref={statsRef}>
             {live ? (
-              <>
-                <span>{Math.round(st.fps)} fps</span>
-                {/* 窄屏上由 .stat-kbps 规则藏掉，只留 fps 与延迟两项 */}
-                <span className="stat-kbps">{fmtKbps(st.kbps)}</span>
-                <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>
-                {st.width > 0 && (
-                  <span className="muted" title={t("session.pathTitle")}>
-                    {st.direct ? t("session.direct") : t("session.relayed")}
-                  </span>
-                )}
-                {s.syncActive && s.syncStats.videoDelayMs >= 5 && (
-                  <span className="muted" title={t("session.syncTitle")}>
-                    {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
-                  </span>
-                )}
-                {st.width > 0 && (
-                  <span className="muted stat-res">
-                    {st.width}×{st.height}
-                  </span>
-                )}
-              </>
+              statItems.map((it) => (
+                <span key={it.key} className={statsOff.includes(it.key) ? "stat-off" : undefined}>
+                  {it.node}
+                </span>
+              ))
             ) : (
               <span className="muted">{sessionStateText(s)}</span>
             )}
           </div>
-          {s.encoder && live && (
-            <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
-              <IconCpu size={13} />
-              <span className="tag-text">
-                {CODEC_LABEL[s.encoder.codec]}{" "}
-                <span className={s.encoder.hardware ? "codec-hw" : "codec-sw"}>{codecMark(s.encoder.hardware)}</span>
+          {/* 量固有宽度用：脱离文档流、不可见，只让 useStatFit 拿到每一项「本来要多宽」 */}
+          <div className="addr-mirror" aria-hidden="true" ref={statsMirrorRef}>
+            {statItems.map((it) => (
+              <span key={it.key} data-key={it.key} data-must={it.must ? "1" : undefined}>
+                {it.node}
               </span>
-            </span>
-          )}
+            ))}
+          </div>
         </div>
 
         <div className="tb-right">

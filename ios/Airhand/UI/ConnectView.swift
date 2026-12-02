@@ -161,12 +161,12 @@ struct ConnectView: View {
     /// 一层胶囊玻璃 + 图标文字，`PasteButton` 只作为透明点击载体铺满整颗药丸。
     private var pastePill: some View {
         HStack(spacing: 6) {
-            Image(systemName: "doc.on.clipboard").font(.system(size: 14, weight: .medium))
+            Image(systemName: "doc.on.clipboard").font(.system(size: 15, weight: .medium))
             Text(L.t("connect_paste")).font(.subheadline.weight(.semibold))
         }
         .foregroundStyle(Home.text)
-        .padding(.horizontal, 16)
-        .frame(height: 52)
+        .padding(.horizontal, 18)
+        .frame(height: 44)
         .background { GlassSurface(Capsule()) }
         .overlay { Capsule().strokeBorder(Home.edge) }
         .overlay {
@@ -372,30 +372,30 @@ struct ServerPill: View {
                     ProgressView().controlSize(.mini).tint(s.color)
                 } else {
                     Circle().fill(s.color)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 8, height: 8)
                         .shadow(color: s.color.opacity(0.8), radius: 4)
                 }
                 Text(s.text)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Home.text2)
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.leading, 12)
-            .padding(.trailing, 2)
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
 
             Button { app.showSettings = true } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 19, weight: .medium))
                     .foregroundStyle(Home.text)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 34, height: 34)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .padding(.trailing, 5)
+            .padding(.trailing, 6)
             .accessibilityLabel(L.t("tab_settings"))
         }
-        .frame(height: 40)
+        .frame(height: 44)
         // 和工具栏、状态胶囊同一套液态玻璃：整颗药丸一块玻璃，齿轮不是另一块
         .background { GlassSurface(Capsule()) }
         .overlay(Capsule().strokeBorder(Home.edge))
