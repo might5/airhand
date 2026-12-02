@@ -5,7 +5,7 @@ import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { errorText, noticeText, problemText, sessionStateText } from "../lib/messages";
-import { CODEC_LABEL } from "../lib/presets";
+import { CODEC_LABEL, codecMark } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useSessionTitle, useStore, type TouchMode } from "../lib/store";
 import { useTouchable } from "../lib/touchable";
@@ -358,7 +358,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
               <IconCpu size={13} />
               <span className="tag-text">
-                {CODEC_LABEL[s.encoder.codec]} · {s.encoder.hardware ? t("session.hwEncoding") : t("session.swEncoding")}
+                {CODEC_LABEL[s.encoder.codec]}{" "}
+                <span className={s.encoder.hardware ? "codec-hw" : "codec-sw"}>{codecMark(s.encoder.hardware)}</span>
               </span>
             </span>
           )}

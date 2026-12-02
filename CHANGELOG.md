@@ -3,6 +3,19 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.5-rc.6 — 2026-12-03
+
+### 变更
+
+- **会话信息栏的「编码方式」改成极简写法**。编码名只用 `AV1` / `H265` / `H264` 三种短拼写（原来网页与 iOS 写 `H.265 / HEVC`、安卓写 `H.265 / HEVC`），软硬解码压成标识：硬解 `H/W`、软解 `S/W`，中间一个空格，例如 `H265 H/W`、`H264 S/W`。**硬解的 `H/W` 用橙色高亮**（网页 `--ok`、iOS `Home.warn`、安卓 `Home.warn`，三端同一支暖橙），`S/W` 用次要文字色。网页 `client/src/lib/presets.ts` 的 `CODEC_LABEL` 与 `SessionView.tsx` 的编码 `.tag`（删除「硬件编码 / 软件编码」这类中文长文案）、iOS `Codec.label` 与 `OrbToolbar` 状态条、安卓 `Codec.label` 与手机端主菜单头 / 电视端信息条，四端同一规则。
+- iOS、安卓的编码项优先显示被控端报上来的**实际**编码（`session.encoder.codec`），还没收到编码器上报时（连接中）回落设置里的格式，此时不猜软硬，只显示编码名。
+
+### 说明
+
+- 帧率、延时、码率、分辨率、直连/中转等其余字段的显示与阈值一概没动；设备名封顶（窄于 460pt 时只留 fps 与延迟）也没动。
+- 编码项从「H.265 / HEVC · 硬件编码」缩到「H265 H/W」，状态条宽度更宽松，不换行、不溢出；网页 `.tag-text` 原有的省略号兜底保持不变。
+- 网页 `tsc --noEmit` 通过；iOS `swiftc -parse` 全量通过；安卓本机无 JDK / Android SDK，只做了 import、括号配平与 `Home.warn` 成员引用自查，出包以 CI 为准。
+
 ## v0.4.5-rc.5 — 2026-12-03
 
 ### 修复

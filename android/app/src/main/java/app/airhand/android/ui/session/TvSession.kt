@@ -40,6 +40,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -77,6 +81,7 @@ import app.airhand.android.data.ScaleMode
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.phone.presetName
 import app.airhand.android.ui.theme.Brand
+import app.airhand.android.ui.theme.Home
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -259,17 +264,29 @@ private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
     val encoder by session.encoder.collectAsState()
     // 不显示控制码（安全码），其余运行信息照旧：编码格式 + 分辨率、帧率、延时、码率、直连/中转
     //（Web / iOS / 手机端同一策略）
+    // 编码格式：短名 + 软硬标识，硬解的 H/W 用 warn 橙高亮，软解的 S/W 用次要色
+    val codecPart = encoder?.let { e ->
+        buildAnnotatedString {
+            append(e.codec.label)
+            append(" ")
+            withStyle(SpanStyle(color = if (e.hardware) Home.warn else Color.White.copy(alpha = 0.66f))) {
+                append(if (e.hardware) "H/W" else "S/W")
+            }
+            append(" ${e.width}×${e.height}")
+        }
+    }
     val parts = listOfNotNull(
-        name.ifBlank { null },
-        encoder?.let { "${it.codec.label} ${it.width}×${it.height}" },
-        stats?.let { "${it.fps.roundToInt()} fps" },
-        stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
-        stats?.let { "%.1f Mbps".format(it.kbps / 1000) },
+        name.ifBlank { null }?.let { AnnotatedString(it) },
+        codecPart,
+        stats?.let { AnnotatedString("${it.fps.roundToInt()} fps") },
+        stats?.rttMs?.let { AnnotatedString(stringResource(R.string.latency_ms, it.roundToInt())) },
+        stats?.let { AnnotatedString("%.1f Mbps".format(it.kbps / 1000)) },
         // 画面走的路：收到画面之后才知道
-        stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
+        stats?.takeIf { it.width > 0 }?.let { AnnotatedString(stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed)) },
     )
+    val line = parts.reduceOrNull { acc, p -> acc + "  ·  " + p } ?: AnnotatedString("")
     Text(
-        parts.joinToString("  ·  "),
+        line,
         color = Color.White,
         fontSize = 16.sp,
         modifier = modifier

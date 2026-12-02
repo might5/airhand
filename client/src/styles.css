@@ -1913,6 +1913,13 @@ kbd {
   color: var(--accent);
   background: rgba(203, 184, 150, 0.1);
 }
+/* 编码标签里的软硬标识：硬解橙色（与 iOS / Android 的 warn 同色），软解用次要色 */
+.codec-hw {
+  color: var(--ok);
+}
+.codec-sw {
+  color: var(--text-3);
+}
 .tb-right {
   flex: 0 1 auto;
   min-width: 0;

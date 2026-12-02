@@ -199,8 +199,23 @@ struct OrbToolbar: View {
             }
         }
         if !narrow {
-            infoText(Text(session.quality.codec.label))
+            // 编码格式：优先用被控端报上来的实际编码，还没收到（连接中）就用设置里的格式
+            if let e = session.encoder {
+                infoCodec(Text(e.codec.label + " ").foregroundColor(inkSub)
+                    + Text(Codec.mark(hardware: e.hardware))
+                    .foregroundColor(e.hardware ? Home.warn : inkSub.opacity(0.66)))
+            } else {
+                infoText(Text(session.quality.codec.label))
+            }
         }
+    }
+
+    /// 编码项：编码名用字面色、软硬标识自带上色，所以颜色由调用方拼好，这里只统一样式
+    private func infoCodec(_ t: Text) -> some View {
+        t.font(.system(size: 12, weight: .medium).monospacedDigit())
+            .lineLimit(1)
+            .fixedSize()
+            .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
     }
 
     /// 信息小字统一这一套字号 / 颜色 / 阴影（玻璃上不投影会糊进画面）

@@ -5,8 +5,8 @@ import org.json.JSONObject
 
 /** 视频编码格式，与 Rust 的 `airhand_proto::session::Codec` 对应（JSON 里是 `wire`，媒体包头里是 `id`） */
 enum class Codec(val id: Int, val wire: String, val mime: String, val label: String) {
-    H264(0, "h264", "video/avc", "H.264"),
-    H265(1, "h265", "video/hevc", "H.265 / HEVC"),
+    H264(0, "h264", "video/avc", "H264"),
+    H265(1, "h265", "video/hevc", "H265"),
     AV1(2, "av1", "video/av01", "AV1");
 
     companion object {

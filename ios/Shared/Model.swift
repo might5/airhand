@@ -6,8 +6,11 @@ enum Codec: Int, CaseIterable, Codable, Identifiable {
 
     var id: Int { rawValue }
     var wire: String { ["h264", "h265", "av1"][rawValue] }
-    var label: String { ["H.264", "H.265 / HEVC", "AV1"][rawValue] }
-    var short: String { ["H.264", "HEVC", "AV1"][rawValue] }
+    var label: String { ["H264", "H265", "AV1"][rawValue] }
+    var short: String { ["H264", "H265", "AV1"][rawValue] }
+
+    /// 信息栏编码项的软硬标识：硬解 `H/W`（橙色高亮）、软解 `S/W`（次要色）
+    static func mark(hardware: Bool) -> String { hardware ? "H/W" : "S/W" }
 
     static func fromWire(_ s: String?) -> Codec? {
         guard let s else { return nil }

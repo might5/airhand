@@ -110,6 +110,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -143,6 +147,7 @@ import app.airhand.android.ui.phone.wheelModeDesc
 import app.airhand.android.ui.phone.wheelModeName
 import app.airhand.android.ui.snapPercent
 import app.airhand.android.ui.theme.Brand
+import app.airhand.android.ui.theme.Home
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -805,22 +810,33 @@ private fun MainMenu(
             Text(name.ifBlank { Code.format(session.code) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // 不显示控制码（安全码 / 六位数字码），其余运行信息照旧：编码格式、分辨率、帧率、延时、
             // 码率、直连/中转（Web / iOS / TV 同一策略）
+            val sub = MaterialTheme.colorScheme.onSurfaceVariant
+            // 编码格式：短名 + 软硬标识，硬解的 H/W 用 warn 橙高亮，软解的 S/W 用次要色
+            val codecPart = encoder?.let { e ->
+                buildAnnotatedString {
+                    append(e.codec.label)
+                    append(" ")
+                    withStyle(SpanStyle(color = if (e.hardware) Home.warn else sub.copy(alpha = 0.7f))) {
+                        append(if (e.hardware) "H/W" else "S/W")
+                    }
+                }
+            }
             val parts = listOfNotNull(
-                encoder?.codec?.label,
-                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { "${it.first}×${it.second}" },
-                stats?.let { "${it.fps.roundToInt()} fps" },
-                stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
-                stats?.let { if (it.kbps >= 1000) "%.1f Mbps".format(it.kbps / 1000) else "${it.kbps.roundToInt()} kbps" },
+                codecPart,
+                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { AnnotatedString("${it.first}×${it.second}") },
+                stats?.let { AnnotatedString("${it.fps.roundToInt()} fps") },
+                stats?.rttMs?.let { AnnotatedString(stringResource(R.string.latency_ms, it.roundToInt())) },
+                stats?.let { AnnotatedString(if (it.kbps >= 1000) "%.1f Mbps".format(it.kbps / 1000) else "${it.kbps.roundToInt()} kbps") },
                 // 画面走的路：收到画面之后才知道
-                stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
+                stats?.takeIf { it.width > 0 }?.let { AnnotatedString(stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed)) },
             )
             // 一行放不下就整行不占位（以前拿控制码兜底，现在宁可空着也不显示控制码）
-            val line = parts.joinToString(" · ")
-            if (line.isNotEmpty()) {
+            val line = parts.reduceOrNull { acc, p -> acc + " · " + p }
+            if (line != null) {
                 Text(
                     line,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = sub,
                 )
             }
         }

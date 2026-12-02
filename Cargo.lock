@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "airhand-server"
-version = "0.4.5-rc.5"
+version = "0.4.5-rc.6"
 dependencies = [
  "airhand-link",
  "airhand-proto",

@@ -44,7 +44,12 @@ export function matchPreset(s: QualitySettings): PresetId | null {
 }
 
 export const CODEC_LABEL: Record<Codec, string> = {
-  h264: "H.264",
-  h265: "H.265 / HEVC",
+  h264: "H264",
+  h265: "H265",
   av1: "AV1",
 };
+
+/** 信息栏编码标签的软硬标识：硬解 `H/W`（橙色高亮），软解 `S/W`（次要色）。 */
+export function codecMark(hardware: boolean): string {
+  return hardware ? "H/W" : "S/W";
+}
