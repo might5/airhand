@@ -22,6 +22,7 @@ final class AudioIO {
     private var source: AVAudioSourceNode!
     private var renderLock = os_unfair_lock()
     private var render: Render?
+    /// 也由 renderLock 保护：静音挂起要判断"录着麦克风时不能停引擎"，那是从渲染回调线程问的
     private var tap: Tap?
     /// 起不来时把原因交出去：菜单上能看到原因，而不是只有一条 Console 日志
     var onError: ((String) -> Void)?
@@ -111,10 +112,18 @@ final class AudioIO {
         }
     }
 
+    /// 麦克风是否在录：录着的时候引擎不能停（它同时负责采集），静音挂起就没有意义
+    var micActive: Bool {
+        os_unfair_lock_lock(&renderLock); defer { os_unfair_lock_unlock(&renderLock) }
+        return tap != nil
+    }
+
     func setMic(_ t: Tap?) throws {
         var err: Error?
         queue.sync {
+            os_unfair_lock_lock(&renderLock)
             tap = t
+            os_unfair_lock_unlock(&renderLock)
             do { try configure() } catch { err = error }
         }
         if let err { throw err }
@@ -143,7 +152,10 @@ final class AudioIO {
         os_unfair_lock_lock(&renderLock)
         let playing = render != nil
         os_unfair_lock_unlock(&renderLock)
-        let mic = tap != nil
+        let mic: Bool
+        os_unfair_lock_lock(&renderLock)
+        mic = tap != nil
+        os_unfair_lock_unlock(&renderLock)
         engine.stop()
         // 输入节点只在要录麦克风时才碰：category 是 .playback（不允许输入）时访问 inputNode，
         // 引擎会带着无效的输入格式去 start，start 失败又被 restart() 吞掉——表现就是完全没声音
@@ -207,6 +219,12 @@ final class AudioPlayer {
     private var lastPcmNs = Clock.nowNs
     private var lastClockNs = Int64.min
     private var running = true
+    /// 交给声卡的回调：静音挂起把引擎停掉之后，来新包还要靠它把引擎重新接上
+    private var sink: AudioIO.Render?
+    /// 已经因为静音把引擎停了（等新包再起），由 lock 保护
+    private var suspended = false
+    /// 连续这么久没有新包就彻底停引擎：不是把 IO 缓冲调大继续空转，而是让声卡真的不再被唤醒
+    private static let idleSuspendNs: Int64 = 1_500_000_000
     #if DEBUG
     private var decodedFrames = 0, loggedFrames = 0, peak = 0, playedFrames = 0
     #endif
@@ -224,9 +242,12 @@ final class AudioPlayer {
         }
         // 声卡起不来（换 category 失败、被别的 App 占着）也要说出来，否则就是"一点声音都没有、也没有提示"
         AudioIO.shared.onError = onFailure
-        AudioIO.shared.setPlayer { [weak self] n, l, r, outNs in
-            self?.render(n, l, r, outNs) ?? { for i in 0..<n { l[i] = 0; r[i] = 0 } }()
+        let sink: AudioIO.Render = { [weak self] n, l, r, outNs in
+            guard let self else { for i in 0..<n { l[i] = 0; r[i] = 0 }; return }
+            self.render(n, l, r, outNs)
         }
+        self.sink = sink
+        AudioIO.shared.setPlayer(sink)
     }
 
     func submit(_ p: AudioPacket) {
@@ -236,6 +257,9 @@ final class AudioPlayer {
 
     func release() {
         running = false
+        os_unfair_lock_lock(&lock)
+        suspended = false
+        os_unfair_lock_unlock(&lock)
         AudioIO.shared.setPlayer(nil)
         AudioIO.shared.onError = nil
     }
@@ -255,12 +279,22 @@ final class AudioPlayer {
         #endif
         // 第一包会裁掉编码器前瞻：裁掉的是开头的采样
         let skipped = max(960 - frames, 0)
+        var resume = false
         decoder.pcm.withUnsafeBufferPointer { pcm in
             os_unfair_lock_lock(&lock)
             jitter.push(pcm, frames: frames, start: p.start, hostUs: p.ptsUs + Int64(skipped) * 1_000_000 / 48000,
                         arrivedMs: Double(p.arrivedNs) / 1e6)
             lastPcmNs = Clock.nowNs
+            // 静音期引擎是停着的：来新包就把声卡重新接上
+            if suspended {
+                suspended = false
+                resume = true
+            }
             os_unfair_lock_unlock(&lock)
+        }
+        if resume, let sink {
+            Log.info("audio: packets are back, resuming the engine")
+            AudioIO.shared.setPlayer(sink)
         }
     }
 
@@ -269,14 +303,33 @@ final class AudioPlayer {
         os_unfair_lock_lock(&lock)
         jitter.setExtraDelay(sync.extraMs)
         let clock = jitter.pull(left: l, right: r, frames: n, finishBurst: now - lastPcmNs > 100_000_000)
+        // 对端一直不说话时，引擎没有理由还为播静音每 12 ms 被唤醒一次：攒够 1.5 秒没包就把引擎停掉，
+        // 声卡彻底不工作、CPU 也不再被这块拉起来；下一个包到了在 decode 里重新接上
+        let suspend = !suspended && now - lastPcmNs > Self.idleSuspendNs
+        if suspend { suspended = true }
         #if DEBUG
         if clock != nil { playedFrames += n }
         #endif
         os_unfair_lock_unlock(&lock)
+        // 麦克风开着时引擎不能停（它同时在采集），这种情形挂起没有收益，判定作废、保持现状
+        if suspend, !suspendEngine() {
+            os_unfair_lock_lock(&lock)
+            suspended = false
+            os_unfair_lock_unlock(&lock)
+        }
         if let clock, lastClockNs == .min || now - lastClockNs >= 100_000_000 {
             sync.onAudioClock(token: token, hostUs: clock.hostUs, localNs: outNs, appliedMs: clock.appliedMs, nowNs: now)
             lastClockNs = now
         }
+    }
+
+    /// 把引擎停掉（release 的语义不变，之后照样能被 setPlayer 接回来）。返回是否真的停了
+    @discardableResult
+    private func suspendEngine() -> Bool {
+        guard running, !AudioIO.shared.micActive else { return false }
+        Log.info("audio: silent for 1.5s, pausing the engine")
+        AudioIO.shared.setPlayer(nil)
+        return true
     }
 }
 

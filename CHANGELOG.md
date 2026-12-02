@@ -3,6 +3,20 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.5-rc.10 — 2026-12-03
+
+### 变更
+
+- **iOS 静音期把声卡彻底停掉，不再每秒 83 次空转唤醒**（`ios/Airhand/Controller/Audio.swift`，`AudioPlayer`）：原来对端不说话时（或按下喇叭静音后仍有包在路上、麦克风开着）引擎照旧按 12 ms 的 IO 缓冲拉回调，只是往缓冲区写静音——手机照样发热。现在抖动缓冲连续 1.5 秒没有新音频包，就 `AudioIO.shared.setPlayer(nil)` → `engine.stop()` + `AVAudioSession.setActive(false)`，声卡与音频硬件彻底不工作、CPU 不再被这块唤醒；下一个 Opus 包到达时在解码队列里把回调重新接上并 `start()`，抖动缓冲按既有跳跃规则重新对齐，不会播出静音前的旧音频。
+- 挂起用的回调存成属性（`sink`），`release()` 里同时复位挂起标志，避免旧播放器把引擎又接回来；挂起/恢复各打一条日志（`audio: silent for 1.5s, pausing the engine` / `audio: packets are back, resuming the engine`）。
+- **麦克风开着时不挂起**：同一个 `AVAudioEngine` 同时承担采集，停引擎会让对方那边断音，所以 `AudioIO` 新增 `micActive`（`tap` 改由 `renderLock` 保护，可从渲染线程安全读取），挂起前先看它，录着麦克风就作废本次挂起、保持原样。
+- 喇叭按钮（`session.setAudio(false)`）本来就是彻底停：`stopAudio()` → `AudioPlayer.release()` → `setPlayer(nil)`，引擎停、session 失活、看门狗定时器一并停掉，本次没有改动这条路径，只是把「静音状态下也不许间隔唤醒」这条口径补齐到无包静默期。
+
+### 说明
+
+- 音画同步不受影响：`AvSync` 的音频时钟本来就有 500 ms 新鲜度窗口，静音挂起后自动回落到按本地时钟排画面，画面不卡、不排队堆积。
+- 本机只有 Command Line Tools、没有 Xcode，iOS 侧只做了 `xcrun swiftc -parse`（通过），真机编译与产物以 CI 为准。
+
 ## v0.4.5-rc.7 — 2026-12-03
 
 ### 变更
