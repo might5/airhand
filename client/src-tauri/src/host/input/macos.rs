@@ -14,7 +14,7 @@ use airhand_proto::session::{DisplayInfo, InputEvent, MouseButton, SystemAction}
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
-    CGEventType, CGMouseButton, CGMomentumScrollPhase, CGScrollEventUnit, CGScrollPhase,
+    CGEventType, CGMomentumScrollPhase, CGMouseButton, CGScrollEventUnit, CGScrollPhase,
 };
 use tracing::warn;
 
@@ -368,7 +368,9 @@ impl MacInjector {
         // 隔得久了：先把上一轮收尾，这一笔算新的一轮。系统靠相位区分"一段一段"的滚动，
         // 每帧都是孤立刻度的话，触控板的跟手和惯性都不会出现。
         let now = Instant::now();
-        let fresh = self.scroll_at.is_none_or(|t| now.duration_since(t) > SCROLL_IDLE);
+        let fresh = self
+            .scroll_at
+            .is_none_or(|t| now.duration_since(t) > SCROLL_IDLE);
         if fresh && self.scroll_at.is_some() {
             self.scroll(0, 0, CGScrollPhase::Ended.0 as i64);
         }

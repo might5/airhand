@@ -157,7 +157,9 @@ impl X11Injector {
                 }
                 // 「重启采集」是控制端唯一会发的系统操作（HostHello 不声明能力，控制端直接发），其余忽略
                 InputEvent::System { action } => match action {
-                    airhand_proto::session::SystemAction::RestartCapture => crate::host::capture::restart(),
+                    airhand_proto::session::SystemAction::RestartCapture => {
+                        crate::host::capture::restart()
+                    }
                     _ => {}
                 },
                 InputEvent::Touch { .. } => {}

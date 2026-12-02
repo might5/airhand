@@ -135,7 +135,9 @@ pub(super) fn poll(pending: Option<&Pending>) -> Option<bool> {
             if Instant::now() < pending.deadline {
                 return None;
             }
-            warn!("the lock screen didn't unlock in {VERIFY:?}: wrong password, or the key presses were dropped");
+            warn!(
+                "the lock screen didn't unlock in {VERIFY:?}: wrong password, or the key presses were dropped"
+            );
             Some(false)
         }
     }

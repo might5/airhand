@@ -360,13 +360,7 @@ impl Capturer for SckCapturer {
     /// ScreenCaptureKit 对这块屏完全不投帧（合盖远程时锁屏之后就是这样：流不报错、什么都不交，连着看这块屏的
     /// 别的程序也一帧都收不到）。这时候只能把采集器重开、还不行就把这块屏换掉（见 `super::capture_loop`）
     fn stalled(&self) -> Option<Duration> {
-        let since = self
-            .inbox
-            .st
-            .lock()
-            .unwrap()
-            .seen
-            .unwrap_or(self.opened);
+        let since = self.inbox.st.lock().unwrap().seen.unwrap_or(self.opened);
         Some(since.elapsed())
     }
 }

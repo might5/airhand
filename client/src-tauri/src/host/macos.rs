@@ -14,8 +14,8 @@ use anyhow::{Result, anyhow};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayIsMain,
-    CGDisplayMirrorsDisplay, CGDisplayModelNumber, CGDisplayMode, CGDisplayVendorNumber,
-    CGGetActiveDisplayList, CGGetOnlineDisplayList, CGSessionCopyCurrentDictionary, CGError,
+    CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayModelNumber, CGDisplayVendorNumber, CGError,
+    CGGetActiveDisplayList, CGGetOnlineDisplayList, CGSessionCopyCurrentDictionary,
 };
 use objc2_core_media::{CMClock, CMTime, CMTimeFlags};
 

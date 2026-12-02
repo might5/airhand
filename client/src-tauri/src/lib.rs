@@ -43,8 +43,8 @@ mod uninstall;
 mod winsvc;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use airhand_link::controller::ControllerService;
@@ -697,9 +697,12 @@ async fn unlock(
     password: String,
     submit: bool,
 ) -> Result<(), Problem> {
-    let svc = state.controller.lock().unwrap().clone().ok_or_else(|| {
-        Problem::failed("the console isn't connected")
-    })?;
+    let svc = state
+        .controller
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| Problem::failed("the console isn't connected"))?;
     svc.unlock(sid, &password, submit)
 }
 

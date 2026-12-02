@@ -69,9 +69,8 @@ use anyhow::{Context, Result, bail};
 use objc2_core_graphics::{
     CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
     CGConfigureDisplayOrigin, CGConfigureOption, CGDirectDisplayID, CGDisplayBounds,
-    CGDisplayConfigRef,
-    CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayIsMain, CGDisplayMirrorsDisplay,
-    CGDisplayMode, CGDisplayScreenSize, CGError, CGMainDisplayID,
+    CGDisplayConfigRef, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayIsMain,
+    CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayScreenSize, CGError, CGMainDisplayID,
 };
 use tracing::{info, warn};
 
@@ -506,7 +505,10 @@ impl VirtualDisplay {
         // 别拿上一轮记下的值当现状。
         if let Some(now) = shown_hz(self.id) {
             if (self.hz - now).abs() >= 0.5 {
-                info!(hz = now, "virtual display: refresh rate picked elsewhere, following it");
+                info!(
+                    hz = now,
+                    "virtual display: refresh rate picked elsewhere, following it"
+                );
                 self.hz = now;
             }
         }
@@ -520,7 +522,10 @@ impl VirtualDisplay {
             return;
         }
         if CGDisplayMirrorsDisplay(self.id) != 0 {
-            info!(hz, "virtual display: leaving the refresh rate alone while it is mirrored");
+            info!(
+                hz,
+                "virtual display: leaving the refresh rate alone while it is mirrored"
+            );
             return;
         }
         let mut error = [0 as c_char; 128];
@@ -846,9 +851,7 @@ fn usable_displays(
         .iter()
         .copied()
         .filter(|&id| {
-            Some(id) != ours
-                && !(lid && CGDisplayIsBuiltin(id))
-                && !macos::placeholder(id)
+            Some(id) != ours && !(lid && CGDisplayIsBuiltin(id)) && !macos::placeholder(id)
         })
         .collect()
 }
@@ -897,7 +900,10 @@ fn take_main(ours: CGDirectDisplayID) -> bool {
             return false;
         }
     }
-    info!(id = ours, main, "the virtual display took the main position");
+    info!(
+        id = ours,
+        main, "the virtual display took the main position"
+    );
     true
 }
 
@@ -919,7 +925,10 @@ fn take_main_later(ours: CGDirectDisplayID) -> Arc<AtomicU8> {
             }
         });
     if let Err(e) = spawned {
-        warn!(id = ours, "can't start the thread that takes the main position: {e}");
+        warn!(
+            id = ours,
+            "can't start the thread that takes the main position: {e}"
+        );
         slot.store(2, Ordering::Release);
     }
     slot
@@ -1171,7 +1180,10 @@ fn run() {
                 f.main_slot = None;
                 f.main_done = Some(now);
                 if r == 1 {
-                    info!(id = f.display.id, "the virtual display took the main position");
+                    info!(
+                        id = f.display.id,
+                        "the virtual display took the main position"
+                    );
                     f.main_tries = MAIN_TRIES;
                     bump();
                 } else {

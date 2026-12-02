@@ -17,7 +17,9 @@ pub struct Guard {
 
 #[cfg(windows)]
 fn acquire_once() -> Option<Guard> {
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, SetLastError};
+    use windows::Win32::Foundation::{
+        ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, SetLastError,
+    };
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::w;
 

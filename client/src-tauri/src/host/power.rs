@@ -281,12 +281,9 @@ mod imp {
             warn!("can't read the cursor position: not keeping the screen unlocked");
             return;
         };
-        let Some(ev) = CGEvent::new_mouse_event(
-            None,
-            CGEventType::MouseMoved,
-            moved,
-            CGMouseButton::Left,
-        ) else {
+        let Some(ev) =
+            CGEvent::new_mouse_event(None, CGEventType::MouseMoved, moved, CGMouseButton::Left)
+        else {
             warn!("can't make a mouse event: not keeping the screen unlocked");
             return;
         };

@@ -639,7 +639,12 @@ fn capture_loop(shared: Arc<CaptureShared>) {
             checked = Instant::now();
             let now = super::macos::display(index).ok().map(|d| d.id);
             if now != opened {
-                info!(screen = index, ?opened, ?now, "the display changed, reopening");
+                info!(
+                    screen = index,
+                    ?opened,
+                    ?now,
+                    "the display changed, reopening"
+                );
                 cap = None;
                 pool = FramePool::default();
                 opened = None;
@@ -739,7 +744,9 @@ fn capture_loop(shared: Arc<CaptureShared>) {
             cap = None;
             pool = FramePool::default();
             opened = None;
-            if stalls >= STALLS_BEFORE_REBUILD && rebuilt.is_none_or(|t| t.elapsed() >= REBUILD_QUIET) {
+            if stalls >= STALLS_BEFORE_REBUILD
+                && rebuilt.is_none_or(|t| t.elapsed() >= REBUILD_QUIET)
+            {
                 warn!(
                     screen = index,
                     "the capture keeps stalling, rebuilding the virtual display"

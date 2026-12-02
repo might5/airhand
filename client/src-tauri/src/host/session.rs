@@ -22,8 +22,8 @@ use airhand_link::host::{
 };
 use airhand_proto::MAX_STREAMS;
 use airhand_proto::session::{
-    DisplayInfo, HostHello, HostMsg, MicState, Notice, QualitySettings, StreamView, UnlockFailure,
-    UNLOCK_ON, UNLOCK_SUPPORTED, stricter_short,
+    DisplayInfo, HostHello, HostMsg, MicState, Notice, QualitySettings, StreamView, UNLOCK_ON,
+    UNLOCK_SUPPORTED, UnlockFailure, stricter_short,
 };
 use anyhow::Result;
 use bytes::Bytes;
@@ -389,14 +389,16 @@ impl Desktop {
     fn unlock(&mut self, req: UnlockRequest) -> Result<()> {
         let fail = if !self.auto_unlock() {
             // 本机没开"允许远程解锁"：和这个平台做不了是同一种回绝
-            warn!(self.session_id, "refused to unlock: not allowed on this host");
+            warn!(
+                self.session_id,
+                "refused to unlock: not allowed on this host"
+            );
             Some(UnlockFailure::Denied)
         } else if self.unlock_tries >= unlock::MAX_TRIES {
             // 这个锁屏周期里试完了：要本机的人解锁一次才重新开始（见 [`unlock::MAX_TRIES`]）
             warn!(
                 self.session_id,
-                "refused to unlock: {} tries in this lock period",
-                self.unlock_tries
+                "refused to unlock: {} tries in this lock period", self.unlock_tries
             );
             Some(UnlockFailure::Denied)
         } else {
@@ -415,7 +417,8 @@ impl Desktop {
             }
         };
         if let Some(reason) = fail {
-            self.out.send(&notice(Notice::UnlockResult { ok: false, reason }))?;
+            self.out
+                .send(&notice(Notice::UnlockResult { ok: false, reason }))?;
         }
         Ok(())
     }
@@ -440,7 +443,8 @@ impl Desktop {
         }
         self.lock_sent = Some(locked);
         let unlockable = self.auto_unlock();
-        self.out.send(&notice(Notice::LockState { locked, unlockable }))?;
+        self.out
+            .send(&notice(Notice::LockState { locked, unlockable }))?;
         Ok(())
     }
 
@@ -652,16 +656,17 @@ impl Platform for Desktop {
                 "the screen is locked: the controller sees nothing until it's unlocked on this computer"
             );
         }
-        let (mut displays, codecs, env_notice, encoder_notice) = tokio::task::spawn_blocking(|| {
-            (
-                capture::displays(),
-                super::encoder::available_codecs(),
-                capture::environment_notice(),
-                super::encoder::environment_notice(),
-            )
-        })
-        .await
-        .unwrap_or_default();
+        let (mut displays, codecs, env_notice, encoder_notice) =
+            tokio::task::spawn_blocking(|| {
+                (
+                    capture::displays(),
+                    super::encoder::available_codecs(),
+                    capture::environment_notice(),
+                    super::encoder::environment_notice(),
+                )
+            })
+            .await
+            .unwrap_or_default();
         if displays.is_empty() && self.screens.can_fill_in() {
             // 本机的显示器关了电源（或者没接）：虚拟显示器马上补上，等它出来再开始，不先告诉控制端"没有显示器"
             info!(
