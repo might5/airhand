@@ -287,7 +287,12 @@ private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
         // 画面走的路：收到画面之后才知道
         stats?.takeIf { it.width > 0 }?.let { AnnotatedString(stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed)) },
     )
-    val line = parts.reduceOrNull { acc, p -> acc + "  ·  " + p }
+    val line = if (parts.isEmpty()) null else buildAnnotatedString {
+        parts.forEachIndexed { i, p ->
+            if (i > 0) append("  ·  ")
+            append(p)
+        }
+    }
     if (line != null) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

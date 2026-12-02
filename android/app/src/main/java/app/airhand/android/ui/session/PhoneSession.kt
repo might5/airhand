@@ -846,7 +846,12 @@ private fun MainMenu(
                 stats?.takeIf { it.width > 0 }?.let { AnnotatedString(stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed)) },
             )
             // 一行放不下就整行不占位（以前拿控制码兜底，现在宁可空着也不显示控制码）
-            val line = parts.reduceOrNull { acc, p -> acc + " · " + p }
+            val line = if (parts.isEmpty()) null else buildAnnotatedString {
+                parts.forEachIndexed { i, p ->
+                    if (i > 0) append(" · ")
+                    append(p)
+                }
+            }
             if (line != null) {
                 Text(
                     line,
