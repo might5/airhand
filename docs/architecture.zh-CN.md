@@ -176,7 +176,7 @@ Windows 上这些都运行在系统服务里（见 [Windows 服务](#windows-服
 - **协议**（`crates/airhand-proto/src/session.rs`）：`HostHello` 多一个 `unlock` 能力位（被控端开着“允许远程解锁本机屏幕”且这个平台做得到才置位），`ControllerMsg::Unlock { sid, password }` 往下带密码，`Notice::LockState { locked, unlockable }` 和 `Notice::UnlockResult { ok, reason }` 往回带锁屏状态和结果。`reason` 只有 `notLocked` / `unsupported` / `denied` / `timeout` 四个枚举值，没有自由文本。都用 `open_enum` + 默认值实现：旧的一端读到不认识的值当没有这个能力，不用升会话版本
 - **链路**（`crates/airhand-link`）：被控端 `Request::Unlock` 把密码交给 `host/unlock.rs`，控制端把 `Lock { locked, unlockable }` 和 `UnlockResult { ok, reason }` 交给界面。控制通道本来就是端到端加密的，中转服务器只转发密文
 - **被控端**（`client/src-tauri/src/host/unlock.rs`）：唤醒显示器 → 等第一帧 → 密码当一段文字、回车当一个按键投给锁屏界面（不用鼠标点密码框：被控端可能接着虚拟显示器，焦点在哪个屏上说不准）→ 每 200 ms 看一次屏幕解开没有，5 秒还没解开就回 `timeout`。**投完必须核对**：macOS 的锁屏密码框开着“安全输入”，别的进程发的事件会被静默丢掉（返回成功，只是没人收到），发完就当成功的话控制端会接着在锁屏界面上一通乱点。一个锁屏周期最多 3 次，用完要本机的人解锁一次才重新开始
-- **控制端**：连上时对方锁着、本机又没记着密码就自己弹一次窗；会话菜单里另有**解锁屏幕**手动兜底，失败时带着上次的原因让用户重试或改密码。密码存进各平台的凭据库（桌面 `keyring`、macOS 钥匙串、Android Keystore、iOS Keychain），键是被控端的公钥指纹
+- **控制端**：连上时对方锁着、本机又没记着密码就自己弹一次窗；会话菜单里另有**解锁屏幕**手动兜底，失败时带着上次的原因让用户重试或改密码；重试的弹窗默认填着本机存着的那条密码，用户不改就直接用原密码再投一次。密码存进各平台的凭据库（桌面 `keyring`、macOS 钥匙串、Android Keystore、iOS Keychain），键是被控端的公钥指纹
 - **网页控制台**不支持：控制台服务器本身就是端到端加密的终点，不把登录密码交给它
 
 ## Windows 服务

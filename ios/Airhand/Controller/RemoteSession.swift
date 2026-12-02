@@ -804,6 +804,9 @@ final class RemoteSession {
     /// 这台手机上记着对方的解锁密码
     var hasSavedUnlock: Bool { UnlockSecrets.has(hostKey) }
 
+    /// 记着的那条密码：重试的弹窗拿它预填，用户不改就直接用原密码再投一次
+    var savedUnlock: String? { UnlockSecrets.load(hostKey) }
+
     /// 密码走 `unlock` 这条命令，不进会被重发的 settings；日志里只打命令名和返回，不打密码
     private func sendUnlock(_ password: String) {
         let h = handle

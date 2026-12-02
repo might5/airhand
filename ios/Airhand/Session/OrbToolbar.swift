@@ -2,13 +2,14 @@ import SwiftUI
 import UIKit
 
 /// 专注模式的状态条：和桌面控制台、Web 控制台同一条样式 —— 贴屏幕上沿的一条液态玻璃悬浮胶囊，
-/// 左边是这台机器的状态（主机名、安全码、帧率 / 码率 / 延时、直连或中转、编码格式），
+/// 左边是设备名和连接状态（安全码、帧率、码率、延时、直连 / 中转、编码格式这些控制码不再显示 ——
+/// 和 Web / Android / TV 同一策略，整条宽度让给设备名），
 /// 右边一排按钮（快捷键、声音、画质、画布、显示器、方向、防窥、鼠标锁、文件、断开……）和一颗展开箭头。
 ///
 /// 和桌面版专注模式的悬浮球同一套交互：点球叫出 / 收起，拖球时收起，点画面空白处收起。
 /// 原来那张整页弹出的菜单（`SessionMenu`）和悬浮球旁的整块纵向卡片（旧版本 `OrbToolbar`）都不再使用：
 /// - 状态条贴顶且宽度封顶、左右各留 8pt，小屏 / 竖屏也整条在屏幕里，不会溢出去；
-/// - 状态信息装不下时横向滚动，按钮装不下时那一行横向滑动；
+/// - 按钮装不下时那一行横向滑动；
 /// - 按钮那一行可以点箭头收起 / 展开，收起时只剩一条胶囊。
 /// 卡片的玻璃渲染与悬浮球共用 `OrbGlassSurface`，液态玻璃观感保持不变。
 struct OrbToolbar: View {
@@ -90,9 +91,6 @@ struct OrbToolbar: View {
         min(barMax, max(0, geo.size.width - margin * 2))
     }
 
-    /// 窄条阈值：和 Web 控制台 `@container addr (max-width: 460px)` 同一条线
-    private func isNarrow(_ width: CGFloat) -> Bool { width < 460 }
-
     /// 二级面板宽度：跟状态条同宽更好看，屏太窄就跟着收到 `barWidth` 以内
     private func panelWidth(_ geo: GeometryProxy) -> CGFloat {
         min(420, barWidth(geo))
@@ -129,16 +127,10 @@ struct OrbToolbar: View {
                     .truncationMode(.middle)
                     // 设备名最多占状态条的一半：不给上限时它以 layoutPriority 把整行吃光，
                     // 后面那块可横滑的统计会被压成 0 宽，fps / 延迟整块看不见（Web 端同一处已修）
-                    .frame(maxWidth: max(72, width * 0.46), alignment: .leading)
+                    // 状态条不再放安全码 / 帧率 / 码率 / 延时 / 直连 / 编码这些控制码，整条宽度都给设备名
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
                     .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
-
-                // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 9) { info(narrow: isNarrow(width)) }
-                        .padding(.horizontal, 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { expanded.toggle() }
@@ -182,38 +174,6 @@ struct OrbToolbar: View {
         case .connecting, .reconnecting, .waitingHost: return Theme.warn
         default: return Theme.bad
         }
-    }
-
-    /// 状态条上的物理条件信息：安全码、帧率、码率、延时、直连 / 中转、编码格式。
-    /// 窄条（手机竖屏、分屏）只留安全码 + 帧率 + 延迟三项，码率、直连 / 中转、编码格式收起 ——
-    /// 和 Web 控制台窄屏只显示 fps + 延迟是同一条策略，剩下的三项在 460pt 以上仍全部显示。
-    @ViewBuilder
-    private func info(narrow: Bool) -> some View {
-        infoText(Text(Code.format(session.code)))
-        if let st = session.stats {
-            infoText(Text("\(Int(st.fps.rounded())) fps"))
-            if !narrow {
-                infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"))
-            }
-            if let r = st.rttMs {
-                infoText(Text("\(Int(r.rounded())) ms"))
-            }
-            if !narrow {
-                infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")))
-            }
-        }
-        if !narrow {
-            infoText(Text(session.quality.codec.label))
-        }
-    }
-
-    /// 信息小字统一这一套字号 / 颜色 / 阴影（玻璃上不投影会糊进画面）
-    private func infoText(_ t: Text) -> some View {
-        t.font(.system(size: 12, weight: .medium).monospacedDigit())
-            .foregroundStyle(inkSub)
-            .lineLimit(1)
-            .fixedSize()
-            .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
     }
 
     // ── 按钮行 ──

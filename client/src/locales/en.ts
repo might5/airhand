@@ -337,6 +337,8 @@ const en: Record<MsgKey, Msg> = {
   "unlock.timeout": "The password was typed but the screen is still locked: wrong password, or the lock screen didn't take the keys",
   "unlock.retry": "Retry",
   "unlock.changePassword": "Enter the password again",
+  "unlock.reuseSaved":
+    "The field holds the password saved on this device: press Unlock to try the same one again, or overwrite it to use a new one",
   "unlock.clearSaved": "Forget the saved password on this computer",
   "unlock.cleared": "Saved password cleared",
   "unlock.menu": "Unlock screen",

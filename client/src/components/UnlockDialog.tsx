@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../lib/i18n";
 import type { RemoteSession } from "../lib/session";
 import { useSession } from "../lib/store";
-import { api, type UnlockVaultStatus } from "../lib/api";
+import { api, type UnlockFailure, type UnlockVaultStatus } from "../lib/api";
 import {
   disableVault,
   enableVault,
@@ -29,7 +29,13 @@ import {
 import { IconLock, IconWarn } from "./Icons";
 
 /** 会话视图里的一小块：状态条（成功 / 正在投递）和失败时的浮层 */
-export function UnlockStatus({ s, onAsk }: { s: RemoteSession; onAsk: () => void }) {
+export function UnlockStatus({
+  s,
+  onAsk,
+}: {
+  s: RemoteSession;
+  onAsk: (reason: UnlockFailure | null) => void;
+}) {
   const t = useT();
   useSession(s);
   const st = s.unlockState;
@@ -55,7 +61,7 @@ export function UnlockStatus({ s, onAsk }: { s: RemoteSession; onAsk: () => void
       <IconWarn size={16} />
       <span>{failureText(st.reason)}</span>
       {retriable(st.reason) && (
-        <button className="ghost-btn small" onClick={onAsk}>
+        <button className="ghost-btn small" onClick={() => onAsk(st.reason)}>
           {t("unlock.retry")}
         </button>
       )}
@@ -86,6 +92,8 @@ export function UnlockDialog({ s }: { s: RemoteSession }) {
   const [autoOn, setAutoOn] = useState(false);
   /** 库开着但本页还没解：先请用户解库；选了「这次只输一次」就跳过去 */
   const [skip, setSkip] = useState(false);
+  /** 输入框里的密码是从本机存着的那条填进去的（用户没改就还是原密码） */
+  const [reused, setReused] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const needMaster = isWeb && vault !== null && vault.enabled && !vault.unlocked && !skip;
@@ -101,13 +109,25 @@ export function UnlockDialog({ s }: { s: RemoteSession }) {
     setSkip(false);
     setBusy(false);
     setVault(null);
+    setReused(false);
     // 弹窗一出来就把光标放进密码框
     const timer = window.setTimeout(() => input.current?.focus(), 0);
+    // 失败后重试、或者手点「解锁屏幕」：默认把本机存着的密码填进输入框 —— 不动它直接点「解锁」就是用原密码
+    // 再试一次，用户主动改成新密码才用新的。网页版要先解库才取得到（没有就是空框手输，见 lib/unlock.ts）
+    let live = true;
+    void loadPassword(s.hostKey).then((saved) => {
+      if (!live || !saved) return;
+      // 用户已经开始输了就不动他输入的内容
+      if (input.current?.value) return;
+      setPassword(saved);
+      setReused(true);
+    });
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape") s.cancelUnlock();
     };
     window.addEventListener("keydown", esc);
     return () => {
+      live = false;
       window.clearTimeout(timer);
       window.removeEventListener("keydown", esc);
     };
@@ -282,6 +302,7 @@ export function UnlockDialog({ s }: { s: RemoteSession }) {
             <h3 id="unlock-title">{t("unlock.title")}</h3>
             <p>{s.hostName ? t("unlock.body", { host: s.hostName }) : t("unlock.bodyNoHost")}</p>
             {reason && <p className="unlock-hint">{failureText(reason)}</p>}
+            {reused && <p className="unlock-hint">{t("unlock.reuseSaved")}</p>}
             {note && <p className="unlock-hint">{note}</p>}
             <input
               ref={input}
@@ -293,6 +314,7 @@ export function UnlockDialog({ s }: { s: RemoteSession }) {
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
+                setReused(false);
                 setError(null);
               }}
             />

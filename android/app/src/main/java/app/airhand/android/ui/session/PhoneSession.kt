@@ -788,13 +788,9 @@ private fun MainMenu(
     onClose: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
-    val stats by session.stats.collectAsState()
-    val video by session.videoSize.collectAsState()
-    val encoder by session.encoder.collectAsState()
     val audioOn by session.audioOn.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
     val hostOs by session.hostOs.collectAsState()
-    val safety by session.safety.collectAsState()
 
     Row(
         Modifier.padding(start = 18.dp, end = 4.dp, top = 14.dp, bottom = 10.dp),
@@ -804,28 +800,8 @@ private fun MainMenu(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name.ifBlank { Code.format(session.code) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val parts = listOfNotNull(
-                encoder?.codec?.label,
-                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { "${it.first}×${it.second}" },
-                stats?.let { "${it.fps.roundToInt()} fps" },
-                stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
-                stats?.let { if (it.kbps >= 1000) "%.1f Mbps".format(it.kbps / 1000) else "${it.kbps.roundToInt()} kbps" },
-                // 画面走的路：收到画面之后才知道
-                stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
-            )
-            Text(
-                parts.joinToString(" · ").ifEmpty { Code.format(session.code) },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            // 安全码：对方显示的是同一个（电脑在托盘里，手机在"共享本机"页），不一样就是中间有人
-            safety?.let {
-                Text(
-                    stringResource(R.string.session_safety, it),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // 只留设备名：编码格式、分辨率、帧率、延时、码率、直连/中转与安全码这些控制码不再显示
+            //（Web / iOS / TV 同一策略），弹层把空间让给下面的菜单项
         }
         IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
     }
@@ -1564,7 +1540,9 @@ private object UnlockText {
 @Composable
 private fun UnlockDialog(session: RemoteSession, reason: UnlockFailure?) {
     val ctx = LocalContext.current
-    var password by remember { mutableStateOf("") }
+    // 默认填上本机存着的密码：失败后重试、或手点"解锁屏幕"时，不动输入框直接点"解锁"就是用原密码再试一次；
+    // 用户改成新的才用新的（和桌面端 UnlockDialog、iOS UnlockDialog 一样）
+    var password by remember { mutableStateOf(session.savedUnlockPassword() ?: "") }
     var remember by remember { mutableStateOf(true) }
     AlertDialog(
         onDismissRequest = { session.cancelUnlock() },

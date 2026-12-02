@@ -337,6 +337,7 @@ export default {
   "unlock.timeout": "密码输进去了，但屏幕还锁着：密码不对，或者锁屏界面没接住键击",
   "unlock.retry": "重试",
   "unlock.changePassword": "重新输入密码",
+  "unlock.reuseSaved": "输入框里填的是本机存着的密码：直接点「解锁」就是用原密码再试一次，要换就覆盖掉它",
   "unlock.clearSaved": "清除本机已存的密码",
   "unlock.cleared": "已清除本机存的密码",
   "unlock.menu": "解锁屏幕",

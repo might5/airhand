@@ -859,8 +859,14 @@ export class RemoteSession {
     await this.sendUnlock(password, false);
   }
 
-  /** 弹窗要密码：没存过、上次失败后重试、用户手动点了「解锁屏幕」 */
+  /**
+   * 弹窗要密码：没存过、上次失败后重试、用户手动点了「解锁屏幕」。
+   *
+   * 人一介入就把这一轮的自动尝试次数清零（和 iOS 的 `askUnlock` 一样）：试满 MAX_TRIES 之后还能由人再点一次，
+   * 弹窗里默认填着本机存着的密码（见 components/UnlockDialog.tsx），不动它直接点「解锁」就是用原密码再试
+   */
   askUnlock(reason: UnlockFailure | null = null) {
+    this.unlockTries = 0;
     this.unlockState = { kind: "asking", reason };
     this.emit();
   }

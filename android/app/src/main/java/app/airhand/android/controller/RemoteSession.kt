@@ -791,9 +791,15 @@ class RemoteSession(
         }
     }
 
-    /** 用户要输密码（`reason` 是上一次失败的原因）：悬浮菜单的"解锁屏幕"、失败后的"重试"都走这里 */
+    /**
+     * 用户要输密码（`reason` 是上一次失败的原因）：悬浮菜单的"解锁屏幕"、失败后的"重试"都走这里。
+     *
+     * 人一介入就把这一轮的自动尝试次数清零（和 iOS 的 `askUnlock`、桌面端的 `askUnlock` 一样），试满
+     * [MAX_UNLOCK_TRIES] 之后还能由人再点一次；弹窗里默认填着 [savedUnlockPassword]，不改它就是拿原密码再试
+     */
     fun askUnlock(reason: UnlockFailure? = null) {
         if (closed || !unlockable.value) return
+        unlockTries = 0
         unlockState.value = UnlockState.Asking(reason)
     }
 
@@ -820,6 +826,12 @@ class RemoteSession(
 
     /** 本机存着这台设备的解锁密码 */
     fun hasSavedUnlock(): Boolean = UnlockStore.load(app, hostKey) != null
+
+    /**
+     * 存着的那条密码：重试的弹窗拿它预填，用户不改就直接用原密码再投一次。
+     * 只能在非主线程或极短的 UI 场景里调（要解 Keystore、读文件），和 [hasSavedUnlock] 一样不进日志
+     */
+    fun savedUnlockPassword(): String? = UnlockStore.load(app, hostKey)
 
     private fun sendUnlock(password: String) {
         if (handle == 0L || sid < 0 || closed) return

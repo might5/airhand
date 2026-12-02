@@ -1748,9 +1748,9 @@ kbd {
 }
 .addr-title {
   min-width: 0;
-  /* 让位顺序：设备名先缩（flex-shrink 2），统计信息后缩 —— 宁可名字短一点，
-     也别把 fps/码率/延迟那些数字挤成只剩几像素看不见 */
-  flex: 0 2 auto;
+  /* 状态条现在只剩设备名与"已断开 / 重连中"这类状态文字（安全码、fps、码率、延迟、路径、
+     分辨率、编码标签都不再渲染），所以设备名直接占满剩下的宽度；太长仍按 ellipsis 收。 */
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1786,6 +1786,9 @@ kbd {
 .addr-title.switcher.on {
   background: var(--hover-2);
 }
+/* 下面 .addr-code / .stat-kbps / .stat-res / .addr .tag 这套「窄了先藏哪一项」的规则留着当兜底：
+ * 这些元素当前已不再渲染 —— 各端状态条统一不再显示控制码（Web / iOS / Android / TV 同一策略），
+ * 只剩断线状态文字与设备名，规则本身没有实际视觉效果，删除前请先确认没有别处复用这些类名。 */
 .addr-code {
   flex: none;
   color: var(--text-3);

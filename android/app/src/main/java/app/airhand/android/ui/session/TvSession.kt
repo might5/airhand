@@ -186,7 +186,7 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
             }
         }
 
-        if (info) InfoBar(session, name, Modifier.align(Alignment.TopStart).padding(24.dp))
+        if (info) InfoBar(name, Modifier.align(Alignment.TopStart).padding(24.dp))
 
         AnimatedVisibility(hint && !menu, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)) {
             Text(
@@ -254,21 +254,10 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
 }
 
 @Composable
-private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
-    val stats by session.stats.collectAsState()
-    val encoder by session.encoder.collectAsState()
-    val safety by session.safety.collectAsState()
-    val parts = listOfNotNull(
-        name.ifBlank { null },
-        encoder?.let { "${it.codec.label} ${it.width}×${it.height}" },
-        stats?.let { "${it.fps.roundToInt()} fps" },
-        stats?.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
-        stats?.let { "%.1f Mbps".format(it.kbps / 1000) },
-        // 画面走的路：收到画面之后才知道
-        stats?.takeIf { it.width > 0 }?.let { stringResource(if (it.direct) R.string.path_direct else R.string.path_relayed) },
-        // 安全码：对方显示的是同一个，不一样就是中间有人
-        safety?.let { stringResource(R.string.session_safety, it) },
-    )
+private fun InfoBar(name: String, modifier: Modifier) {
+    // 只留设备名：编码格式、分辨率、帧率、延时、码率、直连/中转与安全码这些控制码不再显示
+    //（Web / iOS / 手机端同一策略）
+    val parts = listOfNotNull(name.ifBlank { null })
     Text(
         parts.joinToString("  ·  "),
         color = Color.White,

@@ -70,6 +70,9 @@ struct UnlockDialog: View {
         .onAppear {
             // 记着密码的话默认还勾着「记住」：改密码重试时不至于把原来那条丢掉
             remember = session.hasSavedUnlock
+            // 重试时默认还是那条存着的密码：不动输入框直接点「解锁」就是用原密码再投一次，
+            // 用户主动输入的新密码才覆盖它（清空输入框就是不记密码、手输别的）
+            if password.isEmpty, let saved = session.savedUnlock { password = saved }
             focused = true
         }
         .onDisappear {

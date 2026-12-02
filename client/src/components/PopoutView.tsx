@@ -49,8 +49,6 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
   const bar = useRef<HTMLElement>(null);
   const revealed = useToolbarReveal(fullscreen, bar, p.win);
   const live = s.state === "live";
-  const st = s.stats;
-  const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
 
   return (
     <>
@@ -58,9 +56,8 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
       <header ref={bar} className={`popout-bar ${revealed ? "revealed" : ""}`}>
         <span className={`dot ${s.state}`} />
         <span className="popout-title ellipsis">{title}</span>
-        <span className="popout-stats">
-          {live ? `${Math.round(st.fps)} fps · ${rtt != null ? rtt : "—"} ms` : sessionStateText(s)}
-        </span>
+        {/* 独立窗口的信息条也不再显示 fps / 延迟这些控制码，只在非 live 时给状态文字 */}
+        {!live && <span className="popout-stats">{sessionStateText(s)}</span>}
         <button
           className={`tb-btn icon ${fullscreen ? "on" : ""}`}
           title={fullscreen ? t("session.exitFullscreen") : t("session.fullscreen")}
