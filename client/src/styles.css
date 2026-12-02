@@ -1857,6 +1857,11 @@ kbd {
   /* 兜底：理论上量过宽度不会溢出，万一字体异步加载导致瞬时变宽，也只在胶囊里裁掉，不出现滚动条 */
   overflow: hidden;
   display: flex;
+  /* 必须显式居中：默认 stretch 会把每一项拉伸到容器高度（由 22px 的编码标签定），
+     普通文字的 line-height 只有约 14px，就从拉伸盒子的顶部开始排 ——
+     看上去整排统计比编码标签往上浮 4px，像没对齐（胶囊里就是"内容没上下居中"）。
+     改成 center 后每项按自身高度居中，和编码标签、设备名在同一条水平中线上。 */
+  align-items: center;
   justify-content: flex-start;
   gap: 12px;
   font-size: 12px;

@@ -731,7 +731,7 @@ private fun StatsHud(session: RemoteSession) {
         }
     } ?: AnnotatedString(none)
     val fps = st?.let { "%.1f fps".format(Locale.US, it.fps) } ?: none
-    val resolution = if (w > 0) "$w×$h" else none
+    val resolution = if (w > 0) "$w×$h px" else none
     val bitrate = st?.kbps?.takeIf { it > 0f }?.let {
         if (it >= 1000f) "%.1f Mbps".format(Locale.US, it / 1000f) else "${it.roundToInt()} kbps"
     } ?: none
@@ -838,7 +838,7 @@ private fun MainMenu(
             }
             val parts = listOfNotNull(
                 codecPart,
-                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { AnnotatedString("${it.first}×${it.second}") },
+                (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { AnnotatedString("${it.first}×${it.second} px") },
                 stats?.let { AnnotatedString("${it.fps.roundToInt()} fps") },
                 stats?.rttMs?.let { AnnotatedString(stringResource(R.string.latency_ms, it.roundToInt())) },
                 stats?.let { AnnotatedString(if (it.kbps >= 1000) "%.1f Mbps".format(it.kbps / 1000) else "${it.kbps.roundToInt()} kbps") },

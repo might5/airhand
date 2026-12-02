@@ -209,7 +209,7 @@ struct OrbToolbar: View {
             if !narrow {
                 infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")), narrow: narrow)
                 if st.width > 0, st.height > 0 {
-                    infoText(Text("\(st.width)×\(st.height)"), narrow: narrow)
+                    infoText(Text("\(st.width)×\(st.height) px"), narrow: narrow)
                 }
             }
         }

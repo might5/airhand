@@ -274,7 +274,7 @@ private fun InfoBar(session: RemoteSession, name: String, modifier: Modifier) {
             withStyle(SpanStyle(color = if (e.hardware) Home.warn else Color.White.copy(alpha = 0.66f))) {
                 append(if (e.hardware) "H/W" else "S/W")
             }
-            append(" ${e.width}×${e.height}")
+            append(" ${e.width}×${e.height} px")
         }
     }
     // 设备名单独成块并限宽 + 单行省略：名字再长也不许把后面的编码 / fps / 延迟挤走或挤到第二行

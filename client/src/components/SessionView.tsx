@@ -413,7 +413,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
       });
     }
     if (st.width > 0) {
-      statItems.push({ key: "res", node: <span className="muted">{st.width}×{st.height}</span> });
+      // 带 px 单位：只给一串 "1440×810" 看不出这是对方画面的分辨率
+      statItems.push({ key: "res", node: <span className="muted">{st.width}×{st.height} px</span> });
     }
     if (st.width > 0) {
       statItems.push({
