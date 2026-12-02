@@ -1637,13 +1637,24 @@ kbd {
   flex-direction: column;
   position: relative;
 }
-/* 工具栏：标签下面一条玻璃（不在远程画面上面，不需要模糊） */
+/* 工具栏：标签下面一条玻璃（不在远程画面上面，不需要模糊）
+ *
+ * 宽度自适应靠三件事，缺一条都会在手机浏览器上把内容顶出屏幕：
+ * 1. 工具栏自己允许换行：宽屏装得下时仍然只有一行，min-height 撑成原来的 46px，
+ *    视觉零变化；装不下时按钮组整体挪到第二行，而不是硬挤在同一行里溢出；
+ * 2. 地址栏、按钮组都允许收缩（min-width: 0）并各自允许换行；
+ * 3. 工具栏自己充当尺寸容器（container-type），"窄不窄"按它的真实宽度判断：
+ *    全屏 / 专注模式下它是浮在画面上的绝对定位条，比窗口窄一圈，
+ *    只看视口宽度的媒体查询会误判成"还很宽"，于是按钮不折行、直接顶出屏幕。
+ */
 .toolbar {
-  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  align-content: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 0 8px;
   background: rgba(13, 13, 14, 0.62);
   border-top: 1px solid var(--line);
@@ -1653,10 +1664,16 @@ kbd {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+  container-type: inline-size;
+  container-name: toolbar;
 }
-/* 像地址栏：连的是哪台、现在怎么样 */
+/* 像地址栏：连的是哪台、现在怎么样
+ * flex-basis 给一个"够用就好"的基准宽度（320px）而不是 auto：
+ * 一是基准宽度就是这行的打包门槛 —— 地址栏 320 + 按钮组 434 + 间距，容不下才折行，
+ * 桌面/宽窗口永远是原来的一行，不会被设备名长短决定要不要换行；
+ * 二是 flex-grow 1 会把它撑满剩下的空间，宽屏看起来和以前一样（1280 下仍是 820px）。 */
 .addr {
-  flex: 1 1 auto;
+  flex: 1 1 320px;
   min-width: 0;
   height: 32px;
   display: flex;
@@ -1667,34 +1684,90 @@ kbd {
   background: var(--well);
   border: 1px solid var(--edge);
   font-size: 12.5px;
+  /* 兜底：任何一处没来得及收缩，也只在圆角胶囊里面裁掉，不许画到屏幕外 */
+  overflow: hidden;
+  /* 地址栏自己是一个查询容器（内容宽度，不含内边距）：下面几条"窄了就藏"都按它的实际宽度判断，
+     不看视口 —— 全屏/专注模式下这条悬浮状态条比视口窄，按视口判断永远判不准 */
   container-type: inline-size;
+  container-name: addr;
 }
 /* 地址栏窄了：先藏编码标签（画质面板里也有），再藏分辨率 */
-@container (max-width: 560px) {
+@container addr (max-width: 560px) {
   .addr .tag {
     display: none;
   }
 }
-@container (max-width: 400px) {
+/* 窄屏（手机竖屏、手机横屏、窄窗口）：状态条只留 fps 与延迟两项，其余统计一律收起。
+   码率与"直连 / 音画 xx ms / 分辨率"都是补充信息，手机上一屏塞六项只能横向划着看，
+   不如只给最关键的两项，整条状态不滚动就能看全。
+   断开/连接中时整条只有一个状态文字，不能用这条规则把它一起藏掉（:not(:only-child) 就是为此）。 */
+@container addr (max-width: 460px) {
+  .addr .stat-kbps,
   .addr .stat-res {
     display: none;
+  }
+  .addr-stats > span.muted:not(:only-child) {
+    display: none;
+  }
+  /* 只剩两项后不再参与收缩：让它按内容宽度定住，轮到设备名去让位。
+     否则浏览器仍按 shrink 把这两项一起压窄，"18 ms" 会被裁掉半截还得横向划。
+     选择器带 .addr 提高优先级，因为基础规则 .addr-stats 写在文件更靠后的位置。 */
+  .addr .addr-stats {
+    flex: 1 0 auto;
+  }
+}
+/* 手机横屏（屏高很矮，844×390 / 780×360 这类）：地址栏虽然宽过 460（专注模式的工具栏更宽），
+   但屏幕高度只有 300 多，一串统计只能横向划着看，和竖屏是同一个体验问题，按同一条策略收敛。
+   用屏高而不是屏宽判断：宽屏桌面窗口高度都远大于 480，不会被这条规则误伤。 */
+@media (max-height: 480px) {
+  @container addr (min-width: 461px) {
+    .addr .stat-kbps,
+    .addr .stat-res {
+      display: none;
+    }
+    .addr-stats > span.muted:not(:only-child) {
+      display: none;
+    }
+    .addr .addr-stats {
+      flex: 1 0 auto;
+    }
+  }
+}
+/* 再把安全码也收起来（标题栏和画质面板里都有），把宽度让给 fps / 延迟两项核心数据。
+   按地址栏自己的宽度判断，不用视口宽度：全屏/专注模式里这条悬浮状态条比视口窄一圈，
+   视口 430、地址栏只有 372 的时候也该收。 */
+@container addr (max-width: 420px) {
+  .addr .addr-code {
+    display: none;
+  }
+}
+@container addr (max-width: 340px) {
+  .addr-stats {
+    gap: 8px;
   }
 }
 .addr-title {
   min-width: 0;
-  flex: 0 1 auto;
+  /* 让位顺序：设备名先缩（flex-shrink 2），统计信息后缩 —— 宁可名字短一点，
+     也别把 fps/码率/延迟那些数字挤成只剩几像素看不见 */
+  flex: 0 2 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   font-weight: 600;
 }
 .addr-title .host {
+  /* min-width: 0 是关键：flex 子项默认 min-width: auto，会锁住文字宽度不肯让位，
+     结果设备名长的手机上一挤，统计信息被判成"没地方"，只留几十像素 */
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .addr-switch {
   min-width: 0;
+  /* 它在 .addr 里才是那个真正的 flex 子项（里面还包着切换按钮），让位顺序在这里定 */
+  flex: 0 2 auto;
   display: flex;
 }
 .addr-title.switcher {
@@ -1719,10 +1792,13 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* 放不下时统计信息可以横向划着看（手机、窄窗口）：从右边排起，帧率和延迟留到最后才被挤出去 */
+/* 放不下时统计信息可以横向划着看（手机、窄窗口）：从右边排起，帧率和延迟留到最后才被挤出去
+ * flex-basis 用 auto 而不是 0：basis 为 0 时一旦要收缩就先被压成 0，
+ * 手机竖屏上只剩二三十像素，看起来就是"状态条被吃掉了"。 */
 .addr-stats {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 1 auto;
+  /* 留够"连接已断开"这类最短状态文字的宽度，再窄就压设备名，不要把状态文字裁掉 */
+  min-width: 64px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -1780,7 +1856,12 @@ kbd {
   min-width: 0;
   display: flex;
   align-items: center;
+  /* 按钮自己也能折行：窗口/工具栏比按钮总宽还窄时（手机横屏、窄窗口），
+     宁可在按钮组内部折成两行，也不许整排顶出屏幕（按钮是 flex: none，不折行就只能溢出） */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 2px;
+  row-gap: 4px;
 }
 /* 收起状态下藏起来的那一半按钮（见 SessionView 里的 tb-extra） */
 .tb-extra {
@@ -1834,6 +1915,10 @@ kbd {
  * 按钮太多时由「更多」按钮收起一半（见 SessionView 的 tb-extra），剩下的按行折。
  */
 @media (max-width: 900px) {
+  /* 折成两行时上下留点白，别贴着边框 */
+  .toolbar {
+    padding: 6px 8px;
+  }
   /* 按钮只留图标：文字标签（屏幕 3、画质）都不占地方了，提示还在 title 里 */
   .tb-btn {
     width: 32px;
@@ -1845,14 +1930,6 @@ kbd {
   }
 }
 @media (max-width: 700px) {
-  .toolbar {
-    height: auto;
-    min-height: var(--toolbar-h);
-    flex-wrap: wrap;
-    align-content: center;
-    row-gap: 6px;
-    padding: 6px 8px;
-  }
   .addr {
     flex: 1 1 100%;
   }
@@ -1869,14 +1946,42 @@ kbd {
   .popover {
     max-width: calc(100vw - 16px);
   }
+  /* 浮在画面上的状态条在手机上左右各留 20px 太浪费，收窄到 6px */
+  .session-view.bar-overlay .toolbar {
+    width: calc(100% - 12px);
+  }
 }
-/* 再窄一些：安全码也藏起来（标题栏和画质面板里还有），只留主机名和状态 */
-@media (max-width: 380px) {
-  .addr .addr-code {
+/*
+ * 同一套窄屏规则再按「工具栏自己的宽度」判断一遍。
+ * 全屏 / 专注模式下工具栏是绝对定位浮在画面上的条，宽度是 min(1100px, 100% - 40px)，
+ * 比窗口窄一圈：手机上横屏（窗口 844）时它只有 804，媒体查询认为"还宽"，
+ * 但按钮其实已经排不下了。容器查询量的是它自己的真实宽度，两种模式都不会漏。
+ */
+@container toolbar (max-width: 900px) {
+  .tb-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .tb-btn > span:not(.tb-dot) {
     display: none;
   }
-  .addr-stats {
-    gap: 8px;
+}
+@container toolbar (max-width: 720px) {
+  .addr {
+    flex: 1 1 100%;
+  }
+  .tb-right {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+  }
+  .tb-sep {
+    display: none;
+  }
+  .popover {
+    max-width: calc(100vw - 16px);
   }
 }
 /* 工具栏按钮上的状态小圆点 */

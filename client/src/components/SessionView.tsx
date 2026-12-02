@@ -335,7 +335,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
             {live ? (
               <>
                 <span>{Math.round(st.fps)} fps</span>
-                <span>{fmtKbps(st.kbps)}</span>
+                {/* 窄屏上由 .stat-kbps 规则藏掉，只留 fps 与延迟两项 */}
+                <span className="stat-kbps">{fmtKbps(st.kbps)}</span>
                 <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>
                 {st.width > 0 && (
                   <span className="muted" title={t("session.pathTitle")}>
