@@ -888,7 +888,7 @@ export class RemoteSession {
       this.emit();
       void e;
     }
-    // 勾了「记住」：存起来（网页版没凭据库，存不进，只在这次连接里有效）
+    // 勾了「记住」：存起来（桌面版进系统凭据库；网页版进用户自己开启的本地加密库，没开启就存不进）
     if (remember) await savePassword(this.hostKey, password);
   }
 

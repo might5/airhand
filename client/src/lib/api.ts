@@ -127,6 +127,52 @@ export type UnlockFailure =
   /** 输进去了，但过了几秒屏幕还没解开：密码不对 */
   | "timeout";
 
+/**
+ * 网页版的"自动解锁"库（见 `backend/web.ts` 的 `WebConsole.unlockVault`）。
+ *
+ * 桌面版没有这一套：密码直接进系统凭据库（Windows 的 DPAPI、macOS 的钥匙串），随时取得到，所以 `Backend`
+ * 里它是可选的。浏览器里没有这种凭据库，用户又不能把登录密码交给控制台服务器（服务端零凭据，见
+ * `web/src/console.rs`），所以改成由用户自己设一个**主密码**：密钥由它派生（PBKDF2-SHA256 → AES-GCM 256），
+ * 密文存在浏览器的 IndexedDB 里，主密码只留在这个页面的内存里。**默认关闭**，用户主动开启才生效；安全性
+ * 弱于系统凭据库（同源的脚本、浏览器扩展、拿到浏览器数据目录的人都能拿密文去试主密码）。
+ */
+export interface UnlockVault {
+  /** 开着吗、本页解出主密码了吗、存了几台设备的密码 */
+  status(): Promise<UnlockVaultStatus>;
+  /**
+   * 开启自动解锁：用主密码派生密钥，先把 `password`（这次要投的那台设备的）加密存起来，再记住主密码。
+   * `hostKey` 是对方的公钥指纹，`password` 为 null 时只建库、不存密码
+   */
+  enable(master: string, hostKey: string | null, password: string | null): Promise<void>;
+  /** 用主密码解库。`hostKey` 用来数这台设备连续输错了几次（到 5 次就清掉它的条目） */
+  unlock(master: string, hostKey: string | null): Promise<UnlockVaultResult>;
+  /** 忘掉本页的主密码（刷新页面也是这个效果） */
+  lock(): void;
+  /** 关掉自动解锁，并清掉本浏览器存的所有密码 */
+  disable(): Promise<void>;
+}
+
+export interface UnlockVaultStatus {
+  /** 用户开过自动解锁吗（默认关闭：没开过就是 false） */
+  enabled: boolean;
+  /** 本页已经解出主密码（刷新页面之后要重新解） */
+  unlocked: boolean;
+  /** 存着几台设备的密码 */
+  count: number;
+  /** 这个浏览器能不能用本地加密存储（无痕模式、禁用了 IndexedDB 或没走 HTTPS / localhost 时是 false） */
+  available: boolean;
+}
+
+/** 解库的结果 */
+export type UnlockVaultResult =
+  | { kind: "ok" }
+  /** 主密码不对，还能试 `left` 次 */
+  | { kind: "wrong"; left: number }
+  /** 主密码连续输错，这台设备的条目已经清掉了 */
+  | { kind: "wiped" }
+  /** 没开启自动解锁，或者这个浏览器用不了本地加密存储 */
+  | { kind: "off" };
+
 export type RemoteNotice =
   | { kind: "noDisplays" }
   | { kind: "wayland" }
@@ -466,6 +512,10 @@ export interface Backend {
   unlockLoad(hostKey: string): Promise<string | null>;
   /** 忘掉这台设备的解锁密码 */
   unlockForget(hostKey: string): Promise<void>;
+  /**
+   * 网页版的本地加密自动解锁库（见 [`UnlockVault`]）；桌面版为 undefined，密码在系统凭据库里，不需要主密码
+   */
+  readonly unlockVault?: UnlockVault;
   /** 桌面版的无边框窗口（标题栏和窗口按钮由界面自己画）；网页版在浏览器里，为 null */
   readonly frame: WindowFrame | null;
 }

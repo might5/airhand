@@ -17,7 +17,8 @@
 - Showing several displays at once (see [Usage → Multiple displays](usage.md#multiple-displays)) is limited to 4; each display is captured and encoded on its own, so the host's encoding load and the bandwidth roughly scale with the number of displays (the quality settings apply to each one). When the GPU can't run that many hardware encoders at once, the extra streams fall back to software encoding. A/V sync delays all of them together. The Android host has a single screen, and the Android controller shows one remote display at a time
 - Later frame streams can arrive first. Frames that depend on a missing reference still wait for retransmission or recovery, so long, lossy paths can stutter.
 
-- Remote unlock (see [Usage](usage.md#unlocking-the-host-screen)) works with Windows and macOS hosts only, and the web console cannot unlock at all; at most 3 attempts per lock cycle, after which someone at the host has to unlock it once
+- Remote unlock (see [Usage](usage.md#unlocking-the-host-screen)) works with Windows and macOS hosts only; at most 3 attempts per lock cycle, after which someone at the host has to unlock it once
+- In the web console, auto-unlock is **off by default**: browsers have no system credential store, so by default the password is typed each time. It can be enabled per browser (`Enable auto-unlock (this browser)`, local encrypted storage: IndexedDB + AES-GCM + a key derived from a master password), which is weaker than the OS credential store and requires entering the master password once per page
 ## Windows
 
 - The host only runs in the console session (the physical screen): Remote Desktop (RDP) sessions can't be controlled

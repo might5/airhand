@@ -298,7 +298,33 @@ const en: Record<MsgKey, Msg> = {
     "Type the login password of the remote computer: Airhand types it into the lock screen for you (sent once, never through the server)",
   "unlock.field": "Login password",
   "unlock.remember": "Remember this password (stored in the system keychain, unlocks automatically next time)",
-  "unlock.rememberWeb": "Remember this password (the browser can't store it: valid for this connection only)",
+  "unlock.rememberWebVault":
+    "Remember this password (auto-unlock is on: kept encrypted in this browser, sent automatically next time)",
+  // Auto-unlock in the web console: browsers have no system credential store, so when the user opts in the password
+  // is encrypted with a key derived from their master password and kept in IndexedDB (client/src/lib/backend/web.ts).
+  // Off by default; weaker than the system credential store.
+  "unlock.vaultEnable": "Enable auto-unlock (this browser)",
+  "unlock.vaultEnableHint":
+    "Off by default. The password is encrypted with a master password you choose and kept in this browser (it never leaves this machine or reaches the server); weaker than the system keychain, so don't enable it on a shared computer",
+  "unlock.vaultMaster": "Master password (you choose it; used to unlock the saved password)",
+  "unlock.vaultMaster2": "Master password again",
+  "unlock.vaultMasterShort": "The master password must be at least 8 characters",
+  "unlock.vaultMasterMismatch": "The two master passwords don't match",
+  "unlock.vaultFail": "Could not enable auto-unlock (this browser may not allow it)",
+  "unlock.vaultTitle": "Unlock auto-unlock first",
+  "unlock.vaultBody":
+    "{host}'s password is kept encrypted in this browser with your master password: enter it once and the password is sent automatically",
+  "unlock.vaultUnlock": "Unlock and continue",
+  "unlock.vaultUnlocking": "Unlocking…",
+  "unlock.vaultUseOnce": "Just type it this time",
+  "unlock.vaultWrong": "Wrong master password: {left} more tries and the saved password for this machine is wiped",
+  "unlock.vaultWiped":
+    "Five wrong master passwords in a row: the saved password for this machine is gone. Please type the login password",
+  "unlock.vaultNoPassword": "No password is saved for this machine in this browser: please type the login password",
+  "unlock.vaultDisabled": "Auto-unlock is off and everything this browser had saved is wiped",
+  "unlock.vaultUnavailable":
+    "This browser can't use local encrypted storage (private window, or the page isn't HTTPS): you'll type the password each time",
+  "unlock.vaultDisable": "Turn off auto-unlock and wipe the saved password",
   "unlock.send": "Unlock",
   "unlock.cancel": "Cancel",
   "unlock.sending": "Typing the password into the remote lock screen…",
