@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "airhand-ios"
-version = "0.4.5-rc.2"
+version = "0.4.5-rc.3"
 dependencies = [
  "airhand-link",
  "airhand-mobile",

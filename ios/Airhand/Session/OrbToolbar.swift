@@ -183,8 +183,8 @@ struct OrbToolbar: View {
         if !session.viewOnly {
             chip("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
         }
-        chip(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: session.audioOn) {
-            session.setAudio(!session.audioOn)
+        chip(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: page == .audio) {
+            select(.audio)
         }
         chip("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
         if !session.viewOnly {
@@ -205,7 +205,9 @@ struct OrbToolbar: View {
             }
         }
         moreButtons
-        chip("power", L.t("disconnect"), danger: true) { actions.disconnect() }
+        // 断开用的是「离开这台机器」（矩形+向右箭头），和网页端电源菜单里的 IconLogout 同一语义；
+        // 电源符号会被当成「关掉这台机器」
+        chip("rectangle.portrait.and.arrow.right", L.t("disconnect"), danger: true) { actions.disconnect() }
     }
 
     /// 状态条上的一个按钮：竖排图标 + 小字，选中时底下垫一层淡淡的玻璃。
@@ -280,6 +282,7 @@ struct OrbToolbar: View {
 
     private func title(_ p: OrbPage) -> String {
         switch p {
+        case .audio: return L.t("menu_sound")
         case .quality: return L.t("menu_quality")
         case .shortcuts: return L.t("menu_shortcuts")
         case .clipboard: return L.t("menu_clipboard")
@@ -291,6 +294,7 @@ struct OrbToolbar: View {
     @ViewBuilder
     private func content(_ p: OrbPage) -> some View {
         switch p {
+        case .audio: audio
         case .quality: quality
         case .shortcuts: shortcuts
         case .clipboard: clipboard
@@ -299,7 +303,24 @@ struct OrbToolbar: View {
         }
     }
 
-    // 画质：预设、编码器、音画同步
+    // 声音：播放开关、音画同步、同步缓冲档位 —— 顺序和网页端喇叭菜单一致
+    // （音画同步原来挂在画质面板里，和桌面端/安卓端不一致，已搬到这里）
+    private var audio: some View {
+        VStack(spacing: 2) {
+            row(L.t("play_audio"), L.t("play_audio_desc"), check: session.audioOn) {
+                session.setAudio(!session.audioOn)
+            }
+            Divider().overlay(hairline).padding(.vertical, 4)
+            row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
+                session.setAvSync(!session.avSyncOn)
+            }
+            if session.avSyncOn {
+                bufferRow
+            }
+        }
+    }
+
+    // 画质：预设、编码器
     private var quality: some View {
         VStack(spacing: 2) {
             ForEach(Preset.allCases) { p in
@@ -322,13 +343,6 @@ struct OrbToolbar: View {
                     session.setCodec(c)
                 }
             }
-            Divider().overlay(hairline).padding(.vertical, 4)
-            row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
-                session.setAvSync(!session.avSyncOn)
-            }
-            if session.avSyncOn {
-                bufferRow
-            }
             if let e = session.encoder {
                 Text(L.t("encoder_info", e.codec.label, e.width, e.height, e.name, e.hardware ? L.t("hardware") : L.t("software")))
                     .font(.caption2)
@@ -341,7 +355,7 @@ struct OrbToolbar: View {
     }
 
     /// 同步缓冲档位：打开同步后声音多缓冲这么久（画面跟着推迟同样多，音画仍对齐），
-    /// 一排小按钮，和桌面端喇叭菜单里的分段按钮一致
+    /// 一排小按钮，和桌面端 / 安卓端喇叭（声音）菜单里的分段按钮一致
     private var bufferRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L.t("av_buffer_desc")).font(.caption2).foregroundStyle(inkSub)
@@ -570,7 +584,7 @@ struct OrbToolbar: View {
         }
         chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) { actions.fit() }
         chip("hand.raised", L.t("menu_help")) { actions.tips() }
-        // 「回到首页」用 house：和「断开」的电源符号区分开，方向是回首页而不是断开会话
+        // 「回到首页」用 house：回首页是回家，断开是离开这台机器（矩形+向右箭头），两者不混
         chip("house", L.t("menu_minimize")) { actions.minimize() }
     }
 
@@ -645,7 +659,7 @@ struct OrbToolbar: View {
 }
 
 enum OrbPage: String {
-    case quality, shortcuts, clipboard, displays, privacy
+    case audio, quality, shortcuts, clipboard, displays, privacy
 }
 
 /// 卡片内容区：高度 = min(内容自然高度 h, 预算 room)。h ≤ room 就是内容高度（顶部紧贴标题行、不留白）；

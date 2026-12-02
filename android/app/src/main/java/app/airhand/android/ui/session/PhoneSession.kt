@@ -58,7 +58,7 @@ import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.KeyboardHide
-import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.SportsEsports
@@ -838,7 +838,7 @@ private fun MainMenu(
     MenuDivider()
 
     // 组三：断开留在最外面：藏进「更多」里要点两次，容易着急
-    MenuListRow(Icons.Outlined.LinkOff, stringResource(R.string.disconnect), danger = true, onClick = onDisconnect)
+    MenuListRow(Icons.AutoMirrored.Outlined.Logout, stringResource(R.string.disconnect), danger = true, onClick = onDisconnect)
 }
 
 /**
