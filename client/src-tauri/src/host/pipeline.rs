@@ -21,14 +21,14 @@ use airhand_link::flow::Flow;
 use airhand_link::host::{Outbox, SendError};
 use airhand_link::refs::Plan;
 use airhand_proto::media::{self, VideoHeader};
-use airhand_proto::session::{HostMsg, Notice, QualitySettings};
+use airhand_proto::session::{Codec, HostMsg, Notice, QualitySettings};
 use bytes::Bytes;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use super::capture::{self, Frame};
 use super::cursor::{Reported, SharedCursor};
-use super::encoder::{Encoder, LtrControl};
+use super::encoder::{Encoder, LtrControl, available_codecs};
 use super::pace::Pacer;
 
 /// 采集与节流的帧率上限：控制端不再提供帧率选项，屏上跑多少帧就出多少帧。
@@ -41,6 +41,13 @@ const REFINE_FRAMES: u8 = 8;
 const REFINE_AFTER: Duration = Duration::from_millis(200);
 /// 补的这一帧不到这么大，说明已经没什么可补的了
 const REFINE_DONE_BYTES: usize = 512;
+/// 请求的编码格式建起来了却这么久一帧都没编出来：这个格式在这台机器上产不出画面（见 [`degrade_codec`]）。
+/// 编码器每轮都会编一次（画面静止时重编上一帧补画质），所以这么久没出帧只有"卡住"一种可能
+const CODEC_IDLE_LIMIT: Duration = Duration::from_secs(3);
+/// 控制端已经拿到关键帧还在这么短的时间里继续要这么多次：它解不出这个格式的画面（见 [`degrade_codec`]）。
+/// 正常的缺帧、换路、切回界面也会要，但不会这么密集
+const CODEC_UNRESOLVED_WINDOW: Duration = Duration::from_secs(5);
+const CODEC_UNRESOLVED_LIMIT: u32 = 10;
 
 pub struct Pipeline {
     ctrl: Arc<Ctrl>,
@@ -57,6 +64,11 @@ struct Ctrl {
     flow: Arc<Flow>,
     /// 会话的光标（整个会话一份，几路画面谁报的算数见 [`SharedCursor`]）
     cursor: Arc<Mutex<SharedCursor>>,
+    /// 控制端拿到关键帧之后还继续要关键帧的次数（窗口起点，窗口内的次数）。
+    /// 解不出画面时它会一直要：判定这个编码格式在控制端解不了（见 [`degrade_codec`]）
+    unresolved: Mutex<(Instant, u32)>,
+    /// 要换编码格式（`unresolved` 到了阈值）：编码线程下一轮换掉
+    degrade: AtomicBool,
 }
 
 /// 一路画面的编码管线要的东西
@@ -95,6 +107,8 @@ impl Pipeline {
             stop: AtomicBool::new(false),
             flow,
             cursor,
+            unresolved: Mutex::new((Instant::now(), 0)),
+            degrade: AtomicBool::new(false),
         });
         let c = ctrl.clone();
         let thread = std::thread::Builder::new()
@@ -120,6 +134,16 @@ impl Pipeline {
             && sent != 0
             && sent.wrapping_sub(after) as i32 > 0
         {
+            // 关键帧已经在路上了（甚至到了）还要：它并没有让控制端解出画面。一直这样就说明
+            // 这个编码格式控制端解不了（见 [`degrade_codec`]），编码线程会换成下一个格式
+            let mut w = self.ctrl.unresolved.lock().unwrap();
+            if w.0.elapsed() > CODEC_UNRESOLVED_WINDOW {
+                *w = (Instant::now(), 0);
+            }
+            w.1 += 1;
+            if w.1 >= CODEC_UNRESOLVED_LIMIT {
+                self.ctrl.degrade.store(true, Ordering::Release);
+            }
             return;
         }
         self.ctrl.force_key.store(true, Ordering::Release);
@@ -189,6 +213,35 @@ fn drop_encoder(enc: &mut Option<Encoder>) {
     }
 }
 
+/// 请求的编码格式在这台机器上产不出画面（建不起来、建起来不出帧、或者控制端解不出来）：
+/// 记下它，本会话不再用，换成下一个还可能可用的格式（AV1 → H.265 → H.264）。
+///
+/// 已经在用 H.264 就不再换：它双方都一定支持，再坏也不是格式的问题（调用方照旧重试）。
+/// 跳过这台机器没有硬件编码器的格式换也没用（见 [`available_codecs`]）
+fn degrade_codec(settings: &mut QualitySettings, failed: &mut Vec<Codec>) -> bool {
+    let want = settings.codec;
+    if !failed.contains(&want) {
+        failed.push(want);
+    }
+    let next = match want {
+        Codec::AV1 => Codec::H265,
+        Codec::H265 => Codec::H264,
+        _ => return false,
+    };
+    let next = if next == Codec::H264 || available_codecs().contains(&next) {
+        next
+    } else {
+        Codec::H264
+    };
+    settings.codec = next;
+    warn!(
+        from = ?want,
+        to = ?next,
+        "this machine can't show a picture in that format, switching the encoding format"
+    );
+    true
+}
+
 fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out: Outbox) {
     capture::raise_priority();
     let mut settings = *ctrl.settings.lock().unwrap();
@@ -201,6 +254,10 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
     // 硬件编码器连续失败时改用软件编码；GPU 零拷贝连续失败时硬件编码器改用内存里的画面
     let mut hw_failures = 0u32;
     let mut gpu_failures = 0u32;
+    // 这台机器（或者控制端）出不了画面的编码格式：本会话不再试（见 [`degrade_codec`]）
+    let mut failed_codecs: Vec<Codec> = Vec::new();
+    // 当前编码器上次编出帧的时刻（建好时先给一个）：太久不出帧就是卡住了，换格式
+    let mut last_output: Option<Instant> = None;
     let (mut frame_seq, mut cursor_seq, mut shape_seq) = (0u64, 0u64, 0u64);
     // 光标有变化还没发出去（大块通道的队列满了）：下一轮再发最新的
     let mut cursor_pending = false;
@@ -225,6 +282,11 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
             ver = v;
             let prev_short = settings.max_short;
             settings = *ctrl.settings.lock().unwrap();
+            // 控制端又送来一个这台机器上出不了画面的格式（它的设置里还记着）：继续用退下来的格式，
+            // 别每次改画质都黑一次（见 [`degrade_codec`]）
+            if failed_codecs.contains(&settings.codec) {
+                degrade_codec(&mut settings, &mut failed_codecs);
+            }
             // 只有 macOS 在采集时缩放，其余平台改分辨率不用换采集
             let resized = cfg!(target_os = "macos") && settings.max_short != prev_short;
             if resized || settings.draw_cursor != draw {
@@ -362,6 +424,26 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
         pacer.done(if fresh { frame.captured } else { started });
 
         let mut force = ctrl.force_key.swap(false, Ordering::AcqRel);
+        // 编码格式在这台机器（或者控制端）出不了画面（见 [`degrade_codec`]）：
+        // * 控制端拿到关键帧还是解不出来（`ctrl.degrade`）；
+        // * 编码器建起来了却一直不出帧（`stuck`）。
+        // 换成下一个格式重来；已经在用 H.264 又没有卡死就照旧，什么也不做
+        let stuck = enc.is_some() && last_output.is_some_and(|t| t.elapsed() > CODEC_IDLE_LIMIT);
+        if ctrl.degrade.swap(false, Ordering::AcqRel) || stuck {
+            if degrade_codec(&mut settings, &mut failed_codecs) {
+                drop_encoder(&mut enc);
+                last_output = None;
+                ctrl.force_key.store(true, Ordering::Release);
+                continue;
+            }
+            if stuck {
+                // 没有还能换的格式了：就是编码器卡死，重建一个同样的
+                warn!("the encoder stopped producing frames, recreating it");
+                drop_encoder(&mut enc);
+                last_output = None;
+                ctrl.force_key.store(true, Ordering::Release);
+            }
+        }
         if !enc
             .as_ref()
             .is_some_and(|e| e.compatible(&frame, &settings))
@@ -377,10 +459,21 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 Ok(e) => {
                     let mut info = e.info().clone();
                     info.stream = stream;
+                    // 这台机器没有请求的格式的编码器（例如 Windows 上的 AV1）：已经退到别的格式了。
+                    // 记下来，本会话不再试那个格式，免得每次重建都白卡一下
+                    if info.codec != settings.codec && !failed_codecs.contains(&settings.codec) {
+                        warn!(
+                            want = ?settings.codec,
+                            actual = ?info.codec,
+                            "the encoder fell back to another format"
+                        );
+                        failed_codecs.push(settings.codec);
+                    }
                     if !send(&HostMsg::Encoder(info)) {
                         break;
                     }
                     enc = Some(e);
+                    last_output = Some(Instant::now());
                     force = true;
                 }
                 Err(e) => {
@@ -424,6 +517,7 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 if ctrl.stop.load(Ordering::Acquire) {
                     break;
                 }
+                last_output = Some(Instant::now());
                 let size = media::HEADER_LEN + ef.data.len();
                 if size > media::MAX_VIDEO_PACKET {
                     notice(Notice::CaptureFailed {
@@ -481,6 +575,11 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 } else if e.info().hardware {
                     hw_failures += 1;
                 }
+                // 硬件编码器、GPU 零拷贝都试遍了还编不出来：这个格式在这台机器上大概就是产不出画面，
+                // 直接换下一个（否则重建多少次都在这儿卡一轮）
+                if hw_failures >= 3 && gpu_failures >= 2 {
+                    degrade_codec(&mut settings, &mut failed_codecs);
+                }
                 drop_encoder(&mut enc);
                 ctrl.force_key.store(true, Ordering::Release);
             }
@@ -493,6 +592,21 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 编码格式回退：AV1 → H.265（这台机器没有就跳到 H.264）→ H.264 不再退，退过的格式记下来
+    #[test]
+    fn degrade_codec_walks_down_to_h264() {
+        let mut s = QualitySettings {
+            codec: Codec::AV1,
+            ..QualitySettings::default()
+        };
+        let mut failed = Vec::new();
+        assert!(degrade_codec(&mut s, &mut failed));
+        assert_ne!(s.codec, Codec::AV1);
+        assert!(degrade_codec(&mut s, &mut failed));
+        assert_eq!(s.codec, Codec::H264);
+        assert!(!degrade_codec(&mut s, &mut failed));
+        assert!(failed.contains(&Codec::AV1));
+    }
     #[test]
     fn stopping_encoder_interrupts_a_full_output_queue() {
         let (tx, _rx) = mpsc::channel(1);
