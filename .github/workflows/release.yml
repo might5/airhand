@@ -239,8 +239,9 @@ jobs:
           #   target: x86_64-apple-darwin
     # Xcode 27 只有 Apple 芯片的机器：Intel 版在上面交叉编译。Xcode 27 的 SDK 仍然能编 x86_64（部署目标低于
     # macOS 27 即可，这里是 13）；C 依赖由 cc / cmake 按 --target 编（cmake-rs 会设 CMAKE_OSX_ARCHITECTURES）
-    # fork 环境没有上游自建的 xcode-27 runner，改用 GitHub 托管镜像
-    runs-on: macos-15
+    # fork 环境没有上游自建的 xcode-27 runner，改用 GitHub 托管镜像。
+    # 只用 macos-26：同版本的 iOS job 在 macos-26 上能稳定拿到 runner，macos-15 长期排队到超时被取消
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
