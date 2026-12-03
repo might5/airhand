@@ -198,10 +198,11 @@ struct ConnectView: View {
         .foregroundStyle(Home.text)
         .padding(.horizontal, 18)
         .frame(height: 44)
-        // 首页是深色静态底，玻璃底下没有可透的内容，通透观感收益接近零、只剩背景采样成本。
-        // 全首页只保留 dock 一处液态玻璃，这颗药丸改实色（和卡片同一套深色底）。
-        .background { Capsule().fill(Home.well) }
-        .overlay { Capsule().strokeBorder(Home.edge) }
+        // 与 dock 同一套浅色轻染静态玻璃：底下是 #1C1C1C 纯色，深色染色在纯色上等于看不见玻璃，
+        // 只有换成白色轻染才看得出「一块磨砂胶囊 + 系统边缘折光」。不加 dim、不垫衬底，
+        // 不回到「垫层让 backdrop 常驻」的发热老路。
+        .background { OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white) }
+        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
         .overlay {
             PasteButton(payloadType: String.self) { strings in
                 guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
@@ -431,9 +432,9 @@ struct ServerPill: View {
             .accessibilityLabel(L.t("tab_settings"))
         }
         .frame(height: 44)
-        // 与 pastePill 同理：深色静态底上玻璃没有可透的内容，改实色，省掉一块玻璃的背景采样
-        .background { Capsule().fill(Home.well) }
-        .overlay(Capsule().strokeBorder(Home.edge))
+        // 与 pastePill / dock 同一套浅色轻染静态玻璃，首页三处玻璃观感统一
+        .background { OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white) }
+        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
     }
 }
 
