@@ -1747,7 +1747,9 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 5px 0 13px;
+  /* 左右对称 13px：最右一项（直连/中转标签）不能贴着胶囊右边缘，否则看着像被裁掉了。
+     原来右侧只有 5px，是留给当年右端控制码的余量，控制码移走后就成了"贴边" */
+  padding: 0 13px;
   border-radius: 16px;
   background: var(--well);
   border: 1px solid var(--edge);
@@ -1760,6 +1762,17 @@ kbd {
   container-name: addr;
   /* .addr-mirror（量宽度的镜像）用它做包含块，脱离文档流后不占位、不影响布局 */
   position: relative;
+}
+/* 设备名就是切换器时（全屏/专注模式下还有别的连接可切），它下面的下拉菜单挂在胶囊里面。
+   胶囊为了兜底是 overflow: hidden 的，菜单会被整块裁掉 —— 点了设备名看着毫无反应，其实是菜单
+   弹在了看不见的地方。这时放开裁剪，让菜单正常露出来（菜单自身宽度由 fitPopover 推回窗口内）。 */
+.addr.has-switch {
+  overflow: visible;
+}
+/* 胶囊不再裁剪后，量宽度的镜像（left: -9999px 的绝对定位）会画到窗口左外面、把页面撑出横向滚动条。
+   改成固定定位：仍然不占位、量得到真实宽度，但固定定位不参与滚动区域，出界也不生滚动条。 */
+.addr.has-switch .addr-mirror {
+  position: fixed;
 }
 /* 窄屏上「藏哪几项」不再按固定阈值切档，而是由 useStatFit（SessionView.tsx）实测每项固有宽度、
   按 .addr-stats 真实可用宽度逐项塞：塞不下的项打上 .stat-off，其余照旧显示。

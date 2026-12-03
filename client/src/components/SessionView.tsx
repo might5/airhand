@@ -443,7 +443,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
       {immersive && <div className="hot-edge" />}
       <header ref={toolbarRef} className={`toolbar ${shown ? "revealed" : ""}`}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}
-        <div className="addr">
+        <div className={`addr ${overlay && multi ? "has-switch" : ""}`}>
           {overlay && multi ? (
             // 全屏时看不到标签栏：在这里切换到其它连接
             <div className="menu-anchor addr-switch">
