@@ -204,7 +204,9 @@ struct OrbGlassSurface<S: InsettableShape>: View {
 /// 不用为药丸再写第二套渲染，也不会有两套参数漂掉的问题。
 struct OrbBallSurface: View {
     var body: some View {
-        OrbGlassSurface(shape: Capsule())
+        // 不染色 + interactive：和首页三处、菜单卡片同一套 Dock 标准。
+        // 球是整块可点的区域（点击开菜单、拖动换位），交给系统玻璃给按压高光与形变。
+        OrbGlassSurface(shape: Capsule(), tintColor: nil, interactive: true)
     }
 }
 

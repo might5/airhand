@@ -106,12 +106,12 @@ struct OrbToolbar: View {
         max(200, geo.size.height - anchor.top - margin - infoHeight - (expanded ? buttonsHeight : 0) - gap * 2 - 16)
     }
 
-    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一个染色浓度，
-    /// 卡片不再单独调淡。唯一的差别是加浓：卡片传 `OrbGlass.cardDim`，球不传、保持 0——
-    /// 球面积小压在画面上本来就像玻璃，卡片面积一大、底下亮画面会顶得白字发糊，需要更厚一点的着色。
-    /// 注意 `dim` 现在**折算进玻璃自己的 tint**，不再在玻璃底下垫半透明色块（见 `OrbGlassSurface`）。
+    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一套 Dock 标准。
+    /// 一律**不染色**（`tintColor: nil`）：明暗只由系统 Liquid Glass 根据下方画面决定，
+    /// 不再给玻璃刷一层深色补亮。卡片面积大、底下亮画面顶得白字发糊的问题，
+    /// 由玻璃自身的 regular 变体 + 文字阴影解决，不靠加浓染色。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
-        OrbGlassSurface(shape: shape, dim: strong ? min(1, OrbGlass.cardDim + 0.15) : OrbGlass.cardDim)
+        OrbGlassSurface(shape: shape, tintColor: nil)
     }
 
     // ── 状态条 ──
