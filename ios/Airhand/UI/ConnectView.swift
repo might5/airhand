@@ -285,7 +285,13 @@ struct ConnectView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background { OrbGlassSurface(shape: Capsule(), dim: OrbGlass.cardDim) }
+        .background {
+            // 浅色轻染的**静态**系统玻璃：玻璃底下是 #1C1C1C 纯色，深色染色在这块纯色上等于看不见玻璃
+            // （之前 dim 0.55 折算下来把胶囊染成一块实色板，就是「首页玻璃效果没了」）。这里去掉 dim、
+            // 换成白色轻染，玻璃只是静态磨砂 + 系统自带边缘折光，不做动态流动，也不垫任何衬底，
+            // 不会回到 backdrop 常驻的发热老路。观感对齐设置页那颗「完成」按钮。
+            OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white)
+        }
         // 边缘只留一根极细单色描边。Liquid Glass 自带边缘折光与高光，
         // 原本手写的「白色渐变高光 + 黑色 20 半径大阴影」既违反规范（玻璃不得叠加自定义光影），
         // 又给这块玻璃多加两层离屏合成——首页发热的成因之一，一并去掉。

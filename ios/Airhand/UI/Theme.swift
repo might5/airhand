@@ -131,6 +131,11 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     /// **注意：这个浓度是折算进玻璃自身的 `tint`，不是垫在玻璃下方**（垫层会被系统当成玻璃下的内容层，
     /// 导致 backdrop 缓冲常驻、静态也维持离屏合成）。
     var dim: Double = 0
+    /// 染色的基色，默认 `Theme.card`（深色玻璃，压在远程画面上不发亮）。
+    /// 传 `.white` 得到浅色玻璃：首页 dock 底下是 #1C1C1C 纯色，深色染色在纯色背景上等于没有玻璃，
+    /// 换浅色轻染才看得出「一块磨砂胶囊 + 系统边缘折光」（设置页那颗「完成」按钮的观感）。
+    /// 只改染色基色，不额外垫层，也不影响透明度的系统来源。
+    var tintColor: Color = Theme.card
 
     var body: some View {
         #if compiler(>=6.2)
@@ -161,7 +166,7 @@ struct OrbGlassSurface<S: InsettableShape>: View {
         @available(iOS 26.0, *)
         private var glass: Glass {
             let base: Glass = OrbGlass.clearVariant ? .clear : .regular
-            return base.tint(Theme.card.opacity(min(1, tint + dim * 0.55)))
+            return base.tint(tintColor.opacity(min(1, tint + dim * 0.55)))
         }
     #endif
 
@@ -176,7 +181,7 @@ struct OrbGlassSurface<S: InsettableShape>: View {
             // 衬底从「材质下方」挪到「材质上方」：老系统没有新系统那种 backdrop 常驻，
             // 但两层观感要一致，不出现「高版本深、低版本亮」；衬底在材质之下时系统还会多算一层混合
             .overlay {
-                if dim > 0 { shape.fill(Theme.card.opacity(dim)) }
+                if dim > 0 { shape.fill(tintColor.opacity(dim)) }
             }
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
