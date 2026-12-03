@@ -107,8 +107,9 @@ struct OrbToolbar: View {
     }
 
     /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一个染色浓度，
-    /// 卡片不再单独调淡。唯一的差别是衬底：卡片传 `OrbGlass.cardDim`（玻璃底下垫一层半透明深色），
-    /// 球不传、保持 0——球面积小压在画面上本来就像玻璃，卡片面积一大底下亮画面会顶得白字发糊。
+    /// 卡片不再单独调淡。唯一的差别是加浓：卡片传 `OrbGlass.cardDim`，球不传、保持 0——
+    /// 球面积小压在画面上本来就像玻璃，卡片面积一大、底下亮画面会顶得白字发糊，需要更厚一点的着色。
+    /// 注意 `dim` 现在**折算进玻璃自己的 tint**，不再在玻璃底下垫半透明色块（见 `OrbGlassSurface`）。
     private func card<S: InsettableShape>(_ shape: S) -> some View {
         OrbGlassSurface(shape: shape, dim: strong ? min(1, OrbGlass.cardDim + 0.15) : OrbGlass.cardDim)
     }

@@ -198,7 +198,9 @@ struct ConnectView: View {
         .foregroundStyle(Home.text)
         .padding(.horizontal, 18)
         .frame(height: 44)
-        .background { GlassSurface(Capsule()) }
+        // 首页是深色静态底，玻璃底下没有可透的内容，通透观感收益接近零、只剩背景采样成本。
+        // 全首页只保留 dock 一处液态玻璃，这颗药丸改实色（和卡片同一套深色底）。
+        .background { Capsule().fill(Home.well) }
         .overlay { Capsule().strokeBorder(Home.edge) }
         .overlay {
             PasteButton(payloadType: String.self) { strings in
@@ -265,8 +267,8 @@ struct ConnectView: View {
     // ── 底部 dock（纯装饰）──
 
     /// iOS 底部液态玻璃 dock：一颗悬浮的胶囊，只做装饰，不承担任何导航或切换作用。
-    /// 和悬浮球、菜单卡片用的是同一套玻璃（`OrbGlassSurface` + `OrbGlass.clearVariant`），
-    /// 所以它在深色底上是一块会透出内容的玻璃，而不是一块实心色板。
+    /// 首页现在**只剩这一处**液态玻璃（另外两颗药丸已改实色）：它浮在滚动内容之上，
+    /// 是唯一「底下真有东西可透」的位置，玻璃用在这里才是它该用的地方。
     /// 内容只有一行：心电图（脉波）图标 + 一句标语。
     private var dock: some View {
         HStack(spacing: 8) {
@@ -284,14 +286,10 @@ struct ConnectView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background { OrbGlassSurface(shape: Capsule(), dim: OrbGlass.cardDim) }
-        // 玻璃上下沿各一道细高光：液态玻璃靠边缘折光立住，纯 blur 看着像一块塑料
-        .overlay {
-            Capsule().strokeBorder(
-                LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.14)],
-                               startPoint: .top, endPoint: .bottom),
-                lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+        // 边缘只留一根极细单色描边。Liquid Glass 自带边缘折光与高光，
+        // 原本手写的「白色渐变高光 + 黑色 20 半径大阴影」既违反规范（玻璃不得叠加自定义光影），
+        // 又给这块玻璃多加两层离屏合成——首页发热的成因之一，一并去掉。
+        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
         .padding(.bottom, 4)
         .allowsHitTesting(false)     // 纯装饰：不拦滚动和点击
         .accessibilityHidden(true)
@@ -427,8 +425,8 @@ struct ServerPill: View {
             .accessibilityLabel(L.t("tab_settings"))
         }
         .frame(height: 44)
-        // 和工具栏、状态胶囊同一套液态玻璃：整颗药丸一块玻璃，齿轮不是另一块
-        .background { GlassSurface(Capsule()) }
+        // 与 pastePill 同理：深色静态底上玻璃没有可透的内容，改实色，省掉一块玻璃的背景采样
+        .background { Capsule().fill(Home.well) }
         .overlay(Capsule().strokeBorder(Home.edge))
     }
 }

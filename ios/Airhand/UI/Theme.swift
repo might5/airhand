@@ -102,10 +102,11 @@ enum OrbGlass {
     /// 不再给卡片留更淡的兜底值。
     /// 0.30 → 0.12：球延展成药丸后面积一大，原来这层着色在远程画面上糊成半块深色板，压得背景看不见。
     static let tint: Double = 0.12
-    /// iOS 26 用 `Glass.clear` 薄变体：球 / 胶囊要的是「真通透」，底下的远程画面必须透得出来。
-    /// `Glass.regular` 是厚玻璃（自带更重的模糊与底色），大面积用在药丸和卡片上永远是一块闷板，
-    /// 靠改染色 alpha 是调不动的（alpha 只影响着色浓淡，不改系统玻璃厚度）。
-    static let clearVariant: Bool = true
+    /// **一律 `Glass.regular`**。历史上这里用 `Glass.clear` 求「真通透」，但 clear 的亮度完全
+    /// 依赖背景、系统为可读性要额外维持背景采样；首页 3 块玻璃长期挂在深色静态渐变上，
+    /// 通透收益接近零、代价却是常驻的离屏合成。改成 regular：玻璃自带底色厚度，
+    /// 静态背景下的开销明显更省，观感上「药丸/卡片」也不会再糊成半块深色板。
+    static let clearVariant: Bool = false
     /// 菜单卡片的衬底暗度（0 = 不垫，悬浮球 / 药丸保持纯通透，**不受此值影响**）。
     ///
     /// 为什么卡片要单独垫一层：`Glass.clear` 只负责「透」，亮度完全跟着底下的远程画面走。
@@ -125,8 +126,10 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     let shape: S
     /// 染色浓度（球与卡片统一取 `OrbGlass.tint`）
     var tint: Double = OrbGlass.tint
-    /// 玻璃**底下**垫的衬底浓度（0 = 不垫）。卡片传 `OrbGlass.cardDim` 压暗底色，
-    /// 球保持 0：球面积小，透出来本来就像一块玻璃
+    /// 比系统玻璃再暗一档的浓度（0 = 不加浓）。卡片传 `OrbGlass.cardDim` 让白字压在亮画面上不发糊，
+    /// 球保持 0：球面积小，透出来本来就像一块玻璃。
+    /// **注意：这个浓度是折算进玻璃自身的 `tint`，不是垫在玻璃下方**（垫层会被系统当成玻璃下的内容层，
+    /// 导致 backdrop 缓冲常驻、静态也维持离屏合成）。
     var dim: Double = 0
 
     var body: some View {
@@ -142,17 +145,23 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     }
 
     #if compiler(>=6.2)
-        /// iOS 26 液态玻璃：不手写 opacity，透明度由系统 Liquid Glass 渲染
+        /// iOS 26 液态玻璃：不手写 opacity，透明度由系统 Liquid Glass 渲染。
+        ///
+        /// **不在玻璃底下垫实色衬底**。以前 `dim > 0` 时会在 `shape` 里铺一层半透明深色再盖玻璃，
+        /// 系统会把垫层认作「玻璃下的内容层」，backdrop 缓冲因此常驻有效——静态画面也在维持离屏合成，
+        /// 这是无会话首页发热的主因之一，也偏离苹果「玻璃明暗只能用 tint 表达、不得垫层」的规范。
+        /// 现在压暗改为把浓度折进玻璃自身的 tint（见 `glass`），玻璃仍是完整的一块。
         @available(iOS 26.0, *)
         private var liquid: some View {
-            let glass: Glass = OrbGlass.clearVariant
-                ? Glass.clear.tint(Theme.card.opacity(tint))
-                : Glass.regular.tint(Theme.card.opacity(tint))
-            return ZStack {
-                // 系统玻璃的厚度归系统管，想「比系统通透再暗一档」只能垫在玻璃下方
-                if dim > 0 { shape.fill(Theme.card.opacity(dim)) }
-                Color.clear.glassEffect(glass, in: shape)
-            }
+            Color.clear.glassEffect(glass, in: shape)
+        }
+
+        /// 系统玻璃本体：变体 + 染色。`dim`（想比系统再暗一档的浓度）折算进 tint，
+        /// 而不是垫在玻璃下方。
+        @available(iOS 26.0, *)
+        private var glass: Glass {
+            let base: Glass = OrbGlass.clearVariant ? .clear : .regular
+            return base.tint(Theme.card.opacity(min(1, tint + dim * 0.55)))
         }
     #endif
 
@@ -164,8 +173,9 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     private var fallback: some View {
         shape
             .fill(.ultraThinMaterial)
-            // 老系统同样垫衬底：和新系统保持同一个观感，不出现「高版本深、低版本亮」
-            .background {
+            // 衬底从「材质下方」挪到「材质上方」：老系统没有新系统那种 backdrop 常驻，
+            // 但两层观感要一致，不出现「高版本深、低版本亮」；衬底在材质之下时系统还会多算一层混合
+            .overlay {
                 if dim > 0 { shape.fill(Theme.card.opacity(dim)) }
             }
             .overlay {
@@ -227,6 +237,30 @@ struct GlassSurface<S: InsettableShape>: View {
     }
 }
 
+/// 多处玻璃的**合并容器**：iOS 26 规范要求把同屏相邻的玻璃放进 `GlassEffectContainer`，
+/// 由系统合并成一批采样/合成，而不是每块玻璃各自对背景采样一遍。老系统没有这个类型，直接透传。
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat
+    let content: Content
+
+    init(spacing: CGFloat = 12, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
+        self.content = content()
+    }
+
+    var body: some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: spacing) { content }
+            } else {
+                content
+            }
+        #else
+            content
+        #endif
+    }
+}
+
 /// 整页玻璃背板：sheet 透明后，底下的远程画面透上来形成玻璃
 struct GlassBackdrop: View {
     var body: some View {
@@ -255,12 +289,14 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            // iOS 26 上卡片也是液态玻璃（底下的画面/渐变透上来），老系统回退成深色卡片 + 材质
+            // iOS 26 上卡片原本也是液态玻璃，但**只有首页传了 fill**；不传 fill 的管理页（如「共享本机」）
+            // 底下是静态深色背景，玻璃透不出任何内容、只剩背景采样成本，大面积卡片尤其不该用。
+            // 原来那块玻璃本来也被 0.55 染色压成深色，改实色后观感几乎一致。
             .background {
                 if let fill {
                     RoundedRectangle(cornerRadius: 20, style: .continuous).fill(fill)
                 } else {
-                    GlassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Theme.card.opacity(0.55))
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.card)
                 }
             }
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(line))
@@ -334,7 +370,8 @@ struct StatusPill: View {
             if let fill {
                 Capsule().fill(fill)
             } else {
-                GlassSurface(Capsule(), tint: Theme.card.opacity(0.6))
+                // 和 Card 同因：状态胶囊出现在静态深色页面上，玻璃没有可透的内容，改实色
+                Capsule().fill(Theme.card)
             }
         }
         .overlay(Capsule().stroke(line))
