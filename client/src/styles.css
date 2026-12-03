@@ -1851,10 +1851,11 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* 统计区：紧跟设备名靠左排，内容是「帧率 → 延迟 → 码率 → 编码软硬 → 分辨率 → 直连/中转 → 音画同步」。
+/* 统计区：靠右贴齐按钮组，内容是「帧率 → 延迟 → 码率 → 编码软硬 → 分辨率 → 直连/中转 → 音画同步」。
  * 关键在于它拿走设备名剩下的全部宽度（flex: 1 1 0，basis 为 0 才不随内容忽宽忽窄），
- * 再由 useStatFit 按这个真实可用宽度决定谁留下 —— 所以永远不会有横向滚动，
- * 也不会出现「统计被推到最右边、左边一大片空白」（以前的 flex-end）。
+ * 再由 useStatFit 按这个真实可用宽度决定谁留下 —— 所以永远不会有横向滚动。
+ * justify-content 用 flex-end：整组统计信息贴着右侧按钮组收口，左侧留白由设备名占位，
+ * 不再紧跟在设备名后面左对齐（威总要求的"信息栏内容靠右显示"）。
  * 原来按固定阈值整组砍项的断点规则已删除，改由测量决定。 */
 .addr-stats {
   flex: 1 1 0;
@@ -1869,7 +1870,8 @@ kbd {
      看上去整排统计比编码标签往上浮 4px，像没对齐（胶囊里就是"内容没上下居中"）。
      改成 center 后每项按自身高度居中，和编码标签、设备名在同一条水平中线上。 */
   align-items: center;
-  justify-content: flex-start;
+  /* 靠右收口：整组统计信息贴住右侧按钮组，而不是紧跟设备名后面左对齐 */
+  justify-content: flex-end;
   gap: 12px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
