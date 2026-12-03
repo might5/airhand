@@ -1309,6 +1309,9 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  /* 控制码卡与标题一起向中间收窄，居中于下方两列设备，且比两列总宽窄一截 */
+  width: min(480px, 100%);
+  align-self: center;
   padding: 22px 24px;
   border-radius: 16px;
   /* 登录 / 控制码卡：和下方 .device-item 设备行**同一套卡面**（白光 5.5%→2% 叠在 #1C1C1C 上），
@@ -1325,6 +1328,9 @@ kbd {
   flex-direction: column;
   gap: 4px;
   padding-left: 4px;
+  /* 与下面的控制码卡同宽、同轴居中：标题与提示跟着卡片一起往中间收 */
+  width: min(480px, 100%);
+  align-self: center;
 }
 .nt-sec-head h1 {
   margin: 0;
@@ -1375,15 +1381,16 @@ kbd {
   font-weight: 600;
   color: var(--text-2);
 }
-/* 控制码的六个格子铺满整行（和上面的标签、下面的画质对齐），前三位和后三位之间空开一点 */
+/* 控制码的六个格子居中排布，单格高大于宽（竖长矩形）；窄屏时按比例收窄，仍保持高>宽 */
 .code-inputs {
   display: flex;
   gap: 8px;
+  justify-content: center;
 }
 .code-box {
-  flex: 1 1 0;
+  flex: 0 1 60px;
   min-width: 0;
-  height: 64px;
+  height: 78px;
   border-radius: 14px;
   border: 1px solid var(--edge-2);
   background: var(--well);
