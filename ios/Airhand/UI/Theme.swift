@@ -132,10 +132,15 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     /// 导致 backdrop 缓冲常驻、静态也维持离屏合成）。
     var dim: Double = 0
     /// 染色的基色，默认 `Theme.card`（深色玻璃，压在远程画面上不发亮）。
-    /// 传 `.white` 得到浅色玻璃：首页 dock 底下是 #1C1C1C 纯色，深色染色在纯色背景上等于没有玻璃，
-    /// 换浅色轻染才看得出「一块磨砂胶囊 + 系统边缘折光」（设置页那颗「完成」按钮的观感）。
+    /// **传 `nil` 表示不染色**——纯系统 `Glass.regular`，苹果 Dock / 工具栏的标准形态。
+    /// 首页三处（状态药丸、粘贴按钮、底部 dock）一律用 `nil`：Dock 的观感来自
+    /// 「玻璃之下有可采样的内容层次」，而不是给玻璃刷一层颜色补亮。
     /// 只改染色基色，不额外垫层，也不影响透明度的系统来源。
-    var tintColor: Color = Theme.card
+    var tintColor: Color? = Theme.card
+    /// 可交互玻璃：系统会在按压时给出高光与形变反馈（`Glass.interactive()`）。
+    /// Dock 里点图标用的是「整块玻璃 + 内容自身响应」，所以只有**整块都可点**的区域传 `true`
+    /// （如粘贴胶囊），内部图标按钮不叠第二块玻璃、改用按压缩放。
+    var interactive: Bool = false
 
     var body: some View {
         #if compiler(>=6.2)
@@ -165,7 +170,10 @@ struct OrbGlassSurface<S: InsettableShape>: View {
         /// 而不是垫在玻璃下方。
         @available(iOS 26.0, *)
         private var glass: Glass {
-            let base: Glass = OrbGlass.clearVariant ? .clear : .regular
+            var base: Glass = OrbGlass.clearVariant ? .clear : .regular
+            if interactive { base = base.interactive() }
+            // 不染色 = 纯系统本体，Dock 的标准形态
+            guard let tintColor else { return base }
             return base.tint(tintColor.opacity(min(1, tint + dim * 0.55)))
         }
     #endif
@@ -181,7 +189,7 @@ struct OrbGlassSurface<S: InsettableShape>: View {
             // 衬底从「材质下方」挪到「材质上方」：老系统没有新系统那种 backdrop 常驻，
             // 但两层观感要一致，不出现「高版本深、低版本亮」；衬底在材质之下时系统还会多算一层混合
             .overlay {
-                if dim > 0 { shape.fill(tintColor.opacity(dim)) }
+                if dim > 0 { shape.fill((tintColor ?? Theme.card).opacity(dim)) }
             }
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
@@ -314,6 +322,19 @@ struct SectionTitle: View {
     var body: some View {
         Text(text).font(.footnote.weight(.semibold)).foregroundStyle(color).textCase(nil)
             .padding(.horizontal, 4)
+    }
+}
+
+/// Dock 图标式按压：**玻璃本身不响应**，按压只让玻璃上的内容缩小并轻微提亮。
+///
+/// 这是 Dock 的标准分工——整块 Dock 是一块系统玻璃，图标是玻璃上的内容，按下时动的是图标，
+/// 不是再叠一块玻璃去出高光（玻璃套玻璃违规，也会重新引入离屏合成）。
+struct DockIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.90 : 1)
+            .brightness(configuration.isPressed ? 0.08 : 0)
+            .animation(.spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 

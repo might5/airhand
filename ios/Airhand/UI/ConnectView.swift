@@ -55,9 +55,20 @@ struct ConnectView: View {
 
     }
 
-    /// 和桌面端同一套底色：定稿截图取的纯色 #1C1C1C，不带渐变也不带光晕
+    /// 底色仍是定稿的 #1C1C1C，但补一层**极淡**的径向提亮。
+    ///
+    /// 苹果 Dock 的玻璃之所以看得出磨砂，是因为底下有壁纸/内容可被采样。纯平色上
+    /// 系统 `Glass.regular` 采样不到任何层次，玻璃就等于隐形——上一版就是拿白色 tint
+    /// 去补这个缺口，那是用染色替玻璃撑场面，不符合规范。
+    /// 现在把层次还给背景（浓度 0.07，肉眼几乎不成渐变），玻璃得以恢复不染色的标准形态。
     private var background: some View {
-        Home.bg.ignoresSafeArea()
+        ZStack {
+            Home.bg
+            RadialGradient(colors: [Color.white.opacity(0.07), Color.white.opacity(0)],
+                           center: UnitPoint(x: 0.5, y: 0.94),
+                           startRadius: 0, endRadius: 430)
+        }
+        .ignoresSafeArea()
     }
 
     private var header: some View {
@@ -198,11 +209,10 @@ struct ConnectView: View {
         .foregroundStyle(Home.text)
         .padding(.horizontal, 18)
         .frame(height: 44)
-        // 与 dock 同一套浅色轻染静态玻璃：底下是 #1C1C1C 纯色，深色染色在纯色上等于看不见玻璃，
-        // 只有换成白色轻染才看得出「一块磨砂胶囊 + 系统边缘折光」。不加 dim、不垫衬底，
-        // 不回到「垫层让 backdrop 常驻」的发热老路。
-        .background { OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white) }
-        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
+        // 严格按苹果 Dock 的标准：整块是**不染色的**系统 `Glass.regular`，边缘折光由系统给，
+        // 不再手写描边、不垫衬底。整颗药丸都可点（PasteButton 铺满），所以带 `interactive()`，
+        // 按压时由系统出高光与形变，和 Dock 里按图标同一套反馈。
+        .background { OrbGlassSurface(shape: Capsule(), tintColor: nil, interactive: true) }
         .overlay {
             PasteButton(payloadType: String.self) { strings in
                 guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
@@ -287,16 +297,10 @@ struct ConnectView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background {
-            // 浅色轻染的**静态**系统玻璃：玻璃底下是 #1C1C1C 纯色，深色染色在这块纯色上等于看不见玻璃
-            // （之前 dim 0.55 折算下来把胶囊染成一块实色板，就是「首页玻璃效果没了」）。这里去掉 dim、
-            // 换成白色轻染，玻璃只是静态磨砂 + 系统自带边缘折光，不做动态流动，也不垫任何衬底，
-            // 不会回到 backdrop 常驻的发热老路。观感对齐设置页那颗「完成」按钮。
-            OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white)
+            // 严格按苹果 Dock 的标准：不染色的系统 `Glass.regular`，边缘折光与高光全由系统给，
+            // 不手写描边、不垫任何衬底（Dock 就是一块纯系统玻璃承载内容）。
+            OrbGlassSurface(shape: Capsule(), tintColor: nil)
         }
-        // 边缘只留一根极细单色描边。Liquid Glass 自带边缘折光与高光，
-        // 原本手写的「白色渐变高光 + 黑色 20 半径大阴影」既违反规范（玻璃不得叠加自定义光影），
-        // 又给这块玻璃多加两层离屏合成——首页发热的成因之一，一并去掉。
-        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
         .padding(.bottom, 4)
         .allowsHitTesting(false)     // 纯装饰：不拦滚动和点击
         .accessibilityHidden(true)
@@ -427,14 +431,14 @@ struct ServerPill: View {
                     .frame(width: 34, height: 34)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DockIconButtonStyle())
             .padding(.trailing, 6)
             .accessibilityLabel(L.t("tab_settings"))
         }
         .frame(height: 44)
-        // 与 pastePill / dock 同一套浅色轻染静态玻璃，首页三处玻璃观感统一
-        .background { OrbGlassSurface(shape: Capsule(), tint: 0.16, tintColor: .white) }
-        .overlay { Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5) }
+        // Dock 标准：整颗药丸一块不染色的系统玻璃，齿轮是**玻璃上的内容**，
+        // 不叠第二块玻璃（玻璃套玻璃属违规），按压反馈走内容自身的缩放，和 Dock 图标一致。
+        .background { OrbGlassSurface(shape: Capsule(), tintColor: nil) }
     }
 }
 
