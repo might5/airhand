@@ -186,6 +186,9 @@ fn server_line(server: &ServerState) -> String {
 
 fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
+    // 危险或不常用的操作全部收进「更多」：菜单栏外面只留状态和日常操作，
+    // 免得「退出」「忘掉配对」这些一点就出事的东西挨着复制码的位置
+    let more = Submenu::new(app, tr!("更多", "More"), true)?;
     menu.append(&label(
         app,
         format!("Airhand  v{}", crate::config::VERSION),
@@ -204,10 +207,10 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     match st.service {
-        Some(svc) => service_items(app, &menu, st, svc)?,
+        Some(svc) => service_items(app, &menu, &more, st, svc)?,
         // Windows 仅为当前用户安装、调试构建：被控端在本进程里，和服务里的一样一直运行，打开控制台也不停
         None if HOST_WITH_CONSOLE => {
-            host_items(app, &menu, st)?;
+            host_items(app, &menu, &more, st)?;
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
             #[cfg(windows)]
@@ -230,7 +233,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             };
             menu.append(&label(app, mode)?)?;
             if st.mode == Mode::Host {
-                host_items(app, &menu, st)?;
+                host_items(app, &menu, &more, st)?;
             } else {
                 menu.append(&label(app, server_line(&st.controller))?)?;
             }
@@ -306,23 +309,24 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&MenuItem::with_id(app, id, title, enabled, None::<&str>)?)?;
     }
     menu.append(&language_menu(app)?)?;
-    menu.append(&PredefinedMenuItem::separator(app)?)?;
     // macOS 的 App 没有卸载程序：在这里一次清理干净（见 crate::uninstall）。直接运行可执行文件（开发时）不提供
     #[cfg(target_os = "macos")]
     if crate::login_item::bundle().is_some() {
-        menu.append(&item(
+        more.append(&item(
             app,
             "uninstall",
             tr!("卸载 Airhand…", "Uninstall Airhand…"),
         )?)?;
     }
     // 改完配置文件要重启才生效（见 crate::config 里的提示），所以「重启」直接放在「退出」上面
-    menu.append(&item(
+    more.append(&item(
         app,
         "restart",
         tr!("重启 Airhand", "Restart Airhand"),
     )?)?;
-    menu.append(&item(app, "quit", tr!("退出", "Quit"))?)?;
+    more.append(&item(app, "quit", tr!("退出", "Quit"))?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&more)?;
     Ok(menu)
 }
 
@@ -330,11 +334,12 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
 fn service_items(
     app: &AppHandle,
     menu: &Menu<Wry>,
+    more: &Submenu<Wry>,
     st: &AppStatus,
     svc: ServiceStatus,
 ) -> tauri::Result<()> {
     if svc.connected {
-        host_items(app, menu, st)?;
+        host_items(app, menu, more, st)?;
     } else if !svc.running {
         menu.append(&label(
             app,
@@ -461,7 +466,12 @@ fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
 }
 
 /// 被控端：服务器状态、控制码、正在控制本机的控制端
-fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Result<()> {
+fn host_items(
+    app: &AppHandle,
+    menu: &Menu<Wry>,
+    more: &Submenu<Wry>,
+    st: &AppStatus,
+) -> tauri::Result<()> {
     menu.append(&label(app, server_line(&st.host.server))?)?;
     {
         #[cfg(target_os = "macos")]
@@ -476,7 +486,7 @@ fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Resul
                 "copy_code",
                 tr!("复制控制码", "Copy control code"),
             )?)?;
-            menu.append(&item(
+            more.append(&item(
                 app,
                 "new_code",
                 tr!(
@@ -484,7 +494,7 @@ fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Resul
                     "Change control code (old code stops working, all pairings are revoked)"
                 ),
             )?)?;
-            pairing_items(app, menu, st)?;
+            pairing_items(app, menu, more, st)?;
         }
         if !st.host.controllers.is_empty() {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -509,7 +519,7 @@ fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Resul
                 };
                 menu.append(&label(app, line)?)?;
             }
-            menu.append(&item(
+            more.append(&item(
                 app,
                 "kick_all",
                 tr!("断开所有控制端", "Disconnect all controllers"),
@@ -521,7 +531,12 @@ fn host_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Resul
 
 /// 配对（见 [`crate::host::gate`]）：配对码，暂停了的话提示换一个；配对过的控制端可以全部忘掉。
 /// 还不知道配对码（托盘还没连上服务里的被控端）时什么也不显示
-fn pairing_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Result<()> {
+fn pairing_items(
+    app: &AppHandle,
+    menu: &Menu<Wry>,
+    more: &Submenu<Wry>,
+    st: &AppStatus,
+) -> tauri::Result<()> {
     let Some(pairing) = &st.host.pairing else {
         return Ok(());
     };
@@ -548,7 +563,7 @@ fn pairing_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Re
             "copy_pairing",
             tr!("复制配对码", "Copy pairing code"),
         )?)?;
-        menu.append(&item(
+        more.append(&item(
             app,
             "new_pairing",
             tr!("更换配对码", "Change pairing code"),
@@ -556,7 +571,7 @@ fn pairing_items(app: &AppHandle, menu: &Menu<Wry>, st: &AppStatus) -> tauri::Re
     }
     if st.host.paired > 0 {
         let n = st.host.paired;
-        menu.append(&item(
+        more.append(&item(
             app,
             "forget_paired",
             tr!(
