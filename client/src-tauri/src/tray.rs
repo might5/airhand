@@ -189,6 +189,8 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     // 危险或不常用的操作全部收进「更多」：菜单栏外面只留状态和日常操作，
     // 免得「退出」「忘掉配对」这些一点就出事的东西挨着复制码的位置
     let more = Submenu::new(app, tr!("更多", "More"), true)?;
+    // 开关类的东西收进「设置」：外层只留状态、码和连接相关的，一屏看得完
+    let settings = Submenu::new(app, tr!("设置", "Settings"), true)?;
     menu.append(&label(
         app,
         format!("Airhand  v{}", crate::config::VERSION),
@@ -207,7 +209,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     menu.append(&PredefinedMenuItem::separator(app)?)?;
 
     match st.service {
-        Some(svc) => service_items(app, &menu, &more, st, svc)?,
+        Some(svc) => service_items(app, &menu, &settings, &more, st, svc)?,
         // Windows 仅为当前用户安装、调试构建：被控端在本进程里，和服务里的一样一直运行，打开控制台也不停
         None if HOST_WITH_CONSOLE => {
             host_items(app, &menu, &more, st)?;
@@ -215,7 +217,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
             #[cfg(windows)]
             if let Some(on) = st.user_autostart {
-                menu.append(&CheckMenuItem::with_id(
+                settings.append(&CheckMenuItem::with_id(
                     app,
                     "autostart",
                     tr!("登录时自动启动", "Start when you sign in"),
@@ -257,7 +259,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             }
             #[cfg(target_os = "macos")]
             if let Some(s) = st.login_item {
-                menu.append(&login_item_entry(app, s)?)?;
+                settings.append(&login_item_entry(app, s)?)?;
             }
         }
     }
@@ -265,7 +267,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     if st.shows_host()
         && let Some(on) = st.host.lock_on_end
     {
-        menu.append(&CheckMenuItem::with_id(
+        settings.append(&CheckMenuItem::with_id(
             app,
             "lock_on_end",
             tr!("结束远程后锁屏", "Lock screen when remote control ends"),
@@ -278,7 +280,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     if st.shows_host()
         && let Some(on) = st.host.prevent_sleep
     {
-        menu.append(&CheckMenuItem::with_id(
+        settings.append(&CheckMenuItem::with_id(
             app,
             "prevent_sleep",
             tr!("不自动睡眠", "Prevent automatic sleeping"),
@@ -291,7 +293,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     if st.shows_host()
         && let Some(on) = st.host.auto_unlock
     {
-        menu.append(&CheckMenuItem::with_id(
+        settings.append(&CheckMenuItem::with_id(
             app,
             "auto_unlock",
             tr!("允许远程解锁本机屏幕", "Allow remote unlocking"),
@@ -302,13 +304,14 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     }
     // 远程控制时暂停隔空投送（macOS，见 crate::awdl）：本机被控制、控制别人都算，两种模式里都有
     #[cfg(target_os = "macos")]
-    awdl_items(app, &menu)?;
+    awdl_items(app, &settings)?;
     #[cfg(target_os = "macos")]
     {
         let (id, title, enabled) = crate::clipfiles::macos::menu_item();
         menu.append(&MenuItem::with_id(app, id, title, enabled, None::<&str>)?)?;
     }
-    menu.append(&language_menu(app)?)?;
+    settings.append(&language_menu(app)?)?;
+    menu.append(&settings)?;
     // macOS 的 App 没有卸载程序：在这里一次清理干净（见 crate::uninstall）。直接运行可执行文件（开发时）不提供
     #[cfg(target_os = "macos")]
     if crate::login_item::bundle().is_some() {
@@ -334,6 +337,7 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
 fn service_items(
     app: &AppHandle,
     menu: &Menu<Wry>,
+    settings: &Submenu<Wry>,
     more: &Submenu<Wry>,
     st: &AppStatus,
     svc: ServiceStatus,
@@ -366,14 +370,15 @@ fn service_items(
     }
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
-    menu.append(&CheckMenuItem::with_id(
+    let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
         tr!("开机自动启动", "Start with Windows"),
         svc.connected,
         svc.autostart,
         None::<&str>,
-    )?)?;
+    )?;
+    settings.append(&autostart)?;
     Ok(())
 }
 
@@ -409,10 +414,10 @@ fn login_item_entry(
 /// macOS：远程控制时暂停隔空投送（见 [`crate::awdl`]）。打开着的话下面再说现在怎么样：暂停着，
 /// 或者没做成（助手没有了、旧了、连不上，点一下重新安装）
 #[cfg(target_os = "macos")]
-fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
+fn awdl_items(app: &AppHandle, settings: &Submenu<Wry>) -> tauri::Result<()> {
     use crate::awdl::Installed;
     let v = crate::awdl::view();
-    menu.append(&CheckMenuItem::with_id(
+    settings.append(&CheckMenuItem::with_id(
         app,
         "pause_awdl",
         tr!(
@@ -424,7 +429,7 @@ fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         None::<&str>,
     )?)?;
     if v.busy {
-        menu.append(&label(
+        settings.append(&label(
             app,
             tr!(
                 "    正在安装组件（在弹出的对话框里输入管理员密码）…",
@@ -452,9 +457,9 @@ fn awdl_items(app: &AppHandle, menu: &Menu<Wry>) -> tauri::Result<()> {
         (Installed::Yes, None) => None,
     };
     if let Some(text) = repair {
-        menu.append(&item(app, "repair_awdl", text)?)?;
+        settings.append(&item(app, "repair_awdl", text)?)?;
     } else if v.paused {
-        menu.append(&label(
+        settings.append(&label(
             app,
             tr!(
                 "    隔空投送已暂停，远程控制结束后恢复",
