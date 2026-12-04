@@ -97,6 +97,8 @@ const MAX_STREAMS = 4;
 const MADE_CURSORS = 4;
 /** 显示区域的大小停下来这么久才按新大小请求分辨率（拖动窗口边框时不要每一下都让对方重建编码器） */
 const VIEW_LIMIT_DELAY_MS = 400;
+/** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
+const VIEWPORT_STEP = 8;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -288,8 +290,8 @@ export class RemoteSession {
    * 还没告诉过时为 null
    */
   private sentView: StreamView[] | null = null;
-  /** 画面区域的尺寸报过没有：只报一次，重连才重报（见 pushViewport） */
-  private sentViewport = false;
+  /** 最近一次告诉对方的窗口尺寸（见 pushViewport）：尺寸变了才重报，重连时清空 */
+  private sentViewport: { w: number; h: number } | null = null;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
   private viewAt = -Infinity;
@@ -515,8 +517,8 @@ export class RemoteSession {
     this.pairing = null;
     this.connectedOnce = true;
     this.sid = info.sid;
-    // 新的一次连接：画面区域得重新报一遍（被控端那边可能换了，要按这边的尺寸重建虚拟显示器）
-    this.sentViewport = false;
+    // 新的一次连接：窗口尺寸得重新报一遍（被控端那边可能换了，要按这边的尺寸重建虚拟显示器）
+    this.sentViewport = null;
     this.hostName = info.hostName;
     this.hostOs = info.hostOs;
     // 收到对方的 hello 才算开始；
@@ -1049,6 +1051,9 @@ export class RemoteSession {
     host.appendChild(this.screen);
     this.resizeObs = new ResizeObserver(() => this.layout());
     this.resizeObs.observe(host);
+    // 窗口本身也盯着：按原始大小显示时画面不跟窗口缩放，只 observe host 的话窗口变了不会重报视口（见 pushViewport）
+    const doc = host.ownerDocument;
+    if (doc?.documentElement) this.resizeObs.observe(doc.documentElement);
     this.layout();
   }
 
@@ -1100,7 +1105,7 @@ export class RemoteSession {
     const dpr = devicePixelRatio || 1;
     const size = this.measureViewport();
     if (size) this.viewport = size;
-    // 连上那会儿画面还没摆出来（量不到尺寸）的话在这里补报一次；报过就不再报，见 pushViewport
+    // 窗口尺寸变了就重报（见 pushViewport）；连上那会儿画面还没摆出来、量不到的，摆出来时在这里补
     this.pushViewport();
     // 画面的显示区域（设备像素；原始大小显示时不按窗口缩放）
     const area = this.nativeScale ? null : this.viewport;
@@ -1565,14 +1570,36 @@ export class RemoteSession {
   }
 
   /**
-   * 把画面区域的尺寸告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
-   * 只报一次——之后拖窗口大小不跟着报（要生效就重连，被控端也不跟着抖），所以记 `sentViewport`
+   * 控制端窗口的大小（设备像素）：取窗口内容区，不是画面区域——补屏按窗口建，画面缩放留给本机做。
+   * 画面挂在子窗口里（多显示器分窗）时量那个窗口的；还没挂到页面上时为 null
+   */
+  private measureWindow(): { w: number; h: number } | null {
+    const host = this.hostEl;
+    if (!host) return null;
+    const win = host.ownerDocument?.defaultView ?? window;
+    const w = win.innerWidth;
+    const h = win.innerHeight;
+    if (!(w > 0) || !(h > 0)) return null;
+    const dpr = win.devicePixelRatio || 1;
+    // 协议里是 u16
+    return {
+      w: Math.min(65535, Math.max(1, Math.floor(w * dpr))),
+      h: Math.min(65535, Math.max(1, Math.floor(h * dpr))),
+    };
+  }
+
+  /**
+   * 把窗口的大小告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
+   * 跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP` 设备像素的不报，
+   * 免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换。重连时清掉记下的大小（见 hello）
    */
   private pushViewport() {
-    if (this.sid === null || this.sentViewport) return;
-    const size = this.measureViewport();
+    if (this.sid === null) return;
+    const size = this.measureWindow();
     if (!size) return;
-    this.sentViewport = true;
+    const last = this.sentViewport;
+    if (last && Math.abs(last.w - size.w) < VIEWPORT_STEP && Math.abs(last.h - size.h) < VIEWPORT_STEP) return;
+    this.sentViewport = size;
     this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h });
   }
 
