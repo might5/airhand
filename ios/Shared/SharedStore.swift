@@ -72,6 +72,25 @@ enum AvBuffer {
     }
 }
 
+/// 远程控制栏里可以收起来的低频按钮：`id` 记进 `AppSettings.hiddenChips`，`key` 是本地化文案的键。
+/// 表放在共享层，是因为控制栏（`OrbToolbar.moreButtons`）和设置页的「控制栏」分组都要读同一份，
+/// 两边各写一份迟早会漏掉一个新按钮。
+enum ToolbarChips {
+    struct Item: Identifiable {
+        let id: String
+        let key: String
+    }
+
+    static let all: [Item] = [
+        Item(id: "files", key: "menu_files"),
+        Item(id: "fit", key: "menu_fit"),
+        Item(id: "restart", key: "menu_restart_capture"),
+        Item(id: "unlock", key: "unlock_menu"),
+        Item(id: "tips", key: "menu_help"),
+        Item(id: "minimize", key: "menu_minimize"),
+    ]
+}
+
 /// 设置（App 和扩展都读；只有 App 写）
 struct AppSettings: Codable, Equatable {
     var server: String = BuildDefaults.server
@@ -97,7 +116,11 @@ struct AppSettings: Codable, Equatable {
     /// 自动旋转：打开时远程画面跟着手机怎么拿走（竖着拿竖屏、横着拿横屏）；关掉就锁在当前方向，
     /// 只能用菜单里的旋转按钮切。安卓端同名设置（`Settings.autoRotate`）语义一致
     var autoRotate: Bool = true
-    /// 远程控制栏里被收起的低频按钮（见 `OrbToolbar.optionalChips`）：空数组 = 全部显示
+    /// 连上后自动锁定鼠标（工具条上的「锁定鼠标」开关搬到了设置页）
+    var mouseLock: Bool = false
+    /// 连上后自动开启防窥模式（对方支持时）：工具条上的「防窥模式」开关搬到了设置页
+    var privacyOn: Bool = false
+    /// 远程控制栏里被收起的低频按钮（见 `ToolbarChips.all`）：空数组 = 全部显示
     var hiddenChips: [String] = []
     var tipsShown: Bool = false
 
@@ -122,11 +145,13 @@ struct AppSettings: Codable, Equatable {
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
         autoRotate = (try? c.decode(Bool.self, forKey: .autoRotate)) ?? d.autoRotate
+        mouseLock = (try? c.decode(Bool.self, forKey: .mouseLock)) ?? d.mouseLock
+        privacyOn = (try? c.decode(Bool.self, forKey: .privacyOn)) ?? d.privacyOn
         hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
     }
 
-    /// 这个控制栏按钮现在显不显示（设置页里一个个开 / 关，见 `OrbToolbar.optionalChips`）
+    /// 这个控制栏按钮现在显不显示（设置页里一个个开 / 关，见 `ToolbarChips.all`）
     func chipShown(_ id: String) -> Bool { !hiddenChips.contains(id) }
 
     /// 开 / 关一个控制栏按钮

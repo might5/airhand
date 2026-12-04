@@ -99,6 +99,15 @@ export const IconSliders = (p: P) =>
       <circle cx="18" cy="18" r="2" />
     </>,
   );
+/** 声音画质合成一颗按钮：画质回到 iOS 原来那颗 sparkles.tv（电视方框 + 右上角星星） */
+export const IconSparklesTV = (p: P) =>
+  base(
+    p,
+    <>
+      <rect x="2.5" y="5.5" width="18.5" height="13" rx="2.2" />
+      <path d="M18.4 1.9l.75 1.7 1.7.75-1.7.75-.75 1.7-.75-1.7-1.7-.75 1.7-.75z" />
+    </>,
+  );
 export const IconKeyboard = (p: P) =>
   base(
     p,

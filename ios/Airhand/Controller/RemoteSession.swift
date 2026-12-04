@@ -144,6 +144,9 @@ final class RemoteSession {
         hostOs = saved?.hostOs ?? ""
         audioOn = app.settings.audio
         avSyncOn = app.settings.avSync
+        // 工具条上那几颗低频开关搬到了设置页：连上时按设置页里的默认值摆好
+        mouseLock = app.settings.mouseLock
+        privacyWanted = app.settings.privacyOn
         let bufferMs = AvBuffer.clamp(app.settings.avBufferMs)
         avBufferMs = bufferMs
         sync.setBufferMs(bufferMs)

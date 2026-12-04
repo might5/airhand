@@ -203,6 +203,7 @@ export default {
   "session.filesOffered": "已放进对方的剪贴板，到对方那里粘贴即可",
   "session.dropFiles": "松开鼠标，放进对方的剪贴板",
   "session.sound": "声音",
+  "session.av": "声音与画质",
   "session.soundMuted": "声音（已静音）",
   "session.playSound": "播放远程声音",
   "session.avSync": "音画同步",

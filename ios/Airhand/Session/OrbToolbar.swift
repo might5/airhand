@@ -15,7 +15,6 @@ import UIKit
 struct OrbToolbar: View {
     let app: AppModel
     @Bindable var session: RemoteSession
-    let ui: SessionUIState
     /// 悬浮球现在的落点。状态条改成贴屏幕顶之后位置跟球无关了，这个参数只为不改调用方保留
     @ObservedObject var anchor: OrbAnchor
     let actions: SessionMenuActions
@@ -262,10 +261,9 @@ struct OrbToolbar: View {
         if !session.viewOnly {
             chip("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
         }
-        chip(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: page == .audio) {
-            select(.audio)
-        }
-        chip("slider.horizontal.3", L.t("menu_quality"), on: page == .quality) { select(.quality) }
+        // 声音、麦克风、画质合成一颗「声音与画质」按钮：图标用画质原来那颗 sparkles.tv
+        // （桌面端工具栏的同一颗按钮也用这个图标）
+        chip("sparkles.tv", L.t("menu_av"), on: page == .audio) { select(.audio) }
         if !session.viewOnly {
             chip("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
         }
@@ -276,16 +274,7 @@ struct OrbToolbar: View {
             chip(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
                  landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"), action: r)
         }
-        if computer {
-            chip(ui.effectiveMode == "touch" ? "hand.point.up.left" : "rectangle.and.hand.point.up.left",
-                 ui.effectiveMode == "touch" ? L.t("mode_touch") : L.t("mode_trackpad"),
-                 on: ui.effectiveMode == "touch") {
-                actions.mode(ui.effectiveMode == "touch" ? "trackpad" : "touch")
-            }
-        }
         moreButtons
-        // 控制栏设置：低频按钮收进这里，一个个开 / 关
-        chip("gearshape", L.t("menu_toolbar"), on: page == .settings) { select(.settings) }
         // 断开用的是「离开这台机器」（矩形+向右箭头），和网页端电源菜单里的 IconLogout 同一语义；
         // 电源符号会被当成「关掉这台机器」
         chip("rectangle.portrait.and.arrow.right", L.t("disconnect"), danger: true) { actions.disconnect() }
@@ -363,13 +352,10 @@ struct OrbToolbar: View {
 
     private func title(_ p: OrbPage) -> String {
         switch p {
-        case .audio: return L.t("menu_sound")
-        case .quality: return L.t("menu_quality")
+        case .audio: return L.t("menu_av")
         case .shortcuts: return L.t("menu_shortcuts")
         case .clipboard: return L.t("menu_clipboard")
         case .displays: return L.t("menu_displays")
-        case .privacy: return L.t("privacy_toggle")
-        case .settings: return L.t("menu_toolbar")
         }
     }
 
@@ -377,70 +363,33 @@ struct OrbToolbar: View {
     private func content(_ p: OrbPage) -> some View {
         switch p {
         case .audio: audio
-        case .quality: quality
         case .shortcuts: shortcuts
         case .clipboard: clipboard
         case .displays: displays
-        case .privacy: privacy
-        case .settings: toolbarSettings
         }
     }
 
-    /// 控制栏里可以收起来的低频按钮：id 存进 AppSettings.hiddenChips，key 是本地化文案的键
-    struct OptionalChip: Identifiable {
-        let id: String
-        let key: String
-    }
-
-    static let optionalChips: [OptionalChip] = [
-        OptionalChip(id: "files", key: "menu_files"),
-        OptionalChip(id: "game", key: "menu_game"),
-        OptionalChip(id: "fit", key: "menu_fit"),
-        OptionalChip(id: "restart", key: "menu_restart_capture"),
-        OptionalChip(id: "privacy", key: "privacy_toggle"),
-        OptionalChip(id: "unlock", key: "unlock_menu"),
-        OptionalChip(id: "tips", key: "menu_help"),
-        OptionalChip(id: "minimize", key: "menu_minimize"),
-    ]
-
-    /// 「控制栏」页：远程画面里那些低频按钮一个个开 / 关，关掉的就不出现在按钮行里，
-    /// 按钮行的位置留给常用的那几个（键盘 / 声音 / 画质 / 快捷键 / 显示器 / 断开）
-    private var toolbarSettings: some View {
-        VStack(spacing: 2) {
-            Text(L.t("toolbar_hint"))
-                .font(.caption2)
-                .foregroundStyle(inkSub)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 2)
-                .padding(.bottom, 4)
-            ForEach(Self.optionalChips) { c in
-                row(L.t(c.key), check: app.settings.chipShown(c.id)) {
-                    app.settings.setChip(c.id, shown: !app.settings.chipShown(c.id))
-                }
-            }
-        }
-    }
-
-    // 声音：播放开关、音画同步、同步缓冲档位 —— 顺序和网页端喇叭菜单一致
-    // （音画同步原来挂在画质面板里，和桌面端/安卓端不一致，已搬到这里）
+    // 声音与画质（原来「声音」「麦克风」「画质」三颗按钮合成这一颗）：
+    // 前半段是声音（播放开关、麦克风、音画同步、同步缓冲），后半段是画质（预设、自适应分辨率、编码器）
+    // —— 顺序和桌面端喇叭 + 画质菜单一致
     private var audio: some View {
         VStack(spacing: 2) {
             row(L.t("play_audio"), L.t("play_audio_desc"), check: session.audioOn) {
                 session.setAudio(!session.audioOn)
             }
-            Divider().overlay(hairline).padding(.vertical, 4)
+            // 麦克风：把本机的麦克风送给对方（对方不支持、或只看不控时不显示）
+            if session.micState != nil, !session.viewOnly {
+                row(L.t("menu_mic"), L.t("mic_row_desc"), check: session.micOn) {
+                    session.setMic(!session.micOn)
+                }
+            }
             row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
                 session.setAvSync(!session.avSyncOn)
             }
             if session.avSyncOn {
                 bufferRow
             }
-        }
-    }
-
-    // 画质：预设、编码器
-    private var quality: some View {
-        VStack(spacing: 2) {
+            Divider().overlay(hairline).padding(.vertical, 4)
             ForEach(Preset.allCases) { p in
                 row(L.t("preset_\(p.rawValue)"), L.t("preset_\(p.rawValue)_desc"), check: Preset.match(session.quality) == p) {
                     // 换预设不动格式的选择方式：手动选的就还是手动选的
@@ -613,108 +562,21 @@ struct OrbToolbar: View {
         }
     }
 
-    // 防窥：开关 + 现在怎么样
-    @ViewBuilder
-    private var privacy: some View {
-        if let s = session.privacyState {
-            VStack(spacing: 2) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    session.setPrivacy(!s.active)
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: s.active ? "lock.shield.fill" : "lock.shield")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(ink)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L.t("privacy_toggle")).foregroundStyle(ink)
-                            // 说明小字：字号上调一档（caption2 → caption）、颜色从 inkFaint 提到 inkSub，
-                            // 再加一层轻投影，深色玻璃上不再糊成一片
-                            Text(hint(s))
-                                .font(.caption)
-                                .foregroundStyle(s == .failed ? Theme.bad : inkSub)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .shadow(color: .black.opacity(0.40), radius: 1.2, y: 0.5)
-                        }
-                        Spacer(minLength: 6)
-                        Text(L.t(s.active ? "on" : "off")).font(.caption).foregroundStyle(inkSub)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!s.usable)
-                .opacity(s.usable ? 1 : 0.55)
-
-                if s.usable {
-                    // 底部这段说明同样提一档：caption + inkSub + 轻投影
-                    Text(L.t("privacy_note"))
-                        .font(.caption)
-                        .foregroundStyle(inkSub)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .shadow(color: .black.opacity(0.40), radius: 1.2, y: 0.5)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 4)
-                }
-            }
-        } else {
-            Text(L.t("session_reconnecting"))
-                .font(.caption)
-                .foregroundStyle(inkSub)
-                .padding(14)
-        }
-    }
-
-    private func hint(_ s: PrivacyState) -> String {
-        let mac = session.os == .mac
-        switch s {
-        case .unavailable: return L.t(mac ? "privacy_unavailable_mac" : "privacy_unavailable")
-        case .notAllowed: return L.t("privacy_not_allowed")
-        case .starting: return L.t(mac ? "privacy_starting_mac" : "privacy_starting")
-        case .on: return L.t("privacy_on")
-        case .failed: return L.t("privacy_failed", session.privacyDetail ?? "—")
-        case .off: return L.t(mac ? "privacy_off_mac" : "privacy_off")
-        }
-    }
-
-    /// 状态条上的其余按钮：都在同一行里横着滑，不再有「更多」那层折叠
+    /// 状态条上的其余按钮：都在同一行里横着滑，不再有「更多」那层折叠。
+    /// 麦克风已并入「声音与画质」面板；锁定鼠标 / 防窥模式 / 游戏按键 / 清除解锁密码
+    /// 这些低频开关搬到了设置页（见 SettingsView 的「远程控制」段）
     @ViewBuilder
     private var moreButtons: some View {
-        if session.micState != nil, !session.viewOnly {
-            chip(session.micOn ? "mic.fill" : "mic.slash", L.t("menu_mic"), on: session.micOn) {
-                session.setMic(!session.micOn)
+        if computer, app.settings.chipShown("restart") {
+            chip("arrow.clockwise", L.t("menu_restart_capture")) {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                session.system(.restartCapture)
             }
-        }
-        if computer {
-            chip(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
-                session.mouseLock.toggle()
-            }
-            if app.settings.chipShown("restart") {
-                chip("arrow.clockwise", L.t("menu_restart_capture")) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    session.system(.restartCapture)
-                }
-            }
-        }
-        if session.privacyState != nil, !session.viewOnly, app.settings.chipShown("privacy") {
-            chip("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false) { select(.privacy) }
         }
         // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
         // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这个按钮
         if session.unlockable, !session.viewOnly, app.settings.chipShown("unlock") {
             chip("lock.open", L.t("unlock_menu")) { session.askUnlock(nil) }
-            // 记着密码才显示清除：键是被控端的公钥指纹，换一台设备各存各的
-            if session.hasSavedUnlock {
-                chip("key.slash", L.t("unlock_clear")) {
-                    session.forgetUnlockPassword()
-                    app.show(L.t("unlock_cleared"))
-                }
-            }
-        }
-        if computer, !session.viewOnly, app.settings.chipShown("game") {
-            chip("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) { actions.game() }
         }
         if !session.viewOnly, app.settings.chipShown("files") {
             chip("doc.badge.arrow.up", L.t("menu_files")) { actions.files() }
@@ -802,7 +664,7 @@ struct OrbToolbar: View {
 }
 
 enum OrbPage: String {
-    case audio, quality, shortcuts, clipboard, displays, privacy, settings
+    case audio, shortcuts, clipboard, displays
 }
 
 /// 卡片内容区：高度 = min(内容自然高度 h, 预算 room)。h ≤ room 就是内容高度（顶部紧贴标题行、不留白）；

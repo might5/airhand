@@ -70,11 +70,14 @@ final class GameStore {
     private(set) var layouts: [GameLayout] = []
     private(set) var prefs: [String: GamePref] = [:]
     var tipsShown = false
+    /// 还没单独设置过的设备默认开不开游戏按键（设置页里的那个开关；工具条上的按钮已搬过去）
+    var defaultOn = false
 
     private struct File: Codable {
         var layouts: [GameLayout]
         var prefs: [String: GamePref]
         var tipsShown: Bool?
+        var defaultOn: Bool?
     }
 
     private let file = "game.json"
@@ -84,14 +87,26 @@ final class GameStore {
             layouts = f.layouts
             prefs = f.prefs
             tipsShown = f.tipsShown ?? false
+            defaultOn = f.defaultOn ?? false
         }
     }
 
-    private func save() { SharedStore.write(file, File(layouts: layouts, prefs: prefs, tipsShown: tipsShown)) }
+    private func save() { SharedStore.write(file, File(layouts: layouts, prefs: prefs, tipsShown: tipsShown, defaultOn: defaultOn)) }
+
+    /// 设置页里开 / 关「游戏按键」：只影响还没单独设置过的设备
+    func setDefaultOn(_ on: Bool) {
+        defaultOn = on
+        if on, layouts.isEmpty { layouts.append(GameTemplates.shooter()) }
+        save()
+    }
 
     func markTipsShown() { tipsShown = true; save() }
 
-    func pref(_ code: String) -> GamePref { prefs[code] ?? GamePref() }
+    func pref(_ code: String) -> GamePref {
+        if let p = prefs[code] { return p }
+        // 没单独设置过：按设置页里的默认值来（默认开时顺手挑一个方案）
+        return GamePref(enabled: defaultOn, layout: defaultOn ? layouts.first?.id : nil)
+    }
 
     /// 这台设备现在用的方案（开着才有）
     func active(_ code: String) -> GameLayout? {

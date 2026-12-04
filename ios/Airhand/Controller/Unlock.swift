@@ -96,4 +96,40 @@ enum UnlockSecrets {
     }
 
     static func has(_ hostKey: String?) -> Bool { load(hostKey) != nil }
+
+    /// 本机记着几条解锁密码（设置页里显示在「清除已存的解锁密码」下面）
+    static func count() -> Int {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return 0 }
+        return (out as? [[String: Any]])?.count ?? 0
+    }
+
+    /// 一次清掉本机存的所有解锁密码（设置页里的「清除已存的解锁密码」）：
+    /// 会话里的那颗「清除」按钮只清当前这台设备，这里是把记过的都清了
+    static func forgetAll() {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let items = out as? [[String: Any]] else { return }
+        for i in items {
+            guard let a = i[kSecAttrAccount as String] as? String else { continue }
+            let d: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: a,
+            ]
+            SecItemDelete(d as CFDictionary)
+        }
+    }
 }

@@ -11,6 +11,9 @@ struct SettingsView: View {
     @State private var confirmForget = false
     @State private var confirmClear = false
     @State private var showTips = false
+    @State private var confirmUnlockClear = false
+    /// 本机记着几条解锁密码：0 条时「清除已存的解锁密码」置灰
+    @State private var savedUnlocks = UnlockSecrets.count()
     @State private var hostCode = SavedHostCode.load()
     @State private var paired = PairingFile.pairedCount
 
@@ -115,10 +118,73 @@ struct SettingsView: View {
                     }
                     .disabled(!app.settings.avSync)
                     Toggle(isOn: $app.settings.localCursor) { labeled("local_cursor", "local_cursor_desc") }
+                }
+
+                // 会话里要随手动的几项：原来都是远程画面控制栏上的按钮（锁定鼠标 / 防窥模式 / 游戏按键），
+                // 低频又占地方，搬进设置页。连着会话时改这里**立刻作用到当前这次连接**，
+                // 不连着就只是记下默认值（下一次连接按它摆好）
+                Section {
+                    // 连着会话时按会话里的真实状态显示：对方不支持或者被它自己的配置拦下时，
+                    // 开关不会停在"已打开"骗人（点了没生效就自己跳回去）
+                    Toggle(isOn: Binding(get: { app.session?.mouseLock ?? app.settings.mouseLock },
+                                         set: { setMouseLock($0) })) {
+                        labeled("menu_mouse_lock", "mouse_lock_desc")
+                    }
+                    Toggle(isOn: Binding(get: { app.session?.privacyState?.active ?? app.settings.privacyOn },
+                                         set: { setPrivacy($0) })) {
+                        labeled("privacy_toggle", "privacy_on_desc")
+                    }
+                    .disabled(app.session?.privacyState.map { !$0.usable } ?? false)
                     Button(L.t("show_tips")) { showTips = true }
+                } header: {
+                    Text(L.t("settings_screen"))
+                } footer: {
+                    Text(L.t("settings_screen_note"))
+                }
+
+                // 游戏按键：开关（只影响还没单独设置过的设备）+ 进会话里那一页挑布局。
+                // 布局页要在远程画面上弹，所以交给当前会话去开；没连着会话就没有这一行
+                Section {
+                    Toggle(isOn: Binding(get: { app.games.defaultOn }, set: { app.games.setDefaultOn($0) })) {
+                        labeled("menu_game", "game_keys_desc")
+                    }
+                    if app.session != nil {
+                        Button(L.t("game_open")) {
+                            // 设置页是 sheet：先收起来再让会话把按键页盖上去，两个一起弹会丢一个
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { app.openGameKeys?() }
+                        }
+                    }
+                } header: {
+                    Text(L.t("menu_game"))
+                } footer: {
+                    Text(L.t("game_tip"))
+                }
+
+                // 控制栏：远程画面里那几个低频按钮的开关。原来控制栏上另有一颗齿轮按钮进这一页，
+                // 和首页的设置入口重复，现在统一收在这里
+                Section {
+                    ForEach(ToolbarChips.all) { c in
+                        Toggle(isOn: Binding(get: { app.settings.chipShown(c.id) },
+                                             set: { app.settings.setChip(c.id, shown: $0) })) {
+                            Text(L.t(c.key))
+                        }
+                    }
+                } header: {
+                    Text(L.t("menu_toolbar"))
+                } footer: {
+                    Text(L.t("toolbar_hint"))
                 }
 
                 Section {
+                    Button { if savedUnlocks > 0 { confirmUnlockClear = true } } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L.t("unlock_clear")).foregroundStyle(Theme.text)
+                            Text(savedUnlocks > 0 ? L.t("unlock_saved_count", savedUnlocks) : L.t("unlock_saved_none"))
+                                .font(.caption).foregroundStyle(Theme.sub)
+                        }
+                    }
+                    .disabled(savedUnlocks == 0)
                     Button(role: .destructive) { confirmClear = true } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L.t("clear_devices"))
@@ -165,6 +231,13 @@ struct SettingsView: View {
                 app.devices.clear()
             }
         } message: { Text(L.t("clear_devices_confirm")) }
+        .confirmationDialog(L.t("unlock_clear"), isPresented: $confirmUnlockClear, titleVisibility: .visible) {
+            Button(L.t("unlock_clear"), role: .destructive) {
+                UnlockSecrets.forgetAll()
+                savedUnlocks = UnlockSecrets.count()
+                app.show(L.t("unlock_cleared"))
+            }
+        } message: { Text(L.t("unlock_clear_confirm")) }
         .sheet(isPresented: $showTips) { GestureTips(mode: .trackpad, os: .windows).presentationDetents([.large]) }
     }
 
@@ -172,6 +245,18 @@ struct SettingsView: View {
         if let c = app.hostLive?.code, app.sharing { return L.t("settings_current_code", Code.format(String(c))) }
         if let c = hostCode { return L.t("settings_current_code", Code.format(String(c.code))) }
         return L.t("settings_no_code")
+    }
+
+    /// 锁定鼠标：先落设置（下次连上也按它），连着会话时立刻作用到当前这次连接
+    private func setMouseLock(_ on: Bool) {
+        app.settings.mouseLock = on
+        app.session?.mouseLock = on
+    }
+
+    /// 防窥模式：同上。对方不支持 / 只看不控时 `setPrivacy` 自己会忽略，设置仍按用户的意愿记着
+    private func setPrivacy(_ on: Bool) {
+        app.settings.privacyOn = on
+        app.session?.setPrivacy(on)
     }
 
     private func labeled(_ t: String, _ d: String) -> some View {
@@ -187,6 +272,7 @@ struct SettingsView: View {
         name = app.settings.deviceName
         hostCode = SavedHostCode.load()
         paired = PairingFile.pairedCount
+        savedUnlocks = UnlockSecrets.count()
     }
 
     private func save() {

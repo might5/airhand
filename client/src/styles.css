@@ -1186,6 +1186,26 @@ kbd {
 .audio-menu {
   width: 350px;
 }
+/* 声音、麦克风、画质合成一颗按钮后，面板里多了一块画质，宽度按画质面板来，放不下就整块滚动 */
+.audio-menu.av-menu {
+  width: 392px;
+  max-width: calc(100vw - 16px);
+  max-height: var(--pop-max-h, calc(100vh - 120px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 嵌进菜单里的画质面板：外壳、圆角、阴影都交给菜单，自己只出内容 */
+.quality-panel.embed {
+  width: auto;
+  max-width: none;
+  max-height: none;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.quality-panel.embed .qp-head {
+  padding: 6px 11px 4px;
+}
 /* 鼠标菜单：三种模式（图标 + 名称 + 说明）、本机光标的开关、怎么放开鼠标；
  * 触摸屏会话里还有一段触摸方式（见 SessionView.tsx 的 MouseMenu），内容多，放不下就滚动 */
 .mouse-menu {
@@ -2087,6 +2107,10 @@ kbd {
   height: 6px;
   border-radius: 50%;
   background: var(--good);
+}
+/* 关了声音：灰点，免得「没声」被当成没开 */
+.tb-dot.off {
+  background: var(--text-3, var(--edge));
 }
 /* 出了问题（例如对方无法采集声音），与画面上方的提示同一个颜色 */
 .tb-dot.warn {

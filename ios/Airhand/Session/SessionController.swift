@@ -244,6 +244,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         cursorLayer.magnificationFilter = .nearest
         view.layer.addSublayer(cursorLayer)
 
+        // 设置页的「按键布局」要的是一个「请在远程画面上弹游戏按键页」的入口：会话一建好就挂上，
+        // 不等打开过悬浮球菜单（否则第一次没点过菜单时设置页那一行点了没反应）
+        app.openGameKeys = { [weak self] in self?.orbThen { self?.openGame() } }
+
         game.os = session.os
         game.output.send = { [weak self] e in self?.session.input(e) }
         game.output.look = { [weak self] dx, dy in self?.look(dx, dy) }
@@ -572,6 +576,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let auto = app.settings.autoRotate
         if auto { watchDeviceOrientation() }
         updateOrientation()
+        // 操作方式 / 本机光标原来在控制栏上各有一颗按钮，现在只在设置页里改：
+        // 改完当前这次连线要立刻按新的来（拖动窗口时露不露本地光标也是同一批设置）
+        _ = app.settings.touchMode
+        _ = app.settings.localCursor
+        updateMode()
+        updateCursorLayer()
     }
 
     /// 手机现在是竖着拿还是横着拿；平放在桌上 / 取不到方向时返回 nil，保持当前方向不动
@@ -638,20 +648,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if os.isPhone {
             gestures.mode = (session.hello?.touch ?? false) ? .multitouch : .passthrough
         } else {
-            let m = ui.mode ?? (app.settings.touchMode == "touch" ? "touch" : "trackpad")
-            gestures.mode = m == "touch" ? .touch : .trackpad
+            gestures.mode = app.settings.touchMode == "touch" ? .touch : .trackpad
         }
         gestures.relative = relative
-        ui.effectiveMode = gestures.mode == .touch ? "touch" : (gestures.mode == .trackpad ? "trackpad" : "phone")
         setNeedsUpdateOfPrefersPointerLocked()
         updateCursorLayer()
     }
-
-    func setMode(_ m: String) {
-        ui.mode = m
-        updateMode()
-    }
-
 
     // ───────────────────────────── 光标 ─────────────────────────────
 
@@ -1085,15 +1087,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             fit: { [weak self] in self?.orbThen { self?.fitScreen() } },
             rotate: UIDevice.current.userInterfaceIdiom == .phone ? { [weak self] in self?.orbThen { self?.rotate() } } : nil,
             files: { [weak self] in self?.orbThen { self?.pickFiles() } },
-            mode: { [weak self] m in self?.setMode(m) },
-            editGame: { [weak self] l in self?.orbThen { self?.editGame(l) } },
-            game: { [weak self] in self?.orbThen { self?.openGame() } },
             tips: { [weak self] in self?.orbThen { self?.showTips() } },
             disconnect: { [weak self] in self?.orbThen { self?.disconnect(confirm: true) } },
             minimize: { [weak self] in self?.orbThen { self?.app.showingSession = false } },
             close: { [weak self] in self?.closeOrb() }
         )
-        let host = UIHostingController(rootView: OrbToolbar(app: app, session: session, ui: ui, anchor: orbAnchor, actions: actions))
+        let host = UIHostingController(rootView: OrbToolbar(app: app, session: session, anchor: orbAnchor, actions: actions))
         host.view.backgroundColor = .clear
         host.overrideUserInterfaceStyle = .dark
         addChild(host)
@@ -1267,9 +1266,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 @Observable
 final class SessionUIState {
     var hasVideo = false
-    /// 菜单里选的操作方式（电脑）：trackpad / touch；nil = 按设置
-    var mode: String?
-    var effectiveMode = "trackpad"
 }
 
 final class FilePickerDelegate: NSObject, UIDocumentPickerDelegate {

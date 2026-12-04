@@ -196,6 +196,7 @@ const en: Record<MsgKey, Msg> = {
   "session.filesOffered": "Put on the remote clipboard: paste over there",
   "session.dropFiles": "Drop to put on the remote clipboard",
   "session.sound": "Sound",
+  "session.av": "Sound & quality",
   "session.soundMuted": "Sound (muted)",
   "session.playSound": "Play remote sound",
   "session.avSync": "A/V sync",

@@ -28,11 +28,9 @@ import {
   IconShield,
   IconShieldOff,
   IconShrink,
-  IconSliders,
+  IconSparklesTV,
   IconTouch,
   IconTrackpad,
-  IconVolume,
-  IconVolumeOff,
   IconWarn,
 } from "./Icons";
 import { FloatingBall } from "./FloatingBall";
@@ -100,17 +98,15 @@ const combosFor = (platform: Platform | null, os: string) => {
   return os === "" || /windows/i.test(os) ? WINDOWS_COMBOS : /^macos/i.test(os) ? MAC_COMBOS : LINUX_COMBOS;
 };
 
+/** 工具栏上能展开的菜单。画质并进了「声音与画质」（audio），麦克风、光标都在别的菜单里，
+ * 这里不留已经没有入口的项：类型里还留着的成员，编译器不会提醒它早就没人打开 */
 type Menu =
   | null
-  | "quality"
   | "input"
   | "view"
-  | "mouse"
-  | "keys"
   | "display"
   | "clipboard"
   | "audio"
-  | "mic"
   | "privacy"
   | "power"
   | "sessions";
@@ -587,14 +583,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
             </div>
           )}
 
-          <div className="menu-anchor">
-            <button className={`tb-btn ${menu === "quality" ? "on" : ""}`} onClick={() => toggleMenu("quality")}>
-              <IconSliders size={17} />
-              <span>{t("session.quality")}</span>
-            </button>
-            {menu === "quality" && <QualityPanel s={s} onClose={closeMenu} />}
-          </div>
-
           <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
           <div className="menu-anchor">
             <button
@@ -643,26 +631,26 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
           <div className="menu-anchor">
             <button
-              className={`tb-btn icon ${menu === "audio" || menu === "mic" ? "on" : ""}`}
+              className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
               title={
                 s.micEnabled
-                  ? `${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
-                  : s.audioEnabled
-                    ? t("session.sound")
-                    : t("session.soundMuted")
+                  ? `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
+                  : `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")}`
               }
               onClick={() => toggleMenu("audio")}
             >
-              {s.audioEnabled ? <IconVolume size={17} /> : <IconVolumeOff size={17} />}
+              <IconSparklesTV size={17} />
               {s.micEnabled && <MicBadge s={s} />}
               {s.audioEnabled && s.audioError !== null ? (
                 <span className="tb-dot warn" />
+              ) : s.audioEnabled ? (
+                s.avSync && <span className="tb-dot" />
               ) : (
-                s.audioEnabled && s.avSync && <span className="tb-dot" />
+                <span className="tb-dot off" />
               )}
             </button>
             {menu === "audio" && (
-              <Dropdown onClose={closeMenu} className="audio-menu">
+              <Dropdown onClose={closeMenu} className="audio-menu av-menu">
                 <label className="dd-item toggle">
                   <span>
                     {t("session.playSound")}
@@ -728,6 +716,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     </label>
                   </>
                 )}
+                <div className="dd-sep" />
+                <QualityPanel s={s} embed onClose={closeMenu} />
               </Dropdown>
             )}
           </div>

@@ -37,6 +37,9 @@ final class AppModel {
     var toast: Toast?
     /// 首页右上角齿轮打开的设置页
     var showSettings = false
+    /// 会话里的「游戏按键」页（开关 / 布局 / 编辑）要在远程画面上弹，设置页自己弹不出来，
+    /// 所以由会话注册、设置页调用。没有会话时是 nil（设置页那一行就不显示）
+    @ObservationIgnored var openGameKeys: (() -> Void)?
 
     struct PairingRequest: Identifiable {
         var code: String

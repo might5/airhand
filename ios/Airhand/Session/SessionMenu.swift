@@ -7,10 +7,6 @@ struct SessionMenuActions {
     var fit: () -> Void
     var rotate: (() -> Void)?
     var files: () -> Void
-    var mode: (String) -> Void
-    var editGame: (GameLayout) -> Void
-    /// 打开游戏按键页（布局管理在那边）
-    var game: () -> Void
     var tips: () -> Void
     var disconnect: () -> Void
     var minimize: () -> Void
