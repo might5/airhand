@@ -170,7 +170,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 "${stringResource(R.string.nav_keys)} ${if (s.navKeys) onText else offText}",
             ) { category = SettingsCategory.ON_SCREEN_KEYS }
             CategoryRow(
-                Icons.Outlined.ViewWeek,
+                Icons.Outlined.Tune,
                 stringResource(R.string.cat_toolbar),
                 stringResource(R.string.toolbar_hint),
             ) { category = SettingsCategory.TOOLBAR }
@@ -282,7 +282,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     // 旋转按钮不列在这里：关掉自动旋转以后就靠它手动转屏，必须一直在
                     val chips = listOf(
                         Triple("game", Icons.Outlined.SportsEsports, R.string.cat_on_screen_keys),
-                        Triple("help", Icons.AutoMirrored.Outlined.HelpOutline, R.string.menu_help),
+                        Triple("help", Icons.Outlined.Info, R.string.menu_help),
                         Triple("audio", Icons.AutoMirrored.Outlined.VolumeUp, R.string.cat_audio),
                         Triple("keyboard", Icons.Outlined.Keyboard, R.string.cat_keyboard),
                     )

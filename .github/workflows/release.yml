@@ -67,6 +67,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      skip_docker: ${{ steps.docker.outputs.skip }}
     steps:
       - uses: actions/checkout@v6
 
@@ -106,6 +107,19 @@ jobs:
             echo "- Pre-release: $prerelease"
             echo "- Server: \`$AIRHAND_SERVER\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # 以前直接用 github.event.head_commit.message 判断，tag 重推时该值取不到会让
+      # docker job 被判成跳过；改成读本地提交信息，判断稳定。
+      - name: Docker 是否构建
+        id: docker
+        run: |
+          msg="$(git log -1 --pretty=%B "$GITHUB_SHA")"
+          if printf '%s' "$msg" | grep -q '\[mobile\]'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "提交信息带 [mobile]：跳过 docker 镜像"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
 
   # ───────────── 桌面客户端 ─────────────
 
@@ -703,7 +717,7 @@ jobs:
     name: Docker images
     needs: [prepare, release]
     # 移动端热修：提交信息里带 [mobile] 时只构建安卓 + iOS，Tag 重推不重编桌面端 / 服务端 / 镜像
-    if: ${{ !contains(github.event.head_commit.message || '', '[mobile]') }}
+    if: ${{ !cancelled() && needs.prepare.outputs.skip_docker != 'true' }}
     uses: ./.github/workflows/build-docker.yml
     permissions:
       contents: write
