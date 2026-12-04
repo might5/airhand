@@ -23,6 +23,10 @@ on:
         description: "构建成功后覆盖上传到该 Release"
         type: boolean
         default: true
+      runner:
+        description: "runner 标签（macos-26 arm64 排队拿不到机器时可试 macos-26-intel）"
+        required: false
+        default: "macos-26"
 
 permissions:
   contents: write
@@ -70,7 +74,7 @@ jobs:
     name: macOS arm64
     needs: meta
     if: ${{ contains(github.event.inputs.targets, 'macos') }}
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -189,7 +193,7 @@ jobs:
     name: iOS
     needs: meta
     if: ${{ contains(github.event.inputs.targets, 'ios') }}
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.meta.outputs.version }}
