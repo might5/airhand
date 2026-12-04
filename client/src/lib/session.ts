@@ -288,6 +288,8 @@ export class RemoteSession {
    * 还没告诉过时为 null
    */
   private sentView: StreamView[] | null = null;
+  /** 画面区域的尺寸报过没有：只报一次，重连才重报（见 pushViewport） */
+  private sentViewport = false;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
   private viewAt = -Infinity;
@@ -513,6 +515,8 @@ export class RemoteSession {
     this.pairing = null;
     this.connectedOnce = true;
     this.sid = info.sid;
+    // 新的一次连接：画面区域得重新报一遍（被控端那边可能换了，要按这边的尺寸重建虚拟显示器）
+    this.sentViewport = false;
     this.hostName = info.hostName;
     this.hostOs = info.hostOs;
     // 收到对方的 hello 才算开始；
@@ -1094,8 +1098,10 @@ export class RemoteSession {
     const host = this.hostEl;
     if (!host) return false;
     const dpr = devicePixelRatio || 1;
-    const r = host.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) this.viewport = { w: Math.floor(r.width * dpr), h: Math.floor(r.height * dpr) };
+    const size = this.measureViewport();
+    if (size) this.viewport = size;
+    // 连上那会儿画面还没摆出来（量不到尺寸）的话在这里补报一次；报过就不再报，见 pushViewport
+    this.pushViewport();
     // 画面的显示区域（设备像素；原始大小显示时不按窗口缩放）
     const area = this.nativeScale ? null : this.viewport;
     const enhance = this.enhanceLevel;
@@ -1544,10 +1550,38 @@ export class RemoteSession {
     this.command({ cmd: "adaptive", sid: this.sid, on: store.get().adaptiveRes });
   }
 
+  /** 画面区域的大小（设备像素）；还没挂到页面上、或者还没显示出来时为 null */
+  private measureViewport(): { w: number; h: number } | null {
+    const host = this.hostEl;
+    if (!host) return null;
+    const r = host.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const dpr = devicePixelRatio || 1;
+    // 协议里是 u16
+    return {
+      w: Math.min(65535, Math.max(1, Math.floor(r.width * dpr))),
+      h: Math.min(65535, Math.max(1, Math.floor(r.height * dpr))),
+    };
+  }
+
+  /**
+   * 把画面区域的尺寸告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
+   * 只报一次——之后拖窗口大小不跟着报（要生效就重连，被控端也不跟着抖），所以记 `sentViewport`
+   */
+  private pushViewport() {
+    if (this.sid === null || this.sentViewport) return;
+    const size = this.measureViewport();
+    if (!size) return;
+    this.sentViewport = true;
+    this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h });
+  }
+
   private pushSettings() {
     if (this.sid === null) return;
     // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次
     this.pushAdaptive();
+    // 画面区域跟着报一次（连上那会儿画面还没摆出来、量不到尺寸的话，等摆出来再补，见 layoutMain）
+    this.pushViewport();
     // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
     // 别把刚换的格式又按旧报告改回去
     this.codecAskedAt = performance.now();

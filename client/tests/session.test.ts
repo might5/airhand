@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { stripTypes } from "./strip.ts";
 import { ConnectionAttempt } from "../src/lib/connection-attempt.ts";
 import { renderPlan } from "../src/lib/enhance.ts";
 import { fitSize, stricter, viewMaxShort } from "../src/lib/fit.ts";
@@ -46,7 +46,7 @@ function fakePopout(w: number, h: number) {
 function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>) {
   const source = fs.readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
+  const js = stripTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
   let sink: any;
   let resolve: (value: any) => void = () => {};
   const calls: any[] = [];

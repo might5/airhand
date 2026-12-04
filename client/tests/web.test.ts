@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { stripTypes } from "./strip.ts";
 import { test } from "node:test";
 
 /** 网页版的剪贴板同步和"我的设备"（会话部分在 console.ts，这里换成记录调用的假的） */
 function harness(writeText: (text: string) => Promise<void>, extra: Record<string, unknown> = {}) {
   const source = fs.readFileSync(new URL("../src/lib/backend/web.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.WebConsole = WebConsole;";
+  const js = stripTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.WebConsole = WebConsole;";
   const commands: any[] = [];
   const link: { events: ((ev: any) => void) | null; reply: Promise<any> } = { events: null, reply: Promise.resolve({ sid: 7 }) };
   const sandbox: any = {
@@ -16,6 +16,8 @@ function harness(writeText: (text: string) => Promise<void>, extra: Record<strin
     navigator: { clipboard: { writeText } },
     location: { href: "https://console.example/" },
     URL,
+    TextEncoder,
+    TextDecoder,
     ...extra,
     ConsoleLink: class {
       command(c: any) { commands.push(c); return Promise.resolve(); }

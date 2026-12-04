@@ -424,6 +424,8 @@ export type Command =
   | { cmd: "privacy"; sid: number; on: boolean }
   /** 打开 / 关闭被控端的自适应分辨率（补屏的虚拟显示器按这个窗口的大小建，被控端是电脑时才有用） */
   | { cmd: "adaptive"; sid: number; on: boolean }
+  /** 画面区域的尺寸（设备像素）：被控端开着自适应分辨率时按它建补屏的虚拟显示器，只报一次、重连再报 */
+  | { cmd: "viewport"; sid: number; w: number; h: number }
   /** 把这里复制的文本发给被控端（网页版：浏览器自己读剪贴板） */
   | { cmd: "clipboard"; sid: number; text: string }
   /** 打开 / 关闭剪贴板同步 */

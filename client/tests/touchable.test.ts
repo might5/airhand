@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import { stripTypeScriptTypes } from "node:module";
+import { stripTypes } from "./strip.ts";
 import { test } from "node:test";
 
 /** 触摸方式、软键盘这些选项的显隐（lib/touchable.ts）：假的 window */
 function harness() {
   const source = fs.readFileSync(new URL("../src/lib/touchable.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
-  const js = stripTypeScriptTypes(source).replace(/\bexport\s+/g, "")
+  const js = stripTypes(source).replace(/\bexport\s+/g, "")
     + "\nglobalThis.__useTouchable = useTouchable;";
 
   const handlers = new Map<string, (event: any) => void>();
