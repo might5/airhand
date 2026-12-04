@@ -223,10 +223,14 @@ pub enum Command {
     },
     /// 本机屏幕的物理像素尺寸：被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
     /// （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）。界面连上之后报一次
+    ///
+    /// `scale`：本机屏幕的缩放比例（百分之一，2 倍屏报 200），不带就按 100 算（见 `ControllerMsg::Viewport`）
     Viewport {
         sid: u32,
         w: u16,
         h: u16,
+        #[serde(default)]
+        scale: Option<u16>,
     },
     /// 打开 / 关掉被控端的自适应分辨率（见 `airhand_proto::session` 的 `ControllerMsg::Adaptive`）。
     /// 关着时被控端照默认的 1920×1080 建补屏用的虚拟显示器
@@ -643,7 +647,9 @@ impl ControllerService {
             }
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
             Command::Privacy { sid, on } => (sid, ControllerMsg::Privacy { on }),
-            Command::Viewport { sid, w, h } => (sid, ControllerMsg::Viewport { w, h }),
+            Command::Viewport { sid, w, h, scale } => {
+                (sid, ControllerMsg::Viewport { w, h, scale })
+            }
             Command::Adaptive { sid, on } => (sid, ControllerMsg::Adaptive { on }),
             Command::Unlock {
                 sid,
@@ -819,8 +825,15 @@ impl ControllerService {
 
     /// 界面这边的视口尺寸（像素）：被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小。
     /// 报 `0, 0`（这一端算不出可靠尺寸）就不参与；界面的尺寸变了才用再发一次
-    pub fn viewport(&self, sid: u32, w: u16, h: u16) -> Result<(), Problem> {
-        self.send(sid, ControllerMsg::Viewport { w, h })
+    /// `scale` 是本机屏幕的缩放比例（百分之一）：被控端据此决定补屏那块虚拟显示器建成 1 倍还是 HiDPI
+    pub fn viewport(
+        &self,
+        sid: u32,
+        w: u16,
+        h: u16,
+        scale: Option<u16>,
+    ) -> Result<(), Problem> {
+        self.send(sid, ControllerMsg::Viewport { w, h, scale })
     }
 
     /// 打开 / 关掉对方的自适应分辨率（被控端是电脑时才有用）：开着时对方补屏用的虚拟显示器按这一端的视口尺寸建，

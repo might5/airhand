@@ -101,13 +101,17 @@ static const double kAllHz[] = {50.0, 60.0, 75.0, 90.0, 120.0};
 // 全注册上；要让某一档真的生效，靠的是 select_mode 的事务（见 ah_vd_set_refresh_rate）。
 static BOOL apply_modes(CGVirtualDisplay *virtualDisplay, uint32_t width, uint32_t height,
                         int hidpi, double hz, size_t count) {
-    CGVirtualDisplayMode *first = [[modeClass() alloc] initWithWidth:width height:height refreshRate:hz];
+    // CGVirtualDisplayMode 的大小是**像素**：hiDPI 时帧缓冲是点数的两倍，档位也要按像素注册，
+    // 否则系统只按点数给一档（点数和像素一样大），画面白白丢掉一半清晰度。
+    uint32_t scale = hidpi ? 2 : 1;
+    uint32_t pw = width * scale, ph = height * scale;
+    CGVirtualDisplayMode *first = [[modeClass() alloc] initWithWidth:pw height:ph refreshRate:hz];
     if (!first) return NO;
     NSMutableArray *modes = [NSMutableArray arrayWithObject:first];
     size_t all = sizeof(kAllHz) / sizeof(kAllHz[0]);
     for (size_t i = 0; i < all && modes.count < count; i++) {
         if (fabs(kAllHz[i] - hz) < 0.01) continue;
-        CGVirtualDisplayMode *mode = [[modeClass() alloc] initWithWidth:width height:height refreshRate:kAllHz[i]];
+        CGVirtualDisplayMode *mode = [[modeClass() alloc] initWithWidth:pw height:ph refreshRate:kAllHz[i]];
         if (mode) [modes addObject:mode];
     }
     CGVirtualDisplaySettings *settings = [[settingsClass() alloc] init];

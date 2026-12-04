@@ -347,6 +347,10 @@ impl Default for Shape {
 /// 断开之后虚拟显示器还带着那个尺寸重建，远程画面比例全错，所以这里定死。
 const FIXED_SIZE: Option<(u32, u32)> = Some((1920, 1080));
 
+/// 控制端本机屏幕的缩放比例到这一档（含）就建成 2 倍 HiDPI（比例按百分之一记，见 `super::Lease::want_size`）。
+/// 手机 2x / 3x 屏、2 倍的 Retina 电脑都在这之上；1 倍屏的控制端按像素建 1 倍桌面
+const HIDPI_SCALE: u16 = 150;
+
 impl Shape {
     /// 定死的那个样子（见 [`FIXED_SIZE`]）：按每英寸 110 点估物理尺寸，和 [`Shape::of`] 读不出物理尺寸时一样
     fn fixed(width: u32, height: u32) -> Self {
@@ -357,6 +361,24 @@ impl Shape {
             width,
             height,
             hidpi: false,
+            mm: (width as f64 / per_mm, height as f64 / per_mm),
+        }
+    }
+
+    /// 控制端上报的**像素**尺寸，建成 2 倍 HiDPI：帧缓冲就是上报的像素（带宽、采集范围都不变），
+    /// 点数是它的一半。按 1x 建的话，1260 像素会被当成 1260 点宽的一块桌面，界面按点排布，
+    /// 到控制端那点屏幕上字就只剩应有的三分之一大，正是“适应屏幕后字太小”的原因；
+    /// 按 HiDPI 建，同一个像素空间里只排一半的点，字变大一倍且不发糊。
+    fn fixed_hidpi(width: u32, height: u32) -> Self {
+        let per_mm = 110.0 / 25.4;
+        let even = |v: u32| (v & !1).max(2);
+        // 点数取像素的一半（顺手对齐成偶数：模式里的像素是点数的两倍，都是偶数才对得上）
+        let (width, height) = (even(width / 2), even(height / 2));
+        Self {
+            width,
+            height,
+            hidpi: true,
+            // 物理尺寸按点数估（每英寸 110 点）：这样在控制端看到的观感就是 110 点/英寸
             mm: (width as f64 / per_mm, height as f64 / per_mm),
         }
     }
@@ -1054,8 +1076,11 @@ fn run() {
             .chain(usable.iter().copied())
             .find_map(shape_of);
         let shape = match super::wanted_size(now) {
-            // 自适应分辨率（见 `super::wanted_size`）：照着第一个连上来的控制端的视口尺寸建
-            Some((w, h)) => Shape::fixed(w, h),
+            // 自适应分辨率（见 `super::wanted_size`）：照着第一个连上来的控制端的视口尺寸建。
+            // 上报来的是像素（乘过控制端的缩放比例），档位看那个比例：2 倍以上按 HiDPI 建（见 [`Shape::fixed_hidpi`]），
+            // 1 倍屏的按像素建 1 倍桌面
+            Some((w, h, scale)) if scale >= HIDPI_SCALE => Shape::fixed_hidpi(w, h),
+            Some((w, h, _)) => Shape::fixed(w, h),
             None => match FIXED_SIZE {
                 // 定死了就照它建，不用跟着本机屏走（见 FIXED_SIZE）
                 Some((w, h)) => Shape::fixed(w, h),

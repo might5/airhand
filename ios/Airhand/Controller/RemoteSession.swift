@@ -112,8 +112,10 @@ final class RemoteSession {
     /// 已经报过本机屏幕的尺寸（`Commands.viewport`）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块
     /// 虚拟屏的大小
     @ObservationIgnored private var sentViewport = false
-    /// 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报
-    @ObservationIgnored private var lastViewport: (w: Int, h: Int)?
+    /// 上一次报出去的可用画面尺寸（物理像素，按当时的方向）和缩放比例（百分之一）：都没变就不重复报
+    @ObservationIgnored private var lastViewport: (w: Int, h: Int, scale: Int)?
+    /// 会话界面实际的画面可用区（点）和屏幕缩放，由 `SessionController` 给：报的必须是**真的能看到的那块画面**
+    @ObservationIgnored var viewportSource: (() -> (size: CGSize, scale: CGFloat)?)?
     /// 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的
     @ObservationIgnored private var settingsSentAt = Date.distantPast
     @ObservationIgnored private var sentAudio = false
@@ -577,33 +579,42 @@ final class RemoteSession {
         }
     }
 
-    /// 把本机**可用画面的**物理像素尺寸报给被控端（横着报：对方是电脑，桌面本来就是横的）
+    /// 把本机**可用画面的**物理像素尺寸和缩放比例报给被控端
     ///
-    /// 报的是「扣掉安全区之后」的尺寸，不是整屏 bounds：
-    /// 远程画面是整屏铺满的，灵动岛 / 刘海压在顶部中间、底部 Home 指示条压在最下面、
-    /// 屏角还有一段圆角（R 角）。按整屏尺寸建虚拟屏，桌面的最上沿与最下沿正好落在这几处，
-    /// 被挖掉的地方内容就永远看不到（顶部菜单栏、底部边缘）。
-    /// 所以先用 `safeAreaInsets` 把顶 / 底（竖屏时是上下、横屏时是左右）各让出一条，
-    /// 再按可用矩形报宽高——被控端建出来的桌面宽高比就等于真正能看见的那块画面。
-    /// R 角本身不进安全区，但让出的这一条（59pt 量级）远大于圆角半径，四个角也就跟着躲开了。
+    /// 尺寸取 `viewportSource`——就是会话界面里画面真正摆着的那块矩形（见
+    /// `SessionController.availableRect()`）：被控端建出来的补屏宽高比，必须等于这边能看见的那一块。
+    /// 以前这里自己按窗口整屏 bounds 扣安全区算，和界面实际摆画面的矩形是两套算法，
+    /// 界面按整屏摆、这里按扣掉安全区的算，画面上下多出的黑边比安全区窄，
+    /// 灵动岛就压在了画面顶上（iPhone Air 的灵动岛更靠下，压得更明显）。
+    ///
+    /// 缩放比例按百分之一报（2 倍屏报 200）：被控端按它决定补屏建成 1 倍还是 2 倍 HiDPI。
     private func reportViewport(force: Bool = false) {
         main {
-            let frame = Self.screenFrame()
-            let insets = frame.insets
-            let usable = CGSize(
-                width: max(1, frame.bounds.width - insets.left - insets.right),
-                height: max(1, frame.bounds.height - insets.top - insets.bottom)
-            )
-            let scale = UIScreen.main.nativeScale
+            let usable: CGSize
+            let scale: CGFloat
+            if let source = self.viewportSource?(), source.size.width > 1, source.size.height > 1 {
+                usable = source.size
+                scale = source.scale
+            } else {
+                // 界面还没量出可用区（刚连上、页面还没摆好）：按整屏扣安全区先报一个
+                let frame = Self.screenFrame()
+                let insets = frame.insets
+                usable = CGSize(
+                    width: max(1, frame.bounds.width - insets.left - insets.right),
+                    height: max(1, frame.bounds.height - insets.top - insets.bottom)
+                )
+                scale = UIScreen.main.nativeScale
+            }
             // 跟着当前方向报：竖着拿报「窄高」，横着拿报「宽窄」。
             // 以前这里固定把长边当宽（"对方是电脑，桌面本来就是横的"），手机竖着拿时报的仍然是
             // 横屏尺寸，对方那块补屏就建成横的，画面只能缩在中间一条
             let w = Int((usable.width * scale).rounded())
             let h = Int((usable.height * scale).rounded())
-            if !force, let last = self.lastViewport, last.w == w, last.h == h { return }
-            self.lastViewport = (w, h)
-            Log.info("reporting this screen's usable size \(w)x\(h) to the host (insets \(insets))")
-            self.command { Commands.viewport($0, w, h) }
+            let pct = min(65535, max(1, Int((scale * 100).rounded())))
+            if !force, let last = self.lastViewport, last.w == w, last.h == h, last.scale == pct { return }
+            self.lastViewport = (w, h, pct)
+            Log.info("reporting this screen's usable size \(w)x\(h) @\(pct)% to the host")
+            self.command { Commands.viewport($0, w, h, pct) }
         }
     }
 

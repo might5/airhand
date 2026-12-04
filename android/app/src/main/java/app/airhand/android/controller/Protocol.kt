@@ -144,7 +144,8 @@ object Commands {
      * 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
      * （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
      */
-    fun viewport(sid: Int, w: Int, h: Int): JSONObject = cmd("viewport", sid).put("w", w).put("h", h)
+    fun viewport(sid: Int, w: Int, h: Int, scale: Int): JSONObject =
+        cmd("viewport", sid).put("w", w).put("h", h).put("scale", scale)
 
     /** 打开 / 关掉对方的自适应分辨率（开着时本机报的屏幕尺寸才决定对方补屏那块虚拟显示器的大小） */
     fun adaptive(sid: Int, on: Boolean): JSONObject = cmd("adaptive", sid).put("on", on)

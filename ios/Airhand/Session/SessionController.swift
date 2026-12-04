@@ -200,6 +200,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         self.session = session
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
+        // 报给被控端的分辨率，取这界面里画面真正摆着的那块（见 `availableRect()`）
+        session.viewportSource = { [weak self] in
+            guard let self, self.view.bounds.width > 1, self.view.bounds.height > 1 else { return nil }
+            let scale = self.view.window?.screen.scale ?? UIScreen.main.scale
+            return (self.availableRect().size, scale)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -474,10 +480,28 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         layoutVideo()
     }
 
-    /// 画面能用的区域：去掉键盘
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        // 安全区变了（灵动岛区域生效、进 / 出全屏、横竖屏切换）：画面能用的那块跟着变，按新的重报一次
+        if view.bounds.size == lastLayoutSize { viewportChanged() }
+    }
+
+    /// 画面能用的区域：避开灵动岛 / 刘海（横屏时是左右两侧）、再去掉键盘
+    ///
+    /// 这块矩形就是报给被控端的分辨率来源（见 `RemoteSession.viewportSource`）：报的区域和画面真正
+    /// 摆的区域必须是同一块，否则桌面的最上沿会落到灵动岛底下（iPhone Air 的灵动岛更靠下，
+    /// 之前就是画面顶上被挖掉一条）。
+    /// 底部不避让：Home 指示条是浮在最下层的一条细线，画面铺到底也不会挡住内容，还能多显示一点
     private func availableRect() -> CGRect {
+        let insets = view.safeAreaInsets
         var r = view.bounds
+        r.origin.x += insets.left
+        r.size.width -= insets.left + insets.right
+        r.origin.y += insets.top
+        r.size.height -= insets.top
         r.size.height -= keyboardHeight
+        if r.size.width < 1 { r.size.width = 1 }
+        if r.size.height < 1 { r.size.height = 1 }
         return r
     }
 

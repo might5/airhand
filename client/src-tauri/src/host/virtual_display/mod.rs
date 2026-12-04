@@ -141,18 +141,18 @@ struct Wanted {
     /// 会话加入的先后（先加入的在前）：自适应分辨率的尺寸以第一个还连着的控制端为准（见 [`Sizes`]）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     order: Vec<u64>,
-    /// 每个会话报上来的视口尺寸（像素，见 [`Lease::want_size`]）
+    /// 每个会话报上来的视口尺寸（像素）和它本机屏幕的缩放比例（百分之一，见 [`Lease::want_size`]）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    sizes: HashMap<u64, (u32, u32)>,
+    sizes: HashMap<u64, Size>,
     /// 在界面上开了自适应分辨率的会话（见 [`Lease::want_adaptive`]）：只有它们报的尺寸算数
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     adaptive: HashSet<u64>,
     /// 自适应分辨率：正在等的尺寸和它是从什么时候起要的（稳定 [`SIZE_SETTLE`] 之后才建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    size_pending: Option<((u32, u32), Instant)>,
+    size_pending: Option<(Size, Instant)>,
     /// 自适应分辨率：已经在用的尺寸（`None`：照默认的 1080p 建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    size_applied: Option<(u32, u32)>,
+    size_applied: Option<Size>,
     /// 管理线程在运行
     running: bool,
     /// 进程要退出了：管理线程恢复原样之后结束
@@ -181,7 +181,7 @@ impl Wanted {
     /// 自适应分辨率该照谁的尺寸建：第一个还连着的控制端报上来的那个（先连的还没报、或者没报得出来时，
     /// 看下一个）。`None`：谁都没报过，照默认的 1920×1080 建
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn size_target(&self) -> Option<(u32, u32)> {
+    fn size_target(&self) -> Option<Size> {
         self.order
             .iter()
             .filter(|id| self.adaptive.contains(id))
@@ -208,6 +208,14 @@ static HUB: LazyLock<Hub> = LazyLock::new(|| Hub {
 fn allowed() -> bool {
     crate::config::settings().privacy_mode
 }
+
+/// 一块补屏的尺寸：像素宽、像素高、控制端本机屏幕的缩放比例（百分之一，见 [`Lease::want_size`]）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+type Size = (u32, u32, u16);
+
+/// 缩放比例按百分之一记：1 倍屏报 [`SCALE_ONE`]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SCALE_ONE: u16 = 100;
 
 /// 控制端报来的视口尺寸收成能建的桌面尺寸：等比缩到长边不超过 [`SIZE_MAX`]、短边不小于 [`SIZE_MIN_SHORT`]，
 /// 都是偶数（帧缓冲按像素算，奇数的模式系统不一定给）
@@ -236,7 +244,7 @@ fn fitted(w: u32, h: u32) -> Option<(u32, u32)> {
 /// 控制端报的尺寸要稳定 [`SIZE_SETTLE`] 才算数：拖动窗口时尺寸一直在变，等它停下来再重建。
 /// 第一个连上来的控制端断开之后，尺寸自然轮到还在的下一个（[`Wanted::size_target`]）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn wanted_size(now: Instant) -> Option<(u32, u32)> {
+pub(super) fn wanted_size(now: Instant) -> Option<Size> {
     let mut w = HUB.wants.lock().unwrap();
     let target = w.size_target();
     // 已经是在用的那个（或者一直没人报得出）：不用等
@@ -251,6 +259,7 @@ pub(super) fn wanted_size(now: Instant) -> Option<(u32, u32)> {
                 tracing::info!(
                     w = t.0,
                     h = t.1,
+                    scale = t.2,
                     "the desktop follows the first controller's size"
                 );
                 w.size_applied = target;
@@ -394,7 +403,7 @@ impl Lease {
     /// 第一个还连着的控制端的尺寸就是补屏那块虚拟显示器的大小（见 [`wanted_size`]）。报 0 表示报不出可靠的尺寸，
     /// 当作没报
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn want_size(&self, width: u32, height: u32) {
+    pub fn want_size(&self, width: u32, height: u32, scale: Option<u16>) {
         let mut w = HUB.wants.lock().unwrap();
         // 已经走了的会话：不算数（尺寸自然的轮到下一个）
         if !w.sessions.contains(&self.session_id) {
@@ -402,13 +411,15 @@ impl Lease {
         }
         match fitted(width, height) {
             Some(size) => {
+                let scale = scale.filter(|s| *s >= 1).unwrap_or(SCALE_ONE);
                 tracing::info!(
                     session_id = self.session_id,
                     w = size.0,
                     h = size.1,
+                    scale,
                     "the controller reported its viewport size"
                 );
-                w.sizes.insert(self.session_id, size);
+                w.sizes.insert(self.session_id, (size.0, size.1, scale));
             }
             None => {
                 w.sizes.remove(&self.session_id);

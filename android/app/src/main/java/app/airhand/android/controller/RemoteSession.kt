@@ -31,6 +31,7 @@ import app.airhand.android.core.optStringOrNull
 import app.airhand.android.data.UnlockStore
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -228,7 +229,7 @@ class RemoteSession(
     private var sentViewport = false
     /** 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报 */
     @Volatile
-    private var lastViewport: Pair<Int, Int>? = null
+    private var lastViewport: Triple<Int, Int, Int>? = null
     /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
     private var settingsSentAt = 0L
 
@@ -700,10 +701,15 @@ class RemoteSession(
         val insets = usableInsets()
         val w = max(1, m.widthPixels - insets.first)
         val h = max(1, m.heightPixels - insets.second)
-        if (!force && lastViewport?.let { it.first == w && it.second == h } == true) return
-        lastViewport = w to h
-        Log.i(TAG, "reporting this screen's usable size ${w}x$h to the host (insets ${insets.first}x${insets.second})")
-        command { Commands.viewport(it, w, h) }
+        // 本机屏幕的缩放比例（百分之一）：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
+        val scale = (m.density * 100).roundToInt().coerceIn(1, 65535)
+        if (!force && lastViewport?.let { it.first == w && it.second == h && it.third == scale } == true) return
+        lastViewport = Triple(w, h, scale)
+        Log.i(
+            TAG,
+            "reporting this screen's usable size ${w}x$h @${scale}% to the host (insets ${insets.first}x${insets.second})"
+        )
+        command { Commands.viewport(it, w, h, scale) }
     }
 
     /**

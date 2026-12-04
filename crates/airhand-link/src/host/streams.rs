@@ -263,7 +263,7 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::Audio { enabled } => Request::Audio(enabled),
         ControllerMsg::Mic { enabled } => Request::Mic(enabled),
         ControllerMsg::Privacy { on } => Request::Privacy(on),
-        ControllerMsg::Viewport { w, h } => Request::Viewport { w, h },
+        ControllerMsg::Viewport { w, h, scale } => Request::Viewport { w, h, scale },
         ControllerMsg::Adaptive { on } => Request::Adaptive(on),
         ControllerMsg::Unlock { password, submit } => Request::Unlock(UnlockRequest {
             password,

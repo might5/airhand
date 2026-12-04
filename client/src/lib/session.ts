@@ -293,7 +293,7 @@ export class RemoteSession {
    */
   private sentView: StreamView[] | null = null;
   /** 最近一次告诉对方的窗口尺寸（见 pushViewport）：尺寸变了才重报，重连时清空 */
-  private sentViewport: { w: number; h: number } | null = null;
+  private sentViewport: { w: number; h: number; scale: number } | null = null;
 
   /** 正在等被控端换分辨率（提示界面用，见 showResizeHint） */
   resizing = false;
@@ -1589,7 +1589,7 @@ export class RemoteSession {
   }
 
   /** 画面区域的大小（设备像素）；还没挂到页面上、或者还没显示出来时为 null */
-  private measureViewport(): { w: number; h: number } | null {
+  private measureViewport(): { w: number; h: number; scale: number } | null {
     const host = this.hostEl;
     if (!host) return null;
     const r = host.getBoundingClientRect();
@@ -1599,6 +1599,7 @@ export class RemoteSession {
     return {
       w: Math.min(65535, Math.max(1, Math.floor(r.width * dpr))),
       h: Math.min(65535, Math.max(1, Math.floor(r.height * dpr))),
+      scale: Math.min(65535, Math.max(1, Math.round(dpr * 100))),
     };
   }
 
@@ -1606,7 +1607,7 @@ export class RemoteSession {
    * 控制端窗口的大小（设备像素）：取窗口内容区，不是画面区域——补屏按窗口建，画面缩放留给本机做。
    * 画面挂在子窗口里（多显示器分窗）时量那个窗口的；还没挂到页面上时为 null
    */
-  private measureWindow(): { w: number; h: number } | null {
+  private measureWindow(): { w: number; h: number; scale: number } | null {
     const host = this.hostEl;
     if (!host) return null;
     const win = host.ownerDocument?.defaultView ?? window;
@@ -1618,6 +1619,8 @@ export class RemoteSession {
     return {
       w: Math.min(65535, Math.max(1, Math.floor(w * dpr))),
       h: Math.min(65535, Math.max(1, Math.floor(h * dpr))),
+      // 缩放比例按百分之一报：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
+      scale: Math.min(65535, Math.max(1, Math.round(dpr * 100))),
     };
   }
 
@@ -1639,9 +1642,16 @@ export class RemoteSession {
     const size = this.measureWindow();
     if (!size) return;
     const last = this.sentViewport;
-    if (last && Math.abs(last.w - size.w) < VIEWPORT_STEP && Math.abs(last.h - size.h) < VIEWPORT_STEP) return;
+    // 缩放比例变了（窗口拖到另一块屏）也要重报：被控端按它挑 1 倍还是 HiDPI
+    if (
+      last &&
+      last.scale === size.scale &&
+      Math.abs(last.w - size.w) < VIEWPORT_STEP &&
+      Math.abs(last.h - size.h) < VIEWPORT_STEP
+    )
+      return;
     this.sentViewport = size;
-    this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h });
+    this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h, scale: size.scale });
     if (hint) this.showResizeHint();
   }
 

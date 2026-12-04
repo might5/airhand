@@ -157,10 +157,12 @@ pub enum Request {
     /// [`airhand_proto::session::UnlockFailure::Unsupported`]
     Unlock(UnlockRequest),
     /// 控制端的视口尺寸（像素，见 `airhand_proto::session` 的 [`ControllerMsg::Viewport`]）：被控端开着自适应
-    /// 分辨率时，第一个连上来的控制端决定补屏那块虚拟显示器的大小。0 表示这一端报不出可靠尺寸
+    /// 分辨率时，第一个连上来的控制端决定补屏那块虚拟显示器的大小。0 表示这一端报不出可靠尺寸。
+    /// `scale`：控制端本机屏幕的缩放比例（百分之一），决定补屏建成 1 倍还是 HiDPI
     Viewport {
         w: u16,
         h: u16,
+        scale: Option<u16>,
     },
     /// 打开 / 关掉自适应分辨率（见 `airhand_proto::session` 的 [`ControllerMsg::Adaptive`]）
     Adaptive(bool),

@@ -91,10 +91,12 @@ enum Commands {
     static func privacy(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("privacy", sid); c["on"] = on; return c }
     /// 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
     /// （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
-    static func viewport(_ sid: UInt32, _ w: Int, _ h: Int) -> JSON {
+    /// `scale`：本机屏幕的缩放比例（百分之一，`nativeScale` × 100）：被控端按它挑补屏那块虚拟显示器的档位
+    static func viewport(_ sid: UInt32, _ w: Int, _ h: Int, _ scale: Int) -> JSON {
         var c = cmd("viewport", sid)
         c["w"] = w
         c["h"] = h
+        c["scale"] = scale
         return c
     }
     /// 打开 / 关掉对方的自适应分辨率（`airhand_proto::session` 的 `ControllerMsg::Adaptive`）：开着时本机报的
