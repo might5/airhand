@@ -1401,7 +1401,7 @@ kbd {
   font-weight: 650;
   text-align: center;
   outline: none;
-  caret-color: #12d3ee;
+  caret-color: var(--text);
   font-variant-numeric: tabular-nums;
   transition:
     border-color 0.15s,
@@ -1414,18 +1414,14 @@ kbd {
 .code-box.gap {
   margin-left: 12px;
 }
-/* 焦点格：只留品牌三色渐变描边（#7B5CFF → #4C7DFF → #12D3EE）+ 同色柔光，格子里不铺任何填充。
- * 渐变 border-box 层会整块铺满，所以必须用一层不透明的中层把它压住，只让最外那 1px 露出来；
- * 中层取 --well-solid（= --well 叠在 .nt-card 的 --surface 上的实际颜色），也就是没聚焦时的格子底色，
- * 换卡片底色时这一层跟着改。以前这层是半透明白，渐变漏满整格，看起来就是一格蓝色填充。 */
+/* 焦点格：按主流远程桌面软件（ToDesk / AnyDesk / Zoom 那一类）的常规做法，只把描边提亮一档、
+ * 外面留一圈很淡的中性光环，不铺色、不发光。以前这里是紫→蓝→青的三色渐变描边加同色柔光，
+ * 一格格亮起来太抢眼，像贴了张儿童向的皮肤。 */
 .code-box:focus {
-  border-color: transparent;
-  background:
-    linear-gradient(var(--well-solid), var(--well-solid)) padding-box,
-    linear-gradient(135deg, #7b5cff, #4c7dff 52%, #12d3ee) border-box;
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.045);
   box-shadow:
-    0 0 0 3px rgba(108, 125, 255, 0.16),
-    0 0 18px rgba(76, 125, 255, 0.22),
+    0 0 0 3px rgba(255, 255, 255, 0.07),
     inset 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 .code-box.filled {
@@ -1456,11 +1452,9 @@ kbd {
   font-variant-numeric: tabular-nums;
 }
 .pairing-input:focus {
-  border-color: transparent;
-  background:
-    linear-gradient(rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.045)) padding-box,
-    linear-gradient(135deg, #7b5cff, #4c7dff 52%, #12d3ee) border-box;
-  box-shadow: 0 0 0 3px rgba(108, 125, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.07);
 }
 .pairing-input.invalid:not(:focus) {
   border-color: rgba(255, 93, 108, 0.45);
@@ -2098,6 +2092,22 @@ kbd {
 .tb-dot.warn {
   background: var(--ok);
 }
+/* 声音按钮上的小麦克风角标：麦克风开着才有，亮着=声音真的发出去了 */
+.tb-mic {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.tb-mic.live {
+  background: var(--good);
+}
+.tb-mic.warn {
+  background: var(--ok);
+}
 
 .stage {
   flex: 1;
@@ -2272,6 +2282,26 @@ kbd {
   pointer-events: none;
   z-index: 2;
 }
+/* 正在调整远端分辨率：画面正中偏上的小卡片，不挡操作 */
+.resize-hint {
+  position: absolute;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: var(--pop);
+  border: 1px solid var(--edge-2);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+  font-size: 13px;
+  z-index: 4;
+  pointer-events: none;
+  max-width: min(80%, 420px);
+}
+
 .drop-hint {
   position: absolute;
   left: 50%;
@@ -2620,6 +2650,28 @@ kbd {
 }
 .qp-grid .switch {
   justify-self: end;
+}
+/* 画质面板：手动模式下的「适配当前窗口」——一行里靠右，和右边的分段控件同宽感 */
+.qp-fit-btn {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--edge-2);
+  background: var(--glass-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qp-fit-btn:hover:not(:disabled) {
+  background: var(--hover-2);
+}
+.qp-fit-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .qp-bitrate {
   display: flex;

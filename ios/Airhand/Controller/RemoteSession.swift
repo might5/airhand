@@ -575,19 +575,39 @@ final class RemoteSession {
         }
     }
 
-    /// 把本机屏幕的物理像素尺寸报给被控端（横着报：对方是电脑，桌面本来就是横的）
+    /// 把本机**可用画面的**物理像素尺寸报给被控端（横着报：对方是电脑，桌面本来就是横的）
+    ///
+    /// 报的是「扣掉安全区之后」的尺寸，不是整屏 bounds：
+    /// 远程画面是整屏铺满的，灵动岛 / 刘海压在顶部中间、底部 Home 指示条压在最下面、
+    /// 屏角还有一段圆角（R 角）。按整屏尺寸建虚拟屏，桌面的最上沿与最下沿正好落在这几处，
+    /// 被挖掉的地方内容就永远看不到（顶部菜单栏、底部边缘）。
+    /// 所以先用 `safeAreaInsets` 把顶 / 底（竖屏时是上下、横屏时是左右）各让出一条，
+    /// 再按可用矩形报宽高——被控端建出来的桌面宽高比就等于真正能看见的那块画面。
+    /// R 角本身不进安全区，但让出的这一条（59pt 量级）远大于圆角半径，四个角也就跟着躲开了。
     private func reportViewport() {
         main {
             let screen = UIScreen.main
-            let px = CGSize(
-                width: screen.bounds.width * screen.nativeScale,
-                height: screen.bounds.height * screen.nativeScale
+            let insets = Self.screenInsets()
+            let usable = CGSize(
+                width: max(1, screen.bounds.width - insets.left - insets.right),
+                height: max(1, screen.bounds.height - insets.top - insets.bottom)
             )
+            let px = CGSize(width: usable.width * screen.nativeScale, height: usable.height * screen.nativeScale)
             let w = Int(max(px.width, px.height).rounded())
             let h = Int(min(px.width, px.height).rounded())
-            Log.info("reporting this screen's size \(w)x\(h) to the host")
+            Log.info("reporting this screen's usable size \(w)x\(h) to the host (insets \(insets))")
             self.command { Commands.viewport($0, w, h) }
         }
+    }
+
+    /// 当前窗口的安全区（灵动岛 / 刘海、Home 指示条、横屏时的两侧）
+    ///
+    /// 按当前界面方向取：竖屏时安全区在上下，横屏时在左右，`UIScreen.bounds` 本身已是旋转后的，
+    /// 两边的 insets 跟着窗口走，所以直接读窗口即可，不需要自己换算方向。
+    private static func screenInsets() -> UIEdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        return window?.safeAreaInsets ?? .zero
     }
 
     /// 把"自适应分辨率"开关的状态发给被控端（见 `AppSettings.adaptiveRes`、`Commands.adaptive`）：它按本机报的

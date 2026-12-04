@@ -108,7 +108,7 @@ struct SessionBanner: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 // 会话页提示也是一块玻璃：走共享玻璃，和状态条 / 面板同一套系统渲染
-                .background { OrbGlassSurface(shape: Capsule()) }
+                .orbGlass(Capsule())
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: t.id) {
                     try? await Task.sleep(for: .seconds(t.action == nil ? 2.4 : 6))
@@ -125,7 +125,7 @@ struct SessionBanner: View {
                         Image(systemName: "xmark").font(.caption2).foregroundStyle(Theme.faint)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .background { OrbGlassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+                    .orbGlass(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
@@ -182,7 +182,7 @@ struct KeyBar: View {
                 .accessibilityLabel(L.t("hide_keyboard"))
             }
             .frame(height: 50)
-            .background { OrbGlassSurface(shape: Rectangle()) }
+            .orbGlass(Rectangle())
         }
         .preferredColorScheme(.dark)
     }

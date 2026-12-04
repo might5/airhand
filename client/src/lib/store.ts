@@ -84,7 +84,15 @@ interface State {
    * 由控制端打开 / 关掉，记在本机，所有会话通用，默认打开
    */
   adaptiveRes: boolean;
+  /**
+   * 自适应分辨率的"怎么更新"：自动（窗口变了就报）/ 手动（点一下「适配当前窗口」才报）。
+   * 两种模式下被控端的自适应都是开着的，区别只在什么时候把窗口尺寸报给它，见 `RemoteSession.pushViewport`
+   */
+  adaptiveMode: AdaptiveMode;
 }
+
+/** 自适应分辨率的更新方式：自动跟窗口走 / 手动按按钮 */
+export type AdaptiveMode = "auto" | "manual";
 
 const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
@@ -94,6 +102,7 @@ const TOUCH_MODE_KEY = "airhand.touchMode";
 const AV_SYNC_KEY = "airhand.avSync";
 const AV_BUFFER_KEY = "airhand.avBuffer";
 const ADAPTIVE_RES_KEY = "airhand.adaptiveRes";
+const ADAPTIVE_MODE_KEY = "airhand.adaptiveMode";
 
 /** 上次选的界面密度（读不到就是完整界面） */
 export function loadChrome(): Chrome {
@@ -139,6 +148,20 @@ export function loadAdaptiveRes(): boolean {
     return globalThis.localStorage?.getItem(ADAPTIVE_RES_KEY) !== "0";
   } catch {
     return true;
+  }
+}
+
+/**
+ * 自适应分辨率的更新方式：读不到时按老设置来——以前那个开关关着的用户，给他"手动"
+ * （他本来就是不想让窗口一动远端就跟着变），其余人默认自动
+ */
+export function loadAdaptiveMode(): AdaptiveMode {
+  try {
+    const v = globalThis.localStorage?.getItem(ADAPTIVE_MODE_KEY);
+    if (v === "auto" || v === "manual") return v;
+    return loadAdaptiveRes() ? "auto" : "manual";
+  } catch {
+    return "auto";
   }
 }
 
@@ -206,6 +229,7 @@ let state: State = {
   chrome: loadChrome(),
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
+  adaptiveMode: loadAdaptiveMode(),
   touchMode: loadTouchMode(),
   localCursor: loadLocalCursor(),
 };
@@ -273,6 +297,15 @@ export const store = {
     set({ chrome });
   },
   /** 自适应分辨率：记下来，所有会话马上把开关状态发给被控端 */
+  setAdaptiveMode: (adaptiveMode: AdaptiveMode) => {
+    if (adaptiveMode === state.adaptiveMode) return;
+    saveLocal(ADAPTIVE_MODE_KEY, adaptiveMode);
+    // 两种模式下被控端都要开着自适应（它得按我们报的尺寸建虚拟屏），所以开关跟着置上
+    saveLocal(ADAPTIVE_RES_KEY, "1");
+    set({ adaptiveMode, adaptiveRes: true });
+    // 切到自动：马上按当前窗口报一次，被控端立刻对齐；切到手动：不动，等用户点按钮
+    if (adaptiveMode === "auto") for (const s of state.sessions) s.applyAdaptiveMode();
+  },
   setAdaptiveRes: (adaptiveRes: boolean) => {
     if (adaptiveRes === state.adaptiveRes) return;
     saveLocal(ADAPTIVE_RES_KEY, adaptiveRes ? "1" : "0");

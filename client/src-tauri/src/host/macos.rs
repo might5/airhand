@@ -26,6 +26,12 @@ unsafe extern "C" {
     fn CGPreflightPostEventAccess() -> bool;
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    /// 现在有没有程序开着 Secure Input（锁屏密码框、终端里的密码提示都会打开它）
+    fn IsSecureEventInputEnabled() -> u8;
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> u8;
@@ -319,6 +325,18 @@ pub fn screen_locked() -> Option<bool> {
     let session: CFRetained<CFDictionary<CFString, CFType>> =
         unsafe { CFRetained::cast_unchecked(session) };
     Some(is_locked(&session))
+}
+
+/// 锁屏界面的密码框出现了没有（远程解锁要等它出现再投密码，见 `host::unlock`）
+///
+/// 密码框拿到焦点时系统会打开 Secure Input（`IsSecureEventInputEnabled` 从 0 变成 1），
+/// 这是锁屏界面唯一能观察到"框已经在那儿、焦点已经在里面"的信号：屏幕刚被唤醒、界面还在画的时候它是关的，
+/// 这时候投进去的键击会落到空处，控制端看到的就是"投了密码却没解开"。
+///
+/// 注意 Secure Input 也可能被别的程序（终端之类）打开，但这只影响解锁的判断时机——
+/// 最坏情况是等满 `FIELD_WAIT` 直接投一次，和改之前的做法一样。
+pub fn password_field_ready() -> bool {
+    unsafe { IsSecureEventInputEnabled() != 0 }
 }
 
 /// 会话信息里说屏幕锁着（没有这一项、不是布尔值都算没锁）

@@ -157,6 +157,8 @@
     <string name="cat_mouse_touch">Mouse &amp; touch</string>
     <string name="cat_keyboard">Keyboard &amp; input</string>
     <string name="cat_on_screen_keys">On-screen keys</string>
+    <string name="cat_toolbar">Remote control bar</string>
+    <string name="toolbar_hint">Turn buttons off to hide them in the remote menu; turn them back on here anytime</string>
     <string name="cat_network_device">Network &amp; device</string>
     <string name="cat_about_data">About &amp; data</string>
     <string name="on_screen_keys_game_note">Game keys for computers are in the session menu → On-screen keys, remembered for each computer</string>

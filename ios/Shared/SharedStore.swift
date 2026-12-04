@@ -92,6 +92,8 @@ struct AppSettings: Codable, Equatable {
     var localCursor: Bool = true
     /// 自适应分辨率（控制端的开关）：对方是电脑时，补屏用的虚拟显示器按本机屏幕的大小建。默认打开
     var adaptiveRes: Bool = true
+    /// 远程控制栏里被收起的低频按钮（见 `OrbToolbar.optionalChips`）：空数组 = 全部显示
+    var hiddenChips: [String] = []
     var tipsShown: Bool = false
 
     init() {}
@@ -114,7 +116,18 @@ struct AppSettings: Codable, Equatable {
         avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
+        hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
+    }
+
+    /// 这个控制栏按钮现在显不显示（设置页里一个个开 / 关，见 `OrbToolbar.optionalChips`）
+    func chipShown(_ id: String) -> Bool { !hiddenChips.contains(id) }
+
+    /// 开 / 关一个控制栏按钮
+    mutating func setChip(_ id: String, shown: Bool) {
+        var set = Set(hiddenChips)
+        if shown { set.remove(id) } else { set.insert(id) }
+        hiddenChips = Array(set).sorted()
     }
 
     static func load() -> AppSettings { SharedStore.read(SharedStore.settingsFile, as: AppSettings.self) ?? AppSettings() }

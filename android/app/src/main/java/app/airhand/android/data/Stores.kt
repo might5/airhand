@@ -126,6 +126,11 @@ data class Settings(
     /** 已经看过的手势说明（trackpad / touch / tv） */
     val tipsSeen: Set<String> = emptySet(),
     /**
+     * 远程菜单里被收起的低频按钮（见 [app.airhand.android.ui.session.PhoneSession.ToolbarChip]）：
+     * 空集合 = 全部显示。设置 → 远程控制栏里一个个开 / 关
+     */
+    val hiddenChips: Set<String> = emptySet(),
+    /**
      * 本机的端到端加密身份：64 位十六进制的私钥（X25519，见 Rust 的 `airhand_link::secure::Identity`）。
      * 做被控端和做控制端用同一个；配对过的电脑靠它认出本机。空字符串表示还没有（见 [SettingsStore.identity]）
      */
@@ -164,6 +169,7 @@ data class Settings(
         .put("touchScrollSpeed", touchScrollSpeed)
         .put("touchScrollFling", touchScrollFling)
         .put("tipsSeen", JSONArray(tipsSeen.toList()))
+        .put("hiddenChips", JSONArray(hiddenChips.toList()))
         .put("identity", identity)
 
     companion object {
@@ -179,6 +185,7 @@ data class Settings(
         fun parse(o: JSONObject): Settings {
             val d = Settings()
             val tips = o.optJSONArray("tipsSeen")
+            val chips = o.optJSONArray("hiddenChips")
             return Settings(
                 server = o.optString("server", d.server).ifBlank { d.server },
                 fingerprint = o.optString("fingerprint", d.fingerprint),
@@ -206,6 +213,7 @@ data class Settings(
                 touchScrollSpeed = o.optInt("touchScrollSpeed", d.touchScrollSpeed).takeIf { it in TOUCH_SCROLL_MIN..TOUCH_SCROLL_MAX } ?: d.touchScrollSpeed,
                 touchScrollFling = o.optBoolean("touchScrollFling", d.touchScrollFling),
                 tipsSeen = if (tips == null) emptySet() else (0 until tips.length()).map { tips.getString(it) }.toSet(),
+                hiddenChips = chips?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.hiddenChips,
                 identity = o.optString("identity", ""),
             )
         }

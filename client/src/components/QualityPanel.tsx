@@ -6,7 +6,7 @@ import { ENHANCE_LEVELS } from "../lib/enhance";
 import { CODEC_LABEL, PRESETS, codecHint, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
-import { IconInfo } from "./Icons";
+import { IconFit, IconInfo } from "./Icons";
 import { Popover } from "./Popover";
 
 /** 没有 label 的是"原始分辨率"（文字随界面语言） */
@@ -56,7 +56,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const timer = useRef<number | undefined>(undefined);
   const adaptiveId = useId();
   const adaptiveResId = useId();
-  const adaptiveRes = useStore((st) => st.adaptiveRes);
+  const adaptiveMode = useStore((st) => st.adaptiveMode);
   const cur = s.settings;
   const preset = matchPreset(cur);
 
@@ -105,15 +105,41 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
             ))}
           </div>
 
-          {/* 控制端的开关（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建 */}
+          {/* 控制端的选择（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建。
+              自动：窗口一变就重排；手动：点右边这个按钮才重排 */}
           <Label text={t("quality.adaptiveRes")} hint={t("quality.adaptiveResHint")} htmlFor={adaptiveResId} />
-          <input
-            id={adaptiveResId}
-            type="checkbox"
-            className="switch"
-            checked={adaptiveRes}
-            onChange={(e) => store.setAdaptiveRes(e.target.checked)}
-          />
+          <div className="segmented" id={adaptiveResId} role="group" aria-label={t("quality.adaptiveRes")}>
+            <button
+              className={adaptiveMode === "auto" ? "active" : ""}
+              title={t("quality.adaptiveResHint")}
+              onClick={() => store.setAdaptiveMode("auto")}
+            >
+              {t("quality.adaptiveAuto")}
+            </button>
+            <button
+              className={adaptiveMode === "manual" ? "active" : ""}
+              title={t("quality.adaptiveResHint")}
+              onClick={() => store.setAdaptiveMode("manual")}
+            >
+              {t("quality.adaptiveManual")}
+            </button>
+          </div>
+
+          {/* 手动模式专用的那一行：点一下才按当前窗口重排对方的虚拟屏 */}
+          {adaptiveMode === "manual" && (
+            <>
+              <span />
+              <button
+                className="qp-fit-btn"
+                title={t("quality.fitWindowHint")}
+                disabled={s.state !== "live" || s.resizing}
+                onClick={() => s.fitWindow()}
+              >
+                <IconFit size={14} />
+                {s.resizing ? t("quality.fitWindowSending") : t("quality.fitWindow")}
+              </button>
+            </>
+          )}
 
           <Label text={t("quality.bitrate")} hint={`0.5 ~ 100 Mbps · ${t("quality.idleHint")}`} />
           <div className="qp-bitrate">

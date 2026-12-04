@@ -99,6 +99,8 @@ const MADE_CURSORS = 4;
 const VIEW_LIMIT_DELAY_MS = 400;
 /** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
 const VIEWPORT_STEP = 8;
+/** "正在调整远端分辨率"的提示最多挂多久（被控端换完会提前收，见 endResizeHint） */
+const RESIZE_HINT_TIMEOUT = 4000;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -292,6 +294,10 @@ export class RemoteSession {
   private sentView: StreamView[] | null = null;
   /** 最近一次告诉对方的窗口尺寸（见 pushViewport）：尺寸变了才重报，重连时清空 */
   private sentViewport: { w: number; h: number } | null = null;
+
+  /** 正在等被控端换分辨率（提示界面用，见 showResizeHint） */
+  resizing = false;
+  private resizeHintTimer: number | undefined;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
   private viewAt = -Infinity;
@@ -729,6 +735,8 @@ export class RemoteSession {
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
         this.encoder = { codec: ev.codec, name: ev.name, hardware: ev.hardware, width: ev.width, height: ev.height };
+        // 新尺寸已经用上了：收掉"正在调整分辨率"的提示
+        this.endResizeHint();
         // 被控端报上来的格式和这里请求的不一样：它那台机器出不了请求的格式（回退到别的了，
         // 见被控端 host/pipeline.rs 的 degrade_codec）。跟着改成实际在用的，
         // 否则每次改画质都会重新请求一遍它出不了的格式、白黑一次
@@ -1106,7 +1114,7 @@ export class RemoteSession {
     const size = this.measureViewport();
     if (size) this.viewport = size;
     // 窗口尺寸变了就重报（见 pushViewport）；连上那会儿画面还没摆出来、量不到的，摆出来时在这里补
-    this.pushViewport();
+    this.pushViewport(true, false);
     // 画面的显示区域（设备像素；原始大小显示时不按窗口缩放）
     const area = this.nativeScale ? null : this.viewport;
     const enhance = this.enhanceLevel;
@@ -1549,10 +1557,35 @@ export class RemoteSession {
   /**
    * 把"自适应分辨率"开关的状态发给被控端（见 store 的 adaptiveRes）：它按这里窗口的大小建补屏用的虚拟显示器。
    * 连上、开关变了时发；重复发没有副作用
+   *
+   * 自动 / 手动两种模式下这里都是开着的——被控端得先答应"按控制端的尺寸建屏"，手动模式才谈得上
+   * "点一下才更新"（见 `store` 的 `adaptiveMode`）
    */
   pushAdaptive() {
     if (this.sid === null) return;
     this.command({ cmd: "adaptive", sid: this.sid, on: store.get().adaptiveRes });
+  }
+
+  /**
+   * 更新方式变了（自动 ↔ 手动，见 `store.setAdaptiveMode`）：
+   * 切到自动就马上按当前窗口报一次，被控端立刻对齐；切到手动什么都不做，等用户点「适配当前窗口」
+   */
+  applyAdaptiveMode() {
+    if (store.get().adaptiveMode !== "auto") return;
+    this.pushAdaptive();
+    this.sentViewport = null;
+    this.pushViewport();
+  }
+
+  /**
+   * 手动更新远端分辨率（画质面板里「适配当前窗口」点一下就走这里）：
+   * 不管跟上次报的尺寸是不是一样，都重新报一遍，让被控端按现在的窗口重排虚拟屏
+   */
+  fitWindow() {
+    if (this.sid === null) return;
+    this.pushAdaptive();
+    this.sentViewport = null;
+    this.pushViewport(true);
   }
 
   /** 画面区域的大小（设备像素）；还没挂到页面上、或者还没显示出来时为 null */
@@ -1590,25 +1623,52 @@ export class RemoteSession {
 
   /**
    * 把窗口的大小告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
-   * 跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP` 设备像素的不报，
-   * 免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换。重连时清掉记下的大小（见 hello）
+   *
+   * * 自动模式：跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP`
+   *   设备像素的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
+   * * 手动模式：窗口怎么动都不报，只在用户点「适配当前窗口」时（`force`）报一次。
+   *
+   * 报出去之后挂上"正在调整"的提示（见 `resizing`），等被控端把新尺寸用上再收掉。
+   * 重连时清掉记下的大小（见 hello）
    */
-  private pushViewport() {
+  private pushViewport(force = false, hint = true) {
     if (this.sid === null) return;
+    const manual = store.get().adaptiveMode === "manual";
+    // 挂载时的补报和连上之后的第一次同步要照发（不然手动模式下对方不知道我们的窗口多大），只是不出提示
+    if (manual && !force) return;
     const size = this.measureWindow();
     if (!size) return;
     const last = this.sentViewport;
     if (last && Math.abs(last.w - size.w) < VIEWPORT_STEP && Math.abs(last.h - size.h) < VIEWPORT_STEP) return;
     this.sentViewport = size;
     this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h });
+    if (hint) this.showResizeHint();
+  }
+
+  /**
+   * "正在调整远端分辨率"的提示：手动点按钮、或者自动模式下窗口尺寸变了报了新尺寸时挂上，
+   * 被控端换好（它会在 `encoder` 事件里给出新的画面尺寸）或者 4 秒还没换好就收掉
+   */
+  private showResizeHint() {
+    this.resizing = true;
+    clearTimeout(this.resizeHintTimer);
+    this.resizeHintTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_HINT_TIMEOUT);
+    this.emit();
+  }
+
+  private endResizeHint() {
+    clearTimeout(this.resizeHintTimer);
+    if (!this.resizing) return;
+    this.resizing = false;
+    this.emit();
   }
 
   private pushSettings() {
     if (this.sid === null) return;
     // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次
     this.pushAdaptive();
-    // 画面区域跟着报一次（连上那会儿画面还没摆出来、量不到尺寸的话，等摆出来再补，见 layoutMain）
-    this.pushViewport();
+    // 窗口尺寸跟着报一次（连上那会儿画面还没摆出来、量不到尺寸的话，等摆出来再补，见 layoutMain）
+    this.pushViewport(true, false);
     // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
     // 别把刚换的格式又按旧报告改回去
     this.codecAskedAt = performance.now();

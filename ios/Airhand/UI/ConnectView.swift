@@ -12,10 +12,11 @@ struct ConnectView: View {
 
     var body: some View {
         NavigationStack {
-            // 首页三块玻璃（右上状态药丸、控制码卡里的粘贴胶囊、底部 dock）放进同一个
-            // `GlassEffectContainer`：Liquid Glass 规范要求同屏相邻玻璃统一容器采样，
-            // 由系统合并成一批合成，而不是每块各自对背景采样一遍（也省掉多份常驻离屏缓冲）。
-            GlassGroup(spacing: 20) {
+            // 首页三块玻璃（右上状态药丸、控制码卡里的粘贴胶囊、底部 dock）各自是内容自带的一层玻璃
+            // （`.orbGlass`）。**不要**把整页内容（ScrollView / 卡片 / 文字）塞进 `GlassEffectContainer`：
+            // 容器是给同屏相邻、需要合并采样或互相 morph 的那几块玻璃用的，把正文一起塞进去，
+            // 系统会把正文当成玻璃的采样内容合成进去，正文就沉到玻璃底下了。
+            Group {
                 ScrollView {
                     // 区块间距 20 → 28、卡片内 padding 与行距同步放大：首页原来上下挤在一起，
                     // 卡片之间几乎贴边；这里统一放宽一档，不是只动一两处
@@ -218,7 +219,7 @@ struct ConnectView: View {
         // 严格按苹果 Dock 的标准：整块是**不染色的**系统 `Glass.regular`，边缘折光由系统给，
         // 不再手写描边、不垫衬底。整颗药丸都可点（PasteButton 铺满），所以带 `interactive()`，
         // 按压时由系统出高光与形变，和 Dock 里按图标同一套反馈。
-        .background { OrbGlassSurface(shape: Capsule(), interactive: true) }
+        .orbGlass(Capsule(), interactive: true)
         .overlay {
             PasteButton(payloadType: String.self) { strings in
                 guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
@@ -302,11 +303,8 @@ struct ConnectView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background {
-            // 严格按苹果 Dock 的标准：不染色的系统 `Glass.regular`，边缘折光与高光全由系统给，
-            // 不手写描边、不垫任何衬底（Dock 就是一块纯系统玻璃承载内容）。
-            OrbGlassSurface(shape: Capsule())
-        }
+        // 严格按苹果 Dock 的标准：不染色的系统 `Glass.regular`，玻璃由系统画在内容**下面**
+        .orbGlass(Capsule())
         .padding(.bottom, 4)
         .allowsHitTesting(false)     // 纯装饰：不拦滚动和点击
         .accessibilityHidden(true)
@@ -358,28 +356,29 @@ struct CodeBoxes: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Home.well)
-                    // 焦点格只在描边上做文章：2pt 品牌渐变描边 + 外发光，格子里不铺填充。
-                    // 以前这里叠过一层 Home.focusWell，整格发蓝，看着像被选中高亮的按钮，去掉。
+                    // 焦点格只在描边上做文章：2pt 中性亮描边，格子里不铺填充。
+                    // 以前这里叠过一层 Home.focusWell，整格发蓝、加上三色品牌渐变描边和三色光标，
+                    // 看着像被选中高亮的按钮，颜色太艳；现在跟系统常规做法一致：只把描边提亮到近白。
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(boxLine(active: active), lineWidth: active || error ? 2 : 1)
                     Text(ch).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Home.text)
                     if active && ch.isEmpty {
-                        // 光标也用同一道渐变，聚焦的这一格从框到光标是一整套颜色
-                        RoundedRectangle(cornerRadius: 1).fill(Home.focusLine).frame(width: 2, height: 24)
+                            RoundedRectangle(cornerRadius: 1).fill(Home.text.opacity(0.9)).frame(width: 2, height: 24)
                             .modifier(Blink())
                     }
                 }
                 .frame(height: 58)
-                .shadow(color: active ? Home.focusGlow.opacity(0.45) : .clear, radius: 10)
+                // 焦点格只留一点点中性外发光，不再是三色品牌光
+                .shadow(color: active ? Color.white.opacity(0.10) : .clear, radius: 8)
                 if i == 2 { Spacer().frame(width: 6) }
             }
         }
     }
 
-    /// 描边：出错优先红，其次是焦点格的品牌渐变，其余保持中性描边
+    /// 描边：出错优先红，其次是焦点格的中性亮描边，其余保持中性描边
     private func boxLine(active: Bool) -> AnyShapeStyle {
         if error { return AnyShapeStyle(Home.bad.opacity(0.8)) }
-        if active { return AnyShapeStyle(Home.focusLine) }
+        if active { return AnyShapeStyle(Home.text.opacity(0.85)) }
         return AnyShapeStyle(Home.edge)
     }
 }
@@ -444,7 +443,7 @@ struct ServerPill: View {
         .frame(height: 44)
         // Dock 标准：整颗药丸一块不染色的系统玻璃，齿轮是**玻璃上的内容**，
         // 不叠第二块玻璃（玻璃套玻璃属违规），按压反馈走内容自身的缩放，和 Dock 图标一致。
-        .background { OrbGlassSurface(shape: Capsule()) }
+        .orbGlass(Capsule())
     }
 }
 

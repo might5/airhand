@@ -112,13 +112,12 @@ struct OrbToolbar: View {
         max(200, geo.size.height - anchor.top - margin - infoHeight - (expanded ? buttonsHeight : 0) - gap * 2 - 16)
     }
 
-    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一套系统玻璃。
-    /// 一律**不染色**：明暗只由系统 Liquid Glass 根据下方画面决定，不给玻璃刷深色补亮。
+    /// 玻璃底：一律**不染色**，明暗只由系统 Liquid Glass 根据下方画面决定。
     /// `id` 是容器内的玻璃标识——状态条与面板在同一个 `GlassGroup` 里，展开时由系统把
     /// 状态条 morp 成面板（`glassEffectID` + 共享 `Namespace`），不自己写 scale / opacity 过渡。
-    private func card<S: InsettableShape>(_ shape: S, id: String) -> some View {
-        OrbGlassSurface(shape: shape, glassID: id, namespace: glassNS)
-    }
+    ///
+    /// **玻璃贴在内容视图自身上**（`.orbGlassMorph`），不是塞进 `.background` 当兄弟层：
+    /// 后者在 iOS 26 会被合成到内容之上，整条状态条的文字与图标都会被压进玻璃里看不见。
 
     // ── 状态条 ──
 
@@ -185,7 +184,7 @@ struct OrbToolbar: View {
         }
         // 一行时圆角 = 高度一半（胶囊）；两行时收成圆角矩形，还是同一块玻璃
         .frame(width: width)
-        .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous), id: "bar") }
+        .orbGlassMorph(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous), id: "bar", namespace: glassNS)
     }
 
     /// 状态条上显示的名字：没有主机名就退回控制码
@@ -266,7 +265,7 @@ struct OrbToolbar: View {
         chip(session.audioOn ? "speaker.wave.2.fill" : "speaker.slash", L.t("menu_sound"), on: page == .audio) {
             select(.audio)
         }
-        chip("sparkles.tv", L.t("menu_quality"), on: page == .quality) { select(.quality) }
+        chip("slider.horizontal.3", L.t("menu_quality"), on: page == .quality) { select(.quality) }
         if !session.viewOnly {
             chip("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
         }
@@ -285,6 +284,8 @@ struct OrbToolbar: View {
             }
         }
         moreButtons
+        // 控制栏设置：低频按钮收进这里，一个个开 / 关
+        chip("gearshape", L.t("menu_toolbar"), on: page == .settings) { select(.settings) }
         // 断开用的是「离开这台机器」（矩形+向右箭头），和网页端电源菜单里的 IconLogout 同一语义；
         // 电源符号会被当成「关掉这台机器」
         chip("rectangle.portrait.and.arrow.right", L.t("disconnect"), danger: true) { actions.disconnect() }
@@ -357,7 +358,7 @@ struct OrbToolbar: View {
         // 高度只由内容决定，这里**不能再挂 `.frame(maxHeight:)`**：弹性 frame 会把自身高度
         // 撑到提议给它的大小（横屏时父级 HStack 提议的就是整屏高度），于是卡片高度 = 可用高度、
         // 内容被顶到上部、底下留一大片空白。预算封顶只放在 `OrbFitScroll` 里做（内容真超高才封顶滚动）。
-        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "panel") }
+        .orbGlassMorph(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "panel", namespace: glassNS)
     }
 
     private func title(_ p: OrbPage) -> String {
@@ -368,6 +369,7 @@ struct OrbToolbar: View {
         case .clipboard: return L.t("menu_clipboard")
         case .displays: return L.t("menu_displays")
         case .privacy: return L.t("privacy_toggle")
+        case .settings: return L.t("menu_toolbar")
         }
     }
 
@@ -380,6 +382,42 @@ struct OrbToolbar: View {
         case .clipboard: clipboard
         case .displays: displays
         case .privacy: privacy
+        case .settings: toolbarSettings
+        }
+    }
+
+    /// 控制栏里可以收起来的低频按钮：id 存进 AppSettings.hiddenChips，key 是本地化文案的键
+    struct OptionalChip: Identifiable {
+        let id: String
+        let key: String
+    }
+
+    static let optionalChips: [OptionalChip] = [
+        OptionalChip(id: "files", key: "menu_files"),
+        OptionalChip(id: "game", key: "menu_game"),
+        OptionalChip(id: "fit", key: "menu_fit"),
+        OptionalChip(id: "restart", key: "menu_restart_capture"),
+        OptionalChip(id: "privacy", key: "privacy_toggle"),
+        OptionalChip(id: "unlock", key: "unlock_menu"),
+        OptionalChip(id: "tips", key: "menu_help"),
+        OptionalChip(id: "minimize", key: "menu_minimize"),
+    ]
+
+    /// 「控制栏」页：远程画面里那些低频按钮一个个开 / 关，关掉的就不出现在按钮行里，
+    /// 按钮行的位置留给常用的那几个（键盘 / 声音 / 画质 / 快捷键 / 显示器 / 断开）
+    private var toolbarSettings: some View {
+        VStack(spacing: 2) {
+            Text(L.t("toolbar_hint"))
+                .font(.caption2)
+                .foregroundStyle(inkSub)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 4)
+            ForEach(Self.optionalChips) { c in
+                row(L.t(c.key), check: app.settings.chipShown(c.id)) {
+                    app.settings.setChip(c.id, shown: !app.settings.chipShown(c.id))
+                }
+            }
         }
     }
 
@@ -642,17 +680,19 @@ struct OrbToolbar: View {
             chip(session.mouseLock ? "lock.fill" : "lock.open", L.t("menu_mouse_lock"), on: session.mouseLock) {
                 session.mouseLock.toggle()
             }
-            chip("arrow.clockwise", L.t("menu_restart_capture")) {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                session.system(.restartCapture)
+            if app.settings.chipShown("restart") {
+                chip("arrow.clockwise", L.t("menu_restart_capture")) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    session.system(.restartCapture)
+                }
             }
         }
-        if session.privacyState != nil, !session.viewOnly {
+        if session.privacyState != nil, !session.viewOnly, app.settings.chipShown("privacy") {
             chip("lock.shield", L.t("privacy_toggle"), on: session.privacyState?.active ?? false) { select(.privacy) }
         }
         // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
         // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这个按钮
-        if session.unlockable, !session.viewOnly {
+        if session.unlockable, !session.viewOnly, app.settings.chipShown("unlock") {
             chip("lock.open", L.t("unlock_menu")) { session.askUnlock(nil) }
             // 记着密码才显示清除：键是被控端的公钥指纹，换一台设备各存各的
             if session.hasSavedUnlock {
@@ -662,16 +702,22 @@ struct OrbToolbar: View {
                 }
             }
         }
-        if computer, !session.viewOnly {
+        if computer, !session.viewOnly, app.settings.chipShown("game") {
             chip("gamecontroller", L.t("menu_game"), on: app.games.pref(session.code).enabled) { actions.game() }
         }
-        if !session.viewOnly {
+        if !session.viewOnly, app.settings.chipShown("files") {
             chip("doc.badge.arrow.up", L.t("menu_files")) { actions.files() }
         }
-        chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) { actions.fit() }
-        chip("hand.raised", L.t("menu_help")) { actions.tips() }
+        if app.settings.chipShown("fit") {
+            chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) { actions.fit() }
+        }
+        if app.settings.chipShown("tips") {
+            chip("hand.raised", L.t("menu_help")) { actions.tips() }
+        }
         // 「回到首页」用 house：回首页是回家，断开是离开这台机器（矩形+向右箭头），两者不混
-        chip("house", L.t("menu_minimize")) { actions.minimize() }
+        if app.settings.chipShown("minimize") {
+            chip("house", L.t("menu_minimize")) { actions.minimize() }
+        }
     }
 
     /// 菜单里的一行：左侧 22pt 图标只上色、没有底色块也没有阴影，右侧可选箭头。
@@ -745,7 +791,7 @@ struct OrbToolbar: View {
 }
 
 enum OrbPage: String {
-    case audio, quality, shortcuts, clipboard, displays, privacy
+    case audio, quality, shortcuts, clipboard, displays, privacy, settings
 }
 
 /// 卡片内容区：高度 = min(内容自然高度 h, 预算 room)。h ≤ room 就是内容高度（顶部紧贴标题行、不留白）；

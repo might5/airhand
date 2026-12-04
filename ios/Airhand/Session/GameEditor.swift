@@ -226,7 +226,7 @@ struct GameEditor: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         // 编辑条也是玻璃：走共享玻璃，不单独用 material 蒙版
-        .background { OrbGlassSurface(shape: Capsule()) }
+        .orbGlass(Capsule())
         .overlay(alignment: .bottom) {
             Text(L.t("game_edit_hint")).font(.caption2).foregroundStyle(Theme.sub).offset(y: 22)
         }

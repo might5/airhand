@@ -2,9 +2,12 @@ package app.airhand.android.controller
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import android.view.WindowInsets
+import android.view.WindowManager
 import app.airhand.android.AirhandApp
 import app.airhand.android.core.ClipFiles
 import app.airhand.android.core.Codec
@@ -682,13 +685,39 @@ class RemoteSession(
         }
     }
 
-    /** 把本机屏幕的物理像素尺寸报给对方（横着报：对方是电脑，桌面本来就是横的） */
+    /**
+     * 把本机**可用画面的**物理像素尺寸报给对方（横着报：对方是电脑，桌面本来就是横的）
+     *
+     * 报的是扣掉系统栏与挖孔之后的尺寸：远程画面整屏铺满，状态栏 / 导航条 / 前摄挖孔
+     * 会压住画面的上下边缘，按整屏尺寸建虚拟屏，桌面最上沿和最下沿正好被这几处挡住。
+     * 用 [WindowInsets] 取到这些遮挡的高度并让出去，被控端建出来的宽高比就等于真正能看见的那块。
+     */
     private fun reportViewport() {
         val m = app.resources.displayMetrics
-        val w = max(m.widthPixels, m.heightPixels)
-        val h = min(m.widthPixels, m.heightPixels)
-        Log.i(TAG, "reporting this screen's size ${w}x$h to the host")
+        val insets = usableInsets()
+        val usableW = m.widthPixels - insets.first
+        val usableH = m.heightPixels - insets.second
+        val w = max(usableW, usableH)
+        val h = min(usableW, usableH)
+        Log.i(TAG, "reporting this screen's usable size ${w}x$h to the host (insets ${insets.first}x${insets.second})")
         command { Commands.viewport(it, w, h) }
+    }
+
+    /** 系统栏 + 挖孔在横 / 竖两个方向各占掉多少像素（取不到就按 0 算，不影响原来的行为） */
+    private fun usableInsets(): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            // Android 11 之前拿不到统一的 insets 接口：退回状态栏高度 + 导航条高度
+            val res = app.resources
+            val status = res.getIdentifier("status_bar_height", "dimen", "android")
+                .takeIf { it > 0 }?.let { res.getDimensionPixelSize(it) } ?: 0
+            return status to 0
+        }
+        val wm = app.getSystemService(WindowManager::class.java) ?: return 0 to 0
+        val metrics = wm.currentWindowMetrics
+        val i = metrics.windowInsets.getInsetsIgnoringVisibility(
+            WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+        )
+        return (i.left + i.right) to (i.top + i.bottom)
     }
 
     /** 把"自适应分辨率"开关的状态发给对方（见 [Settings.adaptiveRes]）。连上、开关变了时发 */

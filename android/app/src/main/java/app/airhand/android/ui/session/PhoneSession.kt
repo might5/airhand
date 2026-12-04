@@ -54,7 +54,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.KeyboardHide
@@ -436,6 +436,7 @@ fun PhoneSession(
                             Page.MAIN -> MainMenu(
                                 session, name, landscape,
                                 gameOn = gameOn,
+                                hidden = settings.hiddenChips,
                                 moreOpen = moreOpen,
                                 onMore = { moreOpen = !moreOpen },
                                 onRotate = {
@@ -800,6 +801,8 @@ private fun MainMenu(
     name: String,
     landscape: Boolean,
     gameOn: Boolean,
+    /** 设置 → 远程控制栏里关掉的低频按钮：不在菜单里出现 */
+    hidden: Set<String>,
     moreOpen: Boolean,
     onMore: () -> Unit,
     onRotate: () -> Unit,
@@ -869,18 +872,22 @@ private fun MainMenu(
         stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
         active = audioOn,
     ) { session.setAudio(!audioOn) }
-    MenuListRow(
-        if (landscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
-        stringResource(if (landscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
-        onClick = onRotate,
-    )
-    MenuListRow(Icons.Outlined.HighQuality, stringResource(R.string.cat_video), chevron = true) { onPage(Page.VIDEO) }
+    if ("rotate" !in hidden) {
+        MenuListRow(
+            if (landscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
+            stringResource(if (landscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
+            onClick = onRotate,
+        )
+    }
+    MenuListRow(Icons.Outlined.Tune, stringResource(R.string.cat_video), chevron = true) { onPage(Page.VIDEO) }
 
     MenuDivider()
 
     // 组二：还要再弹一层的二级页，右边箭头表示后面还有内容
     MenuListRow(Icons.Outlined.Mouse, stringResource(R.string.cat_mouse_touch), active = mouseLock, chevron = true) { onPage(Page.MOUSE_TOUCH) }
-    MenuListRow(Icons.Outlined.KeyboardCommandKey, stringResource(R.string.cat_keyboard), chevron = true) { onPage(Page.KEYBOARD) }
+    if ("keyboard" !in hidden) {
+        MenuListRow(Icons.Outlined.KeyboardCommandKey, stringResource(R.string.cat_keyboard), chevron = true) { onPage(Page.KEYBOARD) }
+    }
     // 「更多」不跳页：点一下在这一行下面展开，再点一下收起，箭头跟着转 90° 朝下
     MenuListRow(Icons.Outlined.MoreHoriz, stringResource(R.string.menu_more), chevron = true, expanded = moreOpen, onClick = onMore)
     AnimatedVisibility(
@@ -889,7 +896,7 @@ private fun MainMenu(
         exit = shrinkVertically() + fadeOut(),
     ) {
         // 展开的三项接在「更多」下面，后面的分组线和断开被往下推；整列超过面板高度时由外层竖向滚动接住
-        Column { MoreMenu(session, gameOn, onPage = onPage) }
+        Column { MoreMenu(session, gameOn, hidden, onPage = onPage) }
     }
 
     MenuDivider()
@@ -906,14 +913,21 @@ private fun MainMenu(
 private fun MoreMenu(
     session: RemoteSession,
     gameOn: Boolean,
+    hidden: Set<String>,
     onPage: (Page) -> Unit,
 ) {
     val audioOn by session.audioOn.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
 
-    MenuListRow(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.cat_audio), active = avSyncOn && audioOn, chevron = true) { onPage(Page.AUDIO) }
-    MenuListRow(Icons.Outlined.SportsEsports, stringResource(R.string.cat_on_screen_keys), active = gameOn, chevron = true) { onPage(Page.ON_SCREEN_KEYS) }
-    MenuListRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.menu_help), chevron = true) { onPage(Page.HELP) }
+    if ("audio" !in hidden) {
+        MenuListRow(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.cat_audio), active = avSyncOn && audioOn, chevron = true) { onPage(Page.AUDIO) }
+    }
+    if ("game" !in hidden) {
+        MenuListRow(Icons.Outlined.SportsEsports, stringResource(R.string.cat_on_screen_keys), active = gameOn, chevron = true) { onPage(Page.ON_SCREEN_KEYS) }
+    }
+    if ("help" !in hidden) {
+        MenuListRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.menu_help), chevron = true) { onPage(Page.HELP) }
+    }
 }
 
 /** 二级页里选一种操作方式：一行「图标 + 标题/描述 + 右侧勾」，没有边框也没有卡片底色 */

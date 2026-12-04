@@ -12,16 +12,11 @@ import { useTouchable } from "../lib/touchable";
 import {
   IconChevron,
   IconClipboard,
-  IconCompact,
   IconCpu,
   IconExpand,
-  IconFit,
   IconGamepad,
-  IconKeyboard,
   IconLock,
   IconLogout,
-  IconMic,
-  IconMicOff,
   IconMonitor,
   IconMouse,
   IconPointer,
@@ -108,6 +103,8 @@ const combosFor = (platform: Platform | null, os: string) => {
 type Menu =
   | null
   | "quality"
+  | "input"
+  | "view"
   | "mouse"
   | "keys"
   | "display"
@@ -600,11 +597,201 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
           <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
           <div className="menu-anchor">
-            <button className={`tb-btn icon ${menu === "keys" ? "on" : ""}`} title={t("session.shortcuts")} onClick={() => toggleMenu("keys")}>
-              <IconKeyboard size={17} />
+            <button
+              className={`tb-btn icon ${menu === "clipboard" ? "on" : ""}`}
+              title={t("session.clipboard")}
+              onClick={() => toggleMenu("clipboard")}
+            >
+              <IconClipboard size={17} />
+              {s.clipboardSync && <span className="tb-dot" />}
             </button>
-            {menu === "keys" && (
+            {menu === "clipboard" && (
               <Dropdown onClose={closeMenu}>
+                <label className="dd-item toggle">
+                  <span>
+                    {t("session.clipSync")}
+                    <span className="muted small block">
+                      {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
+                    </span>
+                    <span className="muted small block">
+                      {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={s.clipboardSync}
+                    onChange={(e) => s.setClipboardSync(e.target.checked)}
+                  />
+                </label>
+                <button
+                  className="dd-item"
+                  onClick={() => {
+                    closeMenu();
+                    void typeClipboard();
+                  }}
+                >
+                  <span>
+                    {t("session.clipType")}
+                    <span className="muted small block">{t("session.clipTypeHint")}</span>
+                  </span>
+                </button>
+              </Dropdown>
+            )}
+          </div>
+          </div>
+
+          <div className="menu-anchor">
+            <button
+              className={`tb-btn icon ${menu === "audio" || menu === "mic" ? "on" : ""}`}
+              title={
+                s.micEnabled
+                  ? `${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
+                  : s.audioEnabled
+                    ? t("session.sound")
+                    : t("session.soundMuted")
+              }
+              onClick={() => toggleMenu("audio")}
+            >
+              {s.audioEnabled ? <IconVolume size={17} /> : <IconVolumeOff size={17} />}
+              {s.micEnabled && <MicBadge s={s} />}
+              {s.audioEnabled && s.audioError !== null ? (
+                <span className="tb-dot warn" />
+              ) : (
+                s.audioEnabled && s.avSync && <span className="tb-dot" />
+              )}
+            </button>
+            {menu === "audio" && (
+              <Dropdown onClose={closeMenu} className="audio-menu">
+                <label className="dd-item toggle">
+                  <span>
+                    {t("session.playSound")}
+                    <span className="muted small block">{audioHint(s)}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={s.audioEnabled}
+                    onChange={(e) => s.setAudioEnabled(e.target.checked)}
+                  />
+                </label>
+                <label className={`dd-item toggle ${s.audioEnabled ? "" : "disabled"}`}>
+                  <span>
+                    {t("session.avSync")}
+                    <span className="muted small block">{t("session.avSyncHint")}</span>
+                    <span className="muted small block">{syncHint(s)}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={s.avSync}
+                    disabled={!s.audioEnabled}
+                    onChange={(e) => s.setAvSync(e.target.checked)}
+                  />
+                </label>
+                {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
+                <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
+                  <span>
+                    {t("session.avBuffer")}
+                    <span className="muted small block">{t("session.avBufferHint")}</span>
+                  </span>
+                  {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
+                  <div className="segmented wrap">
+                    {BUFFER_LEVELS.map((ms) => (
+                      <button
+                        key={ms}
+                        className={s.avBufferMs === ms ? "active" : ""}
+                        disabled={!s.audioEnabled || !s.avSync}
+                        onClick={() => s.setAvBufferMs(ms)}
+                      >
+                        {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {/* 麦克风收在声音菜单里：都是"听 / 说"的事，原来两个按钮各占一格 */}
+                {s.micState !== null && s.micState !== "unsupported" && (
+                  <>
+                    <div className="dd-sep" />
+                    <div className="dd-title pop-title">{t("session.mic")}</div>
+                    <label className="dd-item toggle">
+                      <span>
+                        {t("mic.send")}
+                        <span className="muted small block">{micHint(s)}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="switch"
+                        checked={s.micEnabled}
+                        onChange={(e) => s.setMicEnabled(e.target.checked)}
+                      />
+                    </label>
+                  </>
+                )}
+              </Dropdown>
+            )}
+          </div>
+          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
+          {s.privacyState !== null && (
+            // 防窥模式：对方说了它的状态才显示（Windows、macOS 被控端）；开不了的也显示，在菜单里说明为什么
+            <div className="menu-anchor">
+              <button
+                className={`tb-btn icon ${menu === "privacy" || privacyActive(s) ? "on" : ""}`}
+                title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
+                onClick={() => toggleMenu("privacy")}
+              >
+                {privacyActive(s) ? <IconShield size={17} /> : <IconShieldOff size={17} />}
+                {s.privacyState === "failed" ? (
+                  <span className="tb-dot warn" />
+                ) : (
+                  s.privacyState === "on" && <span className="tb-dot" />
+                )}
+              </button>
+              {menu === "privacy" && (
+                <Dropdown onClose={closeMenu} className="audio-menu">
+                  <label className={`dd-item toggle ${privacyUsable(s) ? "" : "disabled"}`}>
+                    <span>
+                      {t("privacy.toggle")}
+                      <span className="muted small block">{privacyHint(s)}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={privacyActive(s)}
+                      disabled={!privacyUsable(s)}
+                      onChange={(e) => s.setPrivacy(e.target.checked)}
+                    />
+                  </label>
+                  {privacyUsable(s) && (
+                    <>
+                      <div className="dd-sep" />
+                      <div className="dd-foot muted small">{t("privacy.note")}</div>
+                    </>
+                  )}
+                </Dropdown>
+              )}
+            </div>
+          )}
+          {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable || true) && (
+            // 输入：鼠标模式、触摸方式、快捷键、系统操作……原来鼠标、键盘两个按钮，合成一个
+            <div className="menu-anchor">
+              <button
+                className={`tb-btn icon ${menu === "input" || s.mouseMode === "game" ? "on" : ""}`}
+                title={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })}
+                onClick={() => toggleMenu("input")}
+              >
+                <MouseIcon size={17} />
+              </button>
+              {menu === "input" && (
+                <Dropdown onClose={closeMenu} className="mouse-menu">
+                  {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable) && (
+                    <>
+                      <MouseItems s={s} onClose={closeMenu} />
+                      <div className="dd-sep" />
+                    </>
+                  )}
+                  <div className="dd-title pop-title">{t("session.shortcuts")}</div>
+
                 {s.hostActions.length > 0
                   ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
                     s.hostActions.map((a) => (
@@ -699,232 +886,72 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     </button>
                   </>
                 )}
-              </Dropdown>
-            )}
-          </div>
-
+                </Dropdown>
+              )}
+            </div>
+          )}
+          {/* 视图：专注模式、全屏、实际大小，原来三个按钮各占一格，收进一个菜单 */}
           <div className="menu-anchor">
             <button
-              className={`tb-btn icon ${menu === "clipboard" ? "on" : ""}`}
-              title={t("session.clipboard")}
-              onClick={() => toggleMenu("clipboard")}
+              className={`tb-btn icon ${menu === "view" || compact || immersive ? "on" : ""}`}
+              title={t("session.view")}
+              onClick={() => toggleMenu("view")}
             >
-              <IconClipboard size={17} />
-              {s.clipboardSync && <span className="tb-dot" />}
+              {compact ? <IconRestoreBar size={17} /> : immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
             </button>
-            {menu === "clipboard" && (
+            {menu === "view" && (
               <Dropdown onClose={closeMenu}>
+                <div className="dd-title pop-title">{t("session.view")}</div>
                 <label className="dd-item toggle">
                   <span>
-                    {t("session.clipSync")}
-                    <span className="muted small block">
-                      {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
-                    </span>
-                    <span className="muted small block">
-                      {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
-                    </span>
+                    {t("view.focus")}
+                    <span className="muted small block">{t("view.focusHint")}</span>
                   </span>
                   <input
                     type="checkbox"
                     className="switch"
-                    checked={s.clipboardSync}
-                    onChange={(e) => s.setClipboardSync(e.target.checked)}
+                    checked={compact}
+                    onChange={(e) => {
+                      closeMenu();
+                      setBarOpen(false);
+                      store.setChrome(e.target.checked ? "compact" : "full");
+                    }}
                   />
                 </label>
-                <button
-                  className="dd-item"
-                  onClick={() => {
-                    closeMenu();
-                    void typeClipboard();
-                  }}
-                >
+                <label className="dd-item toggle">
                   <span>
-                    {t("session.clipType")}
-                    <span className="muted small block">{t("session.clipTypeHint")}</span>
+                    {t("session.fullscreen")}
+                    <span className="muted small block">{t("view.fullscreenHint")}</span>
                   </span>
-                </button>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={immersive}
+                    onChange={() => {
+                      closeMenu();
+                      fullscreen();
+                    }}
+                  />
+                </label>
+                <label className="dd-item toggle">
+                  <span>
+                    {t("view.native")}
+                    <span className="muted small block">{t("view.nativeHint")}</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="switch"
+                    checked={s.scaleMode === "native"}
+                    onChange={(e) => {
+                      s.setScaleMode(e.target.checked ? "native" : "fit");
+                      closeMenu();
+                      s.focus();
+                    }}
+                  />
+                </label>
               </Dropdown>
             )}
           </div>
-          </div>
-
-          <div className="menu-anchor">
-            <button
-              className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
-              title={s.audioEnabled ? t("session.sound") : t("session.soundMuted")}
-              onClick={() => toggleMenu("audio")}
-            >
-              {s.audioEnabled ? <IconVolume size={17} /> : <IconVolumeOff size={17} />}
-              {s.audioEnabled && s.audioError !== null ? (
-                <span className="tb-dot warn" />
-              ) : (
-                s.audioEnabled && s.avSync && <span className="tb-dot" />
-              )}
-            </button>
-            {menu === "audio" && (
-              <Dropdown onClose={closeMenu} className="audio-menu">
-                <label className="dd-item toggle">
-                  <span>
-                    {t("session.playSound")}
-                    <span className="muted small block">{audioHint(s)}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.audioEnabled}
-                    onChange={(e) => s.setAudioEnabled(e.target.checked)}
-                  />
-                </label>
-                <label className={`dd-item toggle ${s.audioEnabled ? "" : "disabled"}`}>
-                  <span>
-                    {t("session.avSync")}
-                    <span className="muted small block">{t("session.avSyncHint")}</span>
-                    <span className="muted small block">{syncHint(s)}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.avSync}
-                    disabled={!s.audioEnabled}
-                    onChange={(e) => s.setAvSync(e.target.checked)}
-                  />
-                </label>
-                {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
-                <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
-                  <span>
-                    {t("session.avBuffer")}
-                    <span className="muted small block">{t("session.avBufferHint")}</span>
-                  </span>
-                  {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
-                  <div className="segmented wrap">
-                    {BUFFER_LEVELS.map((ms) => (
-                      <button
-                        key={ms}
-                        className={s.avBufferMs === ms ? "active" : ""}
-                        disabled={!s.audioEnabled || !s.avSync}
-                        onClick={() => s.setAvBufferMs(ms)}
-                      >
-                        {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </Dropdown>
-            )}
-          </div>
-          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
-          {s.micState !== null && s.micState !== "unsupported" && (
-            // 支持麦克风转发时才显示，Windows 缺驱动时也能打开开关触发安装
-            <div className="menu-anchor">
-              <button
-                className={`tb-btn icon ${menu === "mic" ? "on" : ""}`}
-                title={s.micLive ? t("session.micOn") : t("session.mic")}
-                onClick={() => toggleMenu("mic")}
-              >
-                {s.micEnabled ? <IconMic size={17} /> : <IconMicOff size={17} />}
-                {micProblem(s) ? <span className="tb-dot warn" /> : s.micLive && <span className="tb-dot" />}
-              </button>
-              {menu === "mic" && (
-                <Dropdown onClose={closeMenu} className="audio-menu">
-                  <label className="dd-item toggle">
-                    <span>
-                      {t("mic.send")}
-                      <span className="muted small block">{micHint(s)}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={s.micEnabled}
-                      onChange={(e) => s.setMicEnabled(e.target.checked)}
-                    />
-                  </label>
-                </Dropdown>
-              )}
-            </div>
-          )}
-          {s.privacyState !== null && (
-            // 防窥模式：对方说了它的状态才显示（Windows、macOS 被控端）；开不了的也显示，在菜单里说明为什么
-            <div className="menu-anchor">
-              <button
-                className={`tb-btn icon ${menu === "privacy" || privacyActive(s) ? "on" : ""}`}
-                title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
-                onClick={() => toggleMenu("privacy")}
-              >
-                {privacyActive(s) ? <IconShield size={17} /> : <IconShieldOff size={17} />}
-                {s.privacyState === "failed" ? (
-                  <span className="tb-dot warn" />
-                ) : (
-                  s.privacyState === "on" && <span className="tb-dot" />
-                )}
-              </button>
-              {menu === "privacy" && (
-                <Dropdown onClose={closeMenu} className="audio-menu">
-                  <label className={`dd-item toggle ${privacyUsable(s) ? "" : "disabled"}`}>
-                    <span>
-                      {t("privacy.toggle")}
-                      <span className="muted small block">{privacyHint(s)}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={privacyActive(s)}
-                      disabled={!privacyUsable(s)}
-                      onChange={(e) => s.setPrivacy(e.target.checked)}
-                    />
-                  </label>
-                  {privacyUsable(s) && (
-                    <>
-                      <div className="dd-sep" />
-                      <div className="dd-foot muted small">{t("privacy.note")}</div>
-                    </>
-                  )}
-                </Dropdown>
-              )}
-            </div>
-          )}
-          {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable) && (
-            // 鼠标：自动 / 桌面 / 游戏（见 input.ts），还有画面里有光标时显不显示本机光标。手机是点触屏的，没有这些。
-            // 触摸方式也收在这里（手指点过屏幕的会话才有，见 lib/touchable.ts）
-            <div className="menu-anchor">
-              <button
-                className={`tb-btn icon ${menu === "mouse" || s.mouseMode === "game" ? "on" : ""}`}
-                title={t("session.mouse", { mode: t(`mouse.${s.mouseMode}`) })}
-                onClick={() => toggleMenu("mouse")}
-              >
-                <MouseIcon size={17} />
-              </button>
-              {menu === "mouse" && <MouseMenu s={s} onClose={closeMenu} />}
-            </div>
-          )}
-          <button
-            className={`tb-btn icon ${s.scaleMode === "native" ? "on" : ""}`}
-            title={s.scaleMode === "fit" ? t("session.toNative") : t("session.toFit")}
-            onClick={() => {
-              s.setScaleMode(s.scaleMode === "fit" ? "native" : "fit");
-              s.focus();
-            }}
-          >
-            <IconFit size={17} />
-          </button>
-          {/* 专注模式：把标签栏和工具栏都收起来，只留画面和一个悬浮球 */}
-          <button
-            className={`tb-btn icon ${compact ? "on" : ""}`}
-            title={compact ? t("session.restoreBar") : t("session.hideBar")}
-            onClick={() => {
-              closeMenu();
-              setBarOpen(false);
-              store.setChrome(compact ? "full" : "compact");
-            }}
-          >
-            {compact ? <IconRestoreBar size={17} /> : <IconCompact size={17} />}
-          </button>
-          <button
-            className={`tb-btn icon ${immersive ? "on" : ""}`}
-            title={immersive ? t("session.exitFullscreen") : t("session.fullscreen")}
-            onClick={fullscreen}
-          >
-            {immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
-          </button>
           </div>
           <span className="tb-sep" />
           {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
@@ -1003,6 +1030,17 @@ export function SessionView({ s }: { s: RemoteSession }) {
       >
         <CanvasHost s={s} interactive={s.state === "live"} />
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
+
+        {/* 正在按新尺寸重排远端画面（手动点「适配当前窗口」、或自动模式下窗口变了）：给个说法，别让人以为卡住了 */}
+        {s.resizing && s.state === "live" && (
+          <div className="resize-hint" role="status">
+            <span className="spinner tiny" />
+            <div>
+              <div>{t("session.resizing")}</div>
+              <div className="muted small">{t("session.resizingHint")}</div>
+            </div>
+          </div>
+        )}
 
         {s.state !== "live" && (
           <div className="stage-overlay">
@@ -1126,7 +1164,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
  * 手指点过屏幕的会话里还有触摸方式（触屏 / 触摸板 / 自动，见 touch.ts）。
  * 被控端是手机时没有鼠标模式，这里只剩触摸方式。
  */
-function MouseMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
+/** 鼠标模式 / 本机光标 / 触摸方式（原来是一个独立的「鼠标」菜单，现在内嵌进「输入」菜单） */
+function MouseItems({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
   const localCursor = useStore((st) => st.localCursor);
   const touchable = useTouchable();
   const touchMode = useStore((st) => st.touchMode);
@@ -1134,7 +1173,7 @@ function MouseMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
   const hasMouse = s.hostPlatform !== "android" && s.hostPlatform !== "ios";
   const game = s.mouseMode === "game";
   return (
-    <Dropdown onClose={onClose} className="mouse-menu">
+    <>
       <div className="dd-title pop-title">{t("mouse.title")}</div>
       {hasMouse && (
         <>
@@ -1203,8 +1242,13 @@ function MouseMenu({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
           <div className="dd-foot muted small">{t("mouse.footer")}</div>
         </>
       )}
-    </Dropdown>
+    </>
   );
+}
+
+/** 声音按钮右上角的小角标：麦克风开着时亮一下（两个功能合成一个按钮后的状态提示） */
+function MicBadge({ s }: { s: RemoteSession }) {
+  return <span className={`tb-mic ${micProblem(s) ? "warn" : s.micLive ? "live" : ""}`} aria-hidden />;
 }
 
 function audioHint(s: RemoteSession): string {

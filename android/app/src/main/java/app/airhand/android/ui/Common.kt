@@ -361,10 +361,11 @@ fun CodeInput(
                         val c = value.getOrNull(i)
                         val active = i == value.length && enabled
                         val shape = RoundedCornerShape(12.dp)
-                        // 焦点格走品牌三色渐变（描边 + 淡渐变底），和 iOS / 桌面端同一道渐变
+                        // 焦点格只把描边提亮到近白（和 iOS / 桌面端一致）：
+                        // 以前走品牌三色渐变描边，颜色太艳、像被选中高亮的按钮
                         val stroke = when {
                             isError -> BorderStroke(2.dp, SolidColor(MaterialTheme.colorScheme.error))
-                            active -> BorderStroke(2.dp, Home.focusLine)
+                            active -> BorderStroke(2.dp, SolidColor(Home.text.copy(alpha = 0.85f)))
                             else -> BorderStroke(1.dp, SolidColor(MaterialTheme.colorScheme.outlineVariant))
                         }
                         Box(
@@ -372,7 +373,7 @@ fun CodeInput(
                                 .weight(1f)
                                 .height(56.dp)
                                 .clip(shape)
-                                // 焦点格只在描边上做文章（2dp 品牌色描边），格子里不铺填充：
+                                // 焦点格只在描边上做文章（2dp 中性亮描边），格子里不铺填充：
                                 // 以前这里叠了一层 Home.focusWell，整格发蓝，看着像被选中的按钮
                                 .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f))
                                 .border(stroke, shape),

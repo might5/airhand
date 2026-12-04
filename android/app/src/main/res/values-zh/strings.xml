@@ -152,6 +152,8 @@
     <string name="cat_mouse_touch">鼠标与触控</string>
     <string name="cat_keyboard">键盘与输入</string>
     <string name="cat_on_screen_keys">屏幕按键</string>
+    <string name="cat_toolbar">远程控制栏</string>
+    <string name="toolbar_hint">关掉的按钮不在远程菜单里出现，需要时再回这里打开</string>
     <string name="cat_network_device">网络与本机</string>
     <string name="cat_about_data">关于与数据</string>
     <string name="on_screen_keys_game_note">控制电脑时的游戏按键在远程画面的菜单 → 屏幕按键里打开，每台电脑分别记住</string>

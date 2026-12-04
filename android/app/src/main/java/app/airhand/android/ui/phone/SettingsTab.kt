@@ -22,7 +22,7 @@ import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Gesture
-import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
@@ -106,6 +106,7 @@ private enum class SettingsCategory {
     MOUSE_TOUCH,
     KEYBOARD,
     ON_SCREEN_KEYS,
+    TOOLBAR,
     NETWORK_DEVICE,
     ABOUT,
 }
@@ -144,7 +145,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
             val onText = stringResource(R.string.on)
             val offText = stringResource(R.string.off)
             CategoryRow(
-                Icons.Outlined.HighQuality,
+                Icons.Outlined.Tune,
                 stringResource(R.string.cat_video),
                 "${presetName(Preset.of(s.preset))} · ${stringResource(R.string.auto_rotate)} ${if (s.autoRotate) onText else offText}",
             ) { category = SettingsCategory.VIDEO }
@@ -169,6 +170,11 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 "${stringResource(R.string.nav_keys)} ${if (s.navKeys) onText else offText}",
             ) { category = SettingsCategory.ON_SCREEN_KEYS }
             CategoryRow(
+                Icons.Outlined.ViewWeek,
+                stringResource(R.string.cat_toolbar),
+                stringResource(R.string.toolbar_hint),
+            ) { category = SettingsCategory.TOOLBAR }
+            CategoryRow(
                 Icons.Outlined.Dns,
                 stringResource(R.string.cat_network_device),
                 "${s.server} · ${Messages.server(ctx, server)}",
@@ -191,6 +197,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     SettingsCategory.MOUSE_TOUCH -> R.string.cat_mouse_touch
                     SettingsCategory.KEYBOARD -> R.string.cat_keyboard
                     SettingsCategory.ON_SCREEN_KEYS -> R.string.cat_on_screen_keys
+                    SettingsCategory.TOOLBAR -> R.string.cat_toolbar
                     SettingsCategory.NETWORK_DEVICE -> R.string.cat_network_device
                     SettingsCategory.ABOUT -> R.string.cat_about_data
                 },
@@ -207,7 +214,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
 
             when (current) {
                 SettingsCategory.VIDEO -> {
-                    Item(Icons.Outlined.HighQuality, stringResource(R.string.default_quality), presetName(Preset.of(s.preset))) { dialog = "preset" }
+                    Item(Icons.Outlined.Tune, stringResource(R.string.default_quality), presetName(Preset.of(s.preset))) { dialog = "preset" }
                     Toggle(Icons.Outlined.AspectRatio, stringResource(R.string.adaptive_res), stringResource(R.string.adaptive_res_desc), s.adaptiveRes) { v ->
                         app.updateSettings { it.copy(adaptiveRes = v) }
                     }
@@ -263,6 +270,30 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
                     )
+                }
+                SettingsCategory.TOOLBAR -> {
+                    Text(
+                        stringResource(R.string.toolbar_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+                    )
+                    // 低频按钮一个个开 / 关：关掉的不在远程菜单里出现，常用的几个位置就宽松了
+                    val chips = listOf(
+                        Triple("game", Icons.Outlined.SportsEsports, R.string.cat_on_screen_keys),
+                        Triple("help", Icons.AutoMirrored.Outlined.HelpOutline, R.string.menu_help),
+                        Triple("audio", Icons.AutoMirrored.Outlined.VolumeUp, R.string.cat_audio),
+                        Triple("keyboard", Icons.Outlined.Keyboard, R.string.cat_keyboard),
+                        Triple("rotate", Icons.Outlined.ScreenRotation, R.string.menu_to_landscape),
+                    )
+                    chips.forEach { (id, icon, label) ->
+                        val shown = id !in s.hiddenChips
+                        Toggle(icon, stringResource(label), null, shown) { v ->
+                            app.updateSettings {
+                                it.copy(hiddenChips = if (v) it.hiddenChips - id else it.hiddenChips + id)
+                            }
+                        }
+                    }
                 }
                 SettingsCategory.NETWORK_DEVICE -> {
                     SectionTitle(stringResource(R.string.settings_server))
@@ -616,10 +647,10 @@ private fun Item(
 }
 
 @Composable
-private fun Toggle(icon: ImageVector, title: String, desc: String, value: Boolean, onChange: (Boolean) -> Unit) {
+private fun Toggle(icon: ImageVector, title: String, desc: String?, value: Boolean, onChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(desc) },
+        supportingContent = if (desc != null) ({ Text(desc) }) else null,
         leadingContent = { Icon(icon, null) },
         trailingContent = { Switch(checked = value, onCheckedChange = onChange) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

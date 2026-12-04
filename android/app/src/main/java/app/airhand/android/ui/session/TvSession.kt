@@ -28,7 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.VideoSettings
-import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Info
@@ -382,7 +382,7 @@ private fun TvMenu(
             TvMenuItem(Icons.Outlined.Monitor, stringResource(R.string.menu_displays), stringResource(R.string.display_n, current + 1)) { onDisplay() }
         }
         val preset = Preset.match(q) ?: Preset.DEFAULT
-        TvMenuItem(Icons.Outlined.HighQuality, stringResource(R.string.menu_quality), presetName(preset)) {
+        TvMenuItem(Icons.Outlined.Tune, stringResource(R.string.menu_quality), presetName(preset)) {
             val next = Preset.entries[(Preset.entries.indexOf(preset) + 1) % Preset.entries.size]
             // 换预设不动格式的选择方式：手动选的就还是手动选的
             session.setQuality(next.quality(q.codec).copy(manualCodec = q.manualCodec))

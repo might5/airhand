@@ -78,10 +78,75 @@ pub(crate) fn set_auto_unlock(on: bool) {
     ALLOWED.store(on, Ordering::Release);
 }
 
+/// 唤醒屏幕之后先歇这么久再动密码框：屏幕刚亮起来的时候锁屏界面才刚开始画
+#[cfg(target_os = "macos")]
+const WAKE_SETTLE: Duration = Duration::from_millis(400);
+#[cfg(not(target_os = "macos"))]
+const WAKE_SETTLE: Duration = Duration::from_millis(700);
+
+/// 最多等密码框出现多久。等不到就照投一次（总比一声不吭强，交给下面的超时判定）
+const FIELD_WAIT: Duration = Duration::from_millis(2500);
+
+/// 密码框出现之后再压一小拍，让焦点落稳
+const FOCUS_SETTLE: Duration = Duration::from_millis(120);
+
+/// 超时之后补一次回车，再多等这么久（见 [`Pending::retry_enter`]）
+const RETRY: Duration = Duration::from_secs(2);
+
 /// 正在等结果的一次解锁
+///
+/// 密码不再是一拿到就投：唤醒屏幕 → 等锁屏把密码框画出来并给上焦点 → 才把键击交给注入线程
+/// （见 [`password_field_ready`]）。原来的写法是唤醒的同一瞬间就投，屏幕还没亮、密码框还没出现，
+/// 键击落到空处，控制端那边就表现为"投了但没解开，要手动点重试"。
 pub(super) struct Pending {
-    /// 等到这个时刻还没解开就报超时
+    /// 这次要投的密码
+    text: String,
+    /// 密码之后补一个回车
+    submit: bool,
+    /// 投了几次（第一轮 + 补的一次回车）
+    stage: Stage,
+    /// 最早什么时候投：唤醒之后先给系统一点时间
+    not_before: Instant,
+    /// 等密码框最多等到这一刻
+    field_by: Instant,
+    /// 投完之后等到这一刻还没解开就报超时
     deadline: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    /// 还没投，正在等密码框
+    Waiting,
+    /// 已经投过密码，在等解锁
+    Sent,
+    /// 投过密码没解开，补了一次回车，再等一回
+    Retried,
+}
+
+impl Pending {
+    /// 把这一批键击交给注入线程
+    fn inject(&self, injector: &mut InjectorThread, displays: &[DisplayInfo], events: Vec<InputEvent>) {
+        injector.handle(events, displays);
+    }
+
+    /// 密码键击：密码当一段文字投，回车当普通按键投（见模块说明）
+    fn password_events(&self) -> Vec<InputEvent> {
+        let mut events = vec![InputEvent::Text {
+            text: self.text.clone(),
+        }];
+        if self.submit {
+            events.extend(enter_events());
+        }
+        events
+    }
+}
+
+/// 回车：按下 + 抬起
+fn enter_events() -> [InputEvent; 2] {
+    [true, false].map(|down| InputEvent::Key {
+        code: "Enter".to_string(),
+        down,
+    })
 }
 
 /// 投一次密码，开始等结果。
@@ -89,8 +154,8 @@ pub(super) struct Pending {
 /// `password`：本机用户的登录密码（[`airhand_proto::session::UnlockSecret`] 里取出来的，投完就随注入的
 /// 那一批事件一起丢掉）；`submit`：密码之后补一个回车
 pub(super) fn begin(
-    injector: &mut InjectorThread,
-    displays: &[DisplayInfo],
+    _injector: &mut InjectorThread,
+    _displays: &[DisplayInfo],
     password: &str,
     submit: bool,
 ) -> Result<Pending, UnlockFailure> {
@@ -103,38 +168,82 @@ pub(super) fn begin(
     if password.is_empty() {
         return Err(UnlockFailure::Denied);
     }
-    // 先当作有人碰了一下：熄了的屏幕亮起来，锁屏界面才会接收键击
+    // 先当作有人碰了一下：熄了的屏幕亮起来，锁屏界面才会把密码框拿出来
     super::power::wake_display();
-    let mut events = vec![InputEvent::Text {
-        text: password.to_string(),
-    }];
-    if submit {
-        for down in [true, false] {
-            events.push(InputEvent::Key {
-                code: "Enter".to_string(),
-                down,
-            });
-        }
-    }
-    // 交给注入线程就返回：注入慢的时候会话还要接着处理 Pong、画面的确认（见 `host::input::thread`）
-    injector.handle(events, displays);
-    debug!("sent the password to the lock screen, waiting for it to unlock");
+    let now = Instant::now();
+    debug!("woke the screen, waiting for the password field before typing");
     Ok(Pending {
-        deadline: Instant::now() + VERIFY,
+        text: password.to_string(),
+        submit,
+        stage: Stage::Waiting,
+        not_before: now + WAKE_SETTLE,
+        field_by: now + FIELD_WAIT,
+        deadline: now + FIELD_WAIT + VERIFY,
     })
 }
 
-/// 看一次正在等的解锁：`Some(true)` 解开了，`Some(false)` 等到超时也没解开，`None` 还在等（或者没在等）
-pub(super) fn poll(pending: Option<&Pending>) -> Option<bool> {
-    let pending = pending?;
+/// 密码框出现了没有（这个平台判断不了就当它已经在了，只靠 [`WAKE_SETTLE`] 等）
+fn password_field_ready() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        super::macos::password_field_ready()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Windows 的锁屏是一个独立的安全桌面（见 [`screen_locked`]），里面只有一个密码框，
+        // 没有可靠的"框出现了"信号，靠 [`WAKE_SETTLE`] 等它画完；
+        // Linux 不支持远程解锁，走不到这里
+        true
+    }
+}
+
+/// 推进一步正在等的解锁，顺便看结果。
+///
+/// 返回 `Some(true)` 解开了；`Some(false)` 等到超时也没解开；`None` 还在等（没在等也是 `None`）。
+/// 每 [`POLL`] 调一次：还没投的等密码框出现再投，投过的看屏幕解开没有。
+pub(super) fn poll(
+    pending: &mut Option<Pending>,
+    injector: &mut InjectorThread,
+    displays: &[DisplayInfo],
+) -> Option<bool> {
+    let p = pending.as_mut()?;
+    let now = Instant::now();
+    if p.stage == Stage::Waiting {
+        // 屏幕亮起来 + 密码框拿到焦点，两件事都做到了才投
+        if now < p.not_before {
+            return None;
+        }
+        if !password_field_ready() && now < p.field_by {
+            return None;
+        }
+        if now < p.not_before + FOCUS_SETTLE {
+            return None;
+        }
+        p.stage = Stage::Sent;
+        p.deadline = now + VERIFY;
+        let events = p.password_events();
+        debug!(
+            "the password field is up, typing the password (waited {:?})",
+            now.duration_since(p.not_before)
+        );
+        p.inject(injector, displays, events);
+        return None;
+    }
     match screen_locked() {
         // 判断不了了（会话结束了之类）：当作没解开
         Some(false) => Some(true),
         None => Some(false),
+        Some(true) if now < p.deadline => None,
+        // 投过了还没解开：补一次回车再说。密码框里已经有字、只是回车被丢了的情况很常见，
+        // 再补一次回车就能解开；重投一遍密码反而会拼成"密码密码"
+        Some(true) if p.stage == Stage::Sent && p.submit => {
+            debug!("not unlocked yet, pressing Enter once more");
+            p.stage = Stage::Retried;
+            p.deadline = now + RETRY;
+            p.inject(injector, displays, Vec::from(enter_events()));
+            None
+        }
         Some(true) => {
-            if Instant::now() < pending.deadline {
-                return None;
-            }
             warn!(
                 "the lock screen didn't unlock in {VERIFY:?}: wrong password, or the key presses were dropped"
             );

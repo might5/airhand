@@ -450,7 +450,7 @@ impl Desktop {
 
     /// 正在等的一次解锁有结果了：告诉控制端
     fn check_unlock(&mut self) -> Result<()> {
-        let Some(ok) = unlock::poll(self.unlocking.as_ref()) else {
+        let Some(ok) = unlock::poll(&mut self.unlocking, &mut self.injector, &self.displays) else {
             return Ok(());
         };
         self.unlocking = None;

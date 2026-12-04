@@ -152,6 +152,75 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     }
 }
 
+// ─────────────────── 玻璃的正确用法：玻璃在内容下面，内容在玻璃上面 ───────────────────
+
+/// **所有玻璃界面都必须走这两个入口**，不要自己写 `.background { OrbGlassSurface(...) }`。
+///
+/// 为什么要有这一层：`Color.clear.glassEffect(...)` 单独作为 `.background` 的兄弟视图时，
+/// 系统把这块玻璃当成一个独立渲染层合成，玻璃会被画到**内容之上**——文字、图标全被压在玻璃底下，
+/// 看上去就是「东西沉进玻璃里，看不见了」。原来 8 处就是这么写的，全线中招。
+///
+/// 按苹果的标准做法，玻璃是**内容自身的背景**，要贴着内容一起提交：
+/// - `.orbGlass(shape)`：内容 + 玻璃，玻璃由系统画在内容**下面**（`glassEffect` 贴到内容视图本身）；
+/// - `.orbGlassBackdrop(shape)`：确实需要「玻璃铺满、内容浮在上面」时用这个显式分层版本，
+///   ZStack 里玻璃在前、内容在后，层级由代码写死，不依赖系统合成顺序。
+///
+/// 老系统（无 Liquid Glass）两套都退回单层 `.ultraThinMaterial` + 一根细描边。
+extension View {
+    /// 内容自带一块玻璃底：系统把玻璃画在这段内容**下面**（推荐用法）
+    @ViewBuilder
+    func orbGlass<S: InsettableShape>(_ shape: S, interactive: Bool = false) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            } else {
+                self.background { LegacyGlassShape(shape: shape) }
+            }
+        #else
+            self.background { LegacyGlassShape(shape: shape) }
+        #endif
+    }
+
+    /// 内容自带玻璃底，且参与容器 morph（状态条 ↔ 二级面板那样由系统做形变过渡）
+    ///
+    /// 老系统没有 morph，退回材质底。
+    @ViewBuilder
+    func orbGlassMorph<S: InsettableShape>(_ shape: S, id: String, namespace: Namespace.ID) -> some View {
+        #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                self.glassEffect(.regular, in: shape).glassEffectID(id, in: namespace)
+            } else {
+                self.background { LegacyGlassShape(shape: shape) }
+            }
+        #else
+            self.background { LegacyGlassShape(shape: shape) }
+        #endif
+    }
+
+    /// 玻璃铺底 + 内容浮在上面：显式 ZStack 分层，玻璃一定在内容之下
+    @ViewBuilder
+    func orbGlassBackdrop<S: InsettableShape>(_ shape: S,
+                                             interactive: Bool = false,
+                                             glassID: String? = nil,
+                                             namespace: Namespace.ID? = nil) -> some View {
+        ZStack {
+            OrbGlassSurface(shape: shape, interactive: interactive, glassID: glassID, namespace: namespace)
+            self
+        }
+    }
+}
+
+/// 老系统兜底的玻璃底：单层材质 + 一根细描边（不自绘高光、不叠着色）
+private struct LegacyGlassShape<S: InsettableShape>: View {
+    let shape: S
+
+    var body: some View {
+        shape
+            .fill(.ultraThinMaterial)
+            .overlay { shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8) }
+    }
+}
+
 /// 悬浮球底：直接复用共享玻璃，球不再自己画深色实底 + 白色描边 + 0.9 半透明
 ///
 /// 形状取 `Capsule` 而不是 `Circle`：宽高相等时胶囊画出来就是一个正圆（圆态观感不变），
@@ -468,7 +537,8 @@ struct ToastView: View {
         .padding(.horizontal, 16).padding(.vertical, 12)
         // 提示条也是一块玻璃：走共享玻璃（系统 Liquid Glass / 老系统材质兜底），
         // 不再自己叠材质 + 白描边 + 黑板阴影那三层手绘模拟
-        .background { OrbGlassSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+        // 玻璃走统一入口，文字在玻璃之上
+        .orbGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 16)
     }
 }
