@@ -257,8 +257,9 @@ jobs:
     # 不要用 macos-15：长期排队到超时被取消（当初因此改用 macos-26）。
     # runner 池拥塞（排队 15 分钟拿不到机器 → job 被自动 cancelled，与代码无关）时，改仓库变量
     # AIRHAND_MACOS_RUNNER=macos-26-intel 即可切池，无需改文件、无需重跑整条 Release：Intel 镜像
-    # 通常秒级就能拿到机器，arm64 产物由交叉编译生成。注意 Intel 上编 arm64 桌面端属未验证路径，
-    # 首次切换请先走 Rebuild Apple（targets=macos, upload=false）验证。
+    # 通常秒级就能拿到机器，arm64 产物由交叉编译生成。
+    # 已验证（2026-12-05，Rebuild Apple run 47380463727，runner=macos-26-intel，targets=macos）：
+    # macOS arm64 job 在 Intel 镜像上构建成功，dmg 内主二进制 lipo 结果为单 arm64，版本 0.4.6-rc.2。
     runs-on: ${{ vars.AIRHAND_MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 90
     env:
