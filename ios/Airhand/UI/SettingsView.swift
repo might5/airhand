@@ -146,7 +146,7 @@ struct SettingsView: View {
                 // 布局页要在远程画面上弹，所以交给当前会话去开；没连着会话就没有这一行
                 Section {
                     Toggle(isOn: Binding(get: { app.games.defaultOn }, set: { app.games.setDefaultOn($0) })) {
-                        labeled("menu_game", "game_keys_desc")
+                        labeled("game_show", "game_keys_desc")
                     }
                     if app.session != nil {
                         Button(L.t("game_open")) {
