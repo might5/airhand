@@ -90,6 +90,8 @@ struct AppSettings: Codable, Equatable {
     /// 音画同步时的缓冲档位（毫秒，0 = 关闭）
     var avBufferMs: Int = AvBuffer.defaultMs
     var localCursor: Bool = true
+    /// 自适应分辨率（控制端的开关）：对方是电脑时，补屏用的虚拟显示器按本机屏幕的大小建。默认打开
+    var adaptiveRes: Bool = true
     var tipsShown: Bool = false
 
     init() {}
@@ -111,6 +113,7 @@ struct AppSettings: Codable, Equatable {
         // 读不出（旧文件）时用默认档位；存过 0（用户选关闭）就按关闭
         avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
+        adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
     }
 

@@ -678,6 +678,7 @@ class RemoteSession(
         if (!sentViewport) {
             sentViewport = true
             reportViewport()
+            pushAdaptive()
         }
     }
 
@@ -688,6 +689,13 @@ class RemoteSession(
         val h = min(m.widthPixels, m.heightPixels)
         Log.i(TAG, "reporting this screen's size ${w}x$h to the host")
         command { Commands.viewport(it, w, h) }
+    }
+
+    /** 把"自适应分辨率"开关的状态发给对方（见 [Settings.adaptiveRes]）。连上、开关变了时发 */
+    fun pushAdaptive() {
+        val on = app.settings.value.adaptiveRes
+        Log.i(TAG, "adaptive resolution: ${if (on) "on" else "off"}")
+        command { Commands.adaptive(it, on) }
     }
 
     // ───────────────────────────── 命令 ─────────────────────────────

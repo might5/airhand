@@ -103,6 +103,11 @@ data class Settings(
      * 关掉时只看画面里的（见 [app.airhand.android.ui.session.RemoteView]）
      */
     val localCursor: Boolean = true,
+    /**
+     * 自适应分辨率（控制端的开关，见 [Commands.adaptive]）：对方是电脑时，补屏用的虚拟显示器按本机屏幕的大小建，
+     * 画面不用再缩放；关掉就固定 1920×1080。默认打开
+     */
+    val adaptiveRes: Boolean = true,
     /** 外接鼠标的滚轮反过来滚（屏幕上的双指滑动不变） */
     val reverseWheel: Boolean = false,
     /** 外接鼠标滚轮的速度：百分比，[WHEEL_SPEED_MIN]..[WHEEL_SPEED_MAX] */
@@ -151,6 +156,7 @@ data class Settings(
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
         .put("localCursor", localCursor)
+        .put("adaptiveRes", adaptiveRes)
         .put("reverseWheel", reverseWheel)
         .put("wheelSpeed", wheelSpeed)
         .put("wheelMode", wheelMode.id)
@@ -192,6 +198,7 @@ data class Settings(
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
                 localCursor = o.optBoolean("localCursor", d.localCursor),
+                adaptiveRes = o.optBoolean("adaptiveRes", d.adaptiveRes),
                 reverseWheel = o.optBoolean("reverseWheel", d.reverseWheel),
                 wheelSpeed = o.optInt("wheelSpeed", d.wheelSpeed).takeIf { it in WHEEL_SPEED_MIN..WHEEL_SPEED_MAX } ?: d.wheelSpeed,
                 wheelMode = WheelMode.of(o.optStringOrNull("wheelMode")),

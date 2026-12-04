@@ -153,20 +153,6 @@ pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.prevent_sleep = Some(on));
 }
 
-/// 菜单栏图标的菜单里切换"自适应分辨率"（macOS，见 [`virtual_display`]）：写进 config.toml，马上生效，菜单里跟着变。
-/// 写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
-pub(crate) fn set_adaptive_resolution(hub: &StatusHub, on: bool) {
-    match config::save_adaptive_resolution(on) {
-        Ok(()) => {
-            virtual_display::set_adaptive(on);
-            info!(on, "adaptive resolution: changed");
-        }
-        Err(e) => warn!("can't change adaptive resolution: {e:#}"),
-    }
-    let on = virtual_display::adaptive();
-    hub.send_modify(|s| s.host.adaptive_resolution = Some(on));
-}
-
 /// 采集失败是不是因为缺少系统权限（这种情况由会话用 `Notice::MissingPermissions` 单独说明）。
 pub(crate) fn missing_permission(e: &anyhow::Error) -> bool {
     #[cfg(target_os = "macos")]
@@ -224,17 +210,13 @@ impl HostService {
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
         // 远程解锁：Linux 判断不了锁没锁（见 [`unlock`]），菜单里也就没有这一项
         let auto_unlock = unlock::supported().then(unlock::auto_unlock);
-        // 自适应分辨率只有 macOS 有（补屏那块虚拟显示器）
-        let adaptive_resolution = cfg!(target_os = "macos").then(virtual_display::adaptive);
         hub.send_if_modified(|s| {
             let changed = s.host.lock_on_end != lock_on_end
                 || s.host.prevent_sleep != prevent_sleep
-                || s.host.auto_unlock != auto_unlock
-                || s.host.adaptive_resolution != adaptive_resolution;
+                || s.host.auto_unlock != auto_unlock;
             s.host.lock_on_end = lock_on_end;
             s.host.prevent_sleep = prevent_sleep;
             s.host.auto_unlock = auto_unlock;
-            s.host.adaptive_resolution = adaptive_resolution;
             changed
         });
         let gate = DesktopGate::load(hub.clone());

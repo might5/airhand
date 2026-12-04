@@ -228,6 +228,12 @@ pub enum Command {
         w: u16,
         h: u16,
     },
+    /// 打开 / 关掉被控端的自适应分辨率（见 `airhand_proto::session` 的 `ControllerMsg::Adaptive`）。
+    /// 关着时被控端照默认的 1920×1080 建补屏用的虚拟显示器
+    Adaptive {
+        sid: u32,
+        on: bool,
+    },
     /// 把界面复制的文本发给被控端（网页版、Android：剪贴板由界面自己读）。走大块通道，网络慢、
     /// 前面还排着好几次没发完时丢掉这一次
     Clipboard {
@@ -280,6 +286,7 @@ impl Command {
             | Command::Mic { sid, .. }
             | Command::Privacy { sid, .. }
             | Command::Viewport { sid, .. }
+            | Command::Adaptive { sid, .. }
             | Command::Clipboard { sid, .. }
             | Command::ClipboardSync { sid, .. }
             | Command::ClipboardCleared { sid }
@@ -637,6 +644,7 @@ impl ControllerService {
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
             Command::Privacy { sid, on } => (sid, ControllerMsg::Privacy { on }),
             Command::Viewport { sid, w, h } => (sid, ControllerMsg::Viewport { w, h }),
+            Command::Adaptive { sid, on } => (sid, ControllerMsg::Adaptive { on }),
             Command::Unlock {
                 sid,
                 password,
@@ -813,6 +821,12 @@ impl ControllerService {
     /// 报 `0, 0`（这一端算不出可靠尺寸）就不参与；界面的尺寸变了才用再发一次
     pub fn viewport(&self, sid: u32, w: u16, h: u16) -> Result<(), Problem> {
         self.send(sid, ControllerMsg::Viewport { w, h })
+    }
+
+    /// 打开 / 关掉对方的自适应分辨率（被控端是电脑时才有用）：开着时对方补屏用的虚拟显示器按这一端的视口尺寸建，
+    /// 关着时照默认的 1920×1080。界面上切换开关时发一次
+    pub fn adaptive(&self, sid: u32, on: bool) -> Result<(), Problem> {
+        self.send(sid, ControllerMsg::Adaptive { on })
     }
 
     /// 断开会话（[`Command::Disconnect`]）

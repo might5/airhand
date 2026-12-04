@@ -145,6 +145,9 @@ object Commands {
      * （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
      */
     fun viewport(sid: Int, w: Int, h: Int): JSONObject = cmd("viewport", sid).put("w", w).put("h", h)
+
+    /** 打开 / 关掉对方的自适应分辨率（开着时本机报的屏幕尺寸才决定对方补屏那块虚拟显示器的大小） */
+    fun adaptive(sid: Int, on: Boolean): JSONObject = cmd("adaptive", sid).put("on", on)
     fun clipboard(sid: Int, text: String): JSONObject = cmd("clipboard", sid).put("text", text)
 
     /**

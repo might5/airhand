@@ -413,6 +413,12 @@ struct OrbToolbar: View {
                 }
             }
             Divider().overlay(hairline).padding(.vertical, 4)
+            // 控制端的开关（记在设置里，见 AppSettings.adaptiveRes）：对方补屏用的虚拟显示器按本机屏幕大小建
+            row(L.t("adaptive_res"), L.t("adaptive_res_desc"), check: app.settings.adaptiveRes) {
+                app.settings.adaptiveRes.toggle()
+                session.pushAdaptive()
+            }
+            Divider().overlay(hairline).padding(.vertical, 4)
             let usable = session.usableCodecs
             let auto = app.settings.codec.isEmpty || !usable.contains(where: { $0.wire == app.settings.codec })
             row(L.t("codec"), L.t("codec_auto_value", usable.first?.short ?? "H.264"), check: auto) {

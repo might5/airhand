@@ -55,6 +55,8 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const [draftKbps, setDraftKbps] = useState(s.settings.bitrateKbps);
   const timer = useRef<number | undefined>(undefined);
   const adaptiveId = useId();
+  const adaptiveResId = useId();
+  const adaptiveRes = useStore((st) => st.adaptiveRes);
   const cur = s.settings;
   const preset = matchPreset(cur);
 
@@ -102,6 +104,16 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
               </button>
             ))}
           </div>
+
+          {/* 控制端的开关（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建 */}
+          <Label text={t("quality.adaptiveRes")} hint={t("quality.adaptiveResHint")} htmlFor={adaptiveResId} />
+          <input
+            id={adaptiveResId}
+            type="checkbox"
+            className="switch"
+            checked={adaptiveRes}
+            onChange={(e) => store.setAdaptiveRes(e.target.checked)}
+          />
 
           <Label text={t("quality.bitrate")} hint={`0.5 ~ 100 Mbps · ${t("quality.idleHint")}`} />
           <div className="qp-bitrate">

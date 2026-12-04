@@ -289,19 +289,6 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             None::<&str>,
         )?)?;
     }
-    // 自适应分辨率（macOS，见 host::virtual_display）：同上，只在被控端在运行、知道现在的设置时才有
-    if st.shows_host()
-        && let Some(on) = st.host.adaptive_resolution
-    {
-        settings.append(&CheckMenuItem::with_id(
-            app,
-            "adaptive_resolution",
-            tr!("自适应分辨率", "Adaptive resolution"),
-            true,
-            on,
-            None::<&str>,
-        )?)?;
-    }
     // 允许控制端远程解锁本机屏幕（见 host::unlock）：同上，只在被控端在运行、这个平台做得到时才有
     if st.shows_host()
         && let Some(on) = st.host.auto_unlock

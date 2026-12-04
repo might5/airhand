@@ -568,6 +568,7 @@ final class RemoteSession {
         if !sentViewport {
             sentViewport = true
             reportViewport()
+            pushAdaptive()
         }
     }
 
@@ -584,6 +585,14 @@ final class RemoteSession {
             Log.info("reporting this screen's size \(w)x\(h) to the host")
             self.command { Commands.viewport($0, w, h) }
         }
+    }
+
+    /// 把"自适应分辨率"开关的状态发给被控端（见 `AppSettings.adaptiveRes`、`Commands.adaptive`）：它按本机报的
+    /// 屏幕尺寸建补屏用的虚拟显示器。连上、开关变了时发
+    func pushAdaptive() {
+        let on = app?.settings.adaptiveRes ?? true
+        Log.info("adaptive resolution: \(on ? "on" : "off")")
+        command { Commands.adaptive($0, on) }
     }
 
     // ───────────────────────────── 命令 ─────────────────────────────

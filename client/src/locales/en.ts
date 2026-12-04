@@ -132,6 +132,9 @@ const en: Record<MsgKey, Msg> = {
   "quality.noEncoder": "The remote computer has no hardware encoder for this format",
   "quality.adaptive": "Adaptive bitrate",
   "quality.adaptiveHint": "Lowers the bitrate when the network is congested and ramps back up afterwards",
+  "quality.adaptiveRes": "Adaptive resolution",
+  "quality.adaptiveResHint":
+    "When the other side is a computer, the virtual display it creates for screen-less use takes this window's size, so the picture isn't scaled; off keeps 1920×1080. Saved on this computer, shared by all sessions",
   "quality.encoder": "Encoder: {name} ({kind}) · {size}",
   "quality.hardware": "hardware",
   "quality.software": "software",

@@ -264,6 +264,7 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::Mic { enabled } => Request::Mic(enabled),
         ControllerMsg::Privacy { on } => Request::Privacy(on),
         ControllerMsg::Viewport { w, h } => Request::Viewport { w, h },
+        ControllerMsg::Adaptive { on } => Request::Adaptive(on),
         ControllerMsg::Unlock { password, submit } => Request::Unlock(UnlockRequest {
             password,
             submit,

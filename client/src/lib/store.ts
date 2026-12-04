@@ -79,6 +79,11 @@ interface State {
    * 关掉时只看画面里的。所有会话通用，默认打开（见 session.ts 的 applyCursor）
    */
   localCursor: boolean;
+  /**
+   * 自适应分辨率：被控端补屏用的虚拟显示器按这里窗口的大小建（见 airhand_proto 的 ControllerMsg::Adaptive）。
+   * 由控制端打开 / 关掉，记在本机，所有会话通用，默认打开
+   */
+  adaptiveRes: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -88,6 +93,7 @@ const CHROME_KEY = "airhand.chrome";
 const TOUCH_MODE_KEY = "airhand.touchMode";
 const AV_SYNC_KEY = "airhand.avSync";
 const AV_BUFFER_KEY = "airhand.avBuffer";
+const ADAPTIVE_RES_KEY = "airhand.adaptiveRes";
 
 /** 上次选的界面密度（读不到就是完整界面） */
 export function loadChrome(): Chrome {
@@ -122,6 +128,15 @@ export function loadTouchMode(): TouchMode {
 export function loadLocalCursor(): boolean {
   try {
     return globalThis.localStorage?.getItem(LOCAL_CURSOR_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** 自适应分辨率（读不到或没存过就是开：被控端按这里窗口的大小建虚拟显示器） */
+export function loadAdaptiveRes(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(ADAPTIVE_RES_KEY) !== "0";
   } catch {
     return true;
   }
@@ -190,6 +205,7 @@ let state: State = {
   immersive: false,
   chrome: loadChrome(),
   enhance: loadEnhance(),
+  adaptiveRes: loadAdaptiveRes(),
   touchMode: loadTouchMode(),
   localCursor: loadLocalCursor(),
 };
@@ -255,6 +271,13 @@ export const store = {
     if (chrome === state.chrome) return;
     saveLocal(CHROME_KEY, chrome);
     set({ chrome });
+  },
+  /** 自适应分辨率：记下来，所有会话马上把开关状态发给被控端 */
+  setAdaptiveRes: (adaptiveRes: boolean) => {
+    if (adaptiveRes === state.adaptiveRes) return;
+    saveLocal(ADAPTIVE_RES_KEY, adaptiveRes ? "1" : "0");
+    set({ adaptiveRes });
+    for (const s of state.sessions) s.pushAdaptive();
   },
   /** 画面增强：记下来，所有会话马上按它重画 */
   setEnhance: (enhance: EnhanceLevel) => {

@@ -119,10 +119,6 @@ pub struct Settings {
     /// 允许控制端远程解锁本机屏幕（`auto_unlock`，见 `host::unlock`）。模板里没有它：默认不允许，
     /// 要开就自己写上 `auto_unlock = true`（或者在更大的应用里勾选）
     pub auto_unlock: bool,
-    /// 自适应分辨率（`adaptive_resolution`，macOS 被控端，见 `host::virtual_display`）：开着时补屏那块虚拟显示器
-    /// 按第一个连上来的控制端的屏幕尺寸建，关着时照默认的 1920×1080。模板里没有它：在菜单栏图标的菜单里切换时写入
-    /// （[`save_adaptive_resolution`]，马上生效，不用重新启动）
-    pub adaptive_resolution: bool,
     /// 远程控制时暂停隔空投送（`pause_awdl`，macOS，见 `awdl`）。模板里没有它：在菜单栏图标的菜单里切换时写入
     /// （[`save_pause_awdl`]，马上生效，不用重新启动）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -143,7 +139,6 @@ impl Default for Settings {
             prevent_sleep: false,
             auto_unlock: false,
             pause_awdl: false,
-            adaptive_resolution: true,
             saved_code: None,
         }
     }
@@ -265,9 +260,6 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("pause_awdl").and_then(|v| v.as_bool()) {
         s.pause_awdl = v;
-    }
-    if let Some(v) = doc.get("adaptive_resolution").and_then(|v| v.as_bool()) {
-        s.adaptive_resolution = v;
     }
     if let Some(v) = doc.get("language").and_then(|v| v.as_str()) {
         s.language = Lang::from_code(v);
@@ -545,9 +537,6 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("pause_awdl").and_then(Item::as_bool) {
         put_pause_awdl(&mut doc, on);
-    }
-    if let Some(on) = old.get("adaptive_resolution").and_then(Item::as_bool) {
-        put_adaptive_resolution(&mut doc, on);
     }
     if let (Some(from), Some(to)) = (
         old.get("code").and_then(Item::as_table_like),
@@ -857,32 +846,6 @@ fn prevent_sleep_note() -> String {
     tr!(
         "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏图标的菜单\"不自动睡眠\"里切换时记下\n",
         "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch \"Prevent automatic sleeping\" in the menu bar icon's menu\n"
-    )
-}
-
-/// 保存"自适应分辨率"（菜单栏图标的菜单里切换的，macOS）
-pub fn save_adaptive_resolution(on: bool) -> Result<()> {
-    edit(|doc| {
-        put_adaptive_resolution(doc, on);
-        Ok(())
-    })
-}
-
-/// 写入 `adaptive_resolution`（模板里没有：默认自适应。加上时带一段说明）
-fn put_adaptive_resolution(doc: &mut DocumentMut, on: bool) {
-    put_setting(
-        doc,
-        "adaptive_resolution",
-        toml_edit::value(on),
-        adaptive_resolution_note,
-    );
-}
-
-/// `adaptive_resolution` 前面的说明
-fn adaptive_resolution_note() -> String {
-    tr!(
-        "# 自适应分辨率（macOS）：补屏那块虚拟显示器按第一个连上来的控制端的屏幕尺寸建，后来连上的不跟着改；\n# 第一个断开之后，再按还连着的那个改。关掉就固定 1920×1080。在菜单栏图标的菜单\"自适应分辨率\"里切换时记下\n",
-        "# Adaptive resolution (macOS): the fill-in virtual display takes the size of the first controller that connects; later ones don't change it, and after the first one leaves it follows whichever is still connected. Off keeps 1920×1080. Saved when you switch \"Adaptive resolution\" in the menu bar icon's menu\n"
     )
 }
 

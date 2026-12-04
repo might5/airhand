@@ -1535,8 +1535,19 @@ export class RemoteSession {
     return s;
   }
 
+  /**
+   * 把"自适应分辨率"开关的状态发给被控端（见 store 的 adaptiveRes）：它按这里窗口的大小建补屏用的虚拟显示器。
+   * 连上、开关变了时发；重复发没有副作用
+   */
+  pushAdaptive() {
+    if (this.sid === null) return;
+    this.command({ cmd: "adaptive", sid: this.sid, on: store.get().adaptiveRes });
+  }
+
   private pushSettings() {
     if (this.sid === null) return;
+    // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次
+    this.pushAdaptive();
     // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
     // 别把刚换的格式又按旧报告改回去
     this.codecAskedAt = performance.now();

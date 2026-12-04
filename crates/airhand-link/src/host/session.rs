@@ -162,6 +162,8 @@ pub enum Request {
         w: u16,
         h: u16,
     },
+    /// 打开 / 关掉自适应分辨率（见 `airhand_proto::session` 的 [`ControllerMsg::Adaptive`]）
+    Adaptive(bool),
 }
 
 /// 一次解锁请求（[`Request::Unlock`]）

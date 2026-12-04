@@ -140,6 +140,9 @@ export default {
   "quality.noEncoder": "对方电脑没有该格式的硬件编码器",
   "quality.adaptive": "自适应码率",
   "quality.adaptiveHint": "网络拥塞时自动降低码率，恢复后逐步回升",
+  "quality.adaptiveRes": "自适应分辨率",
+  "quality.adaptiveResHint":
+    "对方是电脑时，补屏用的虚拟显示器按这里窗口的大小建，画面不用再缩放；关掉就固定 1920×1080。记在本机，所有连接通用",
   "quality.encoder": "当前编码器：{name}（{kind}） · {size}",
   "quality.hardware": "硬件",
   "quality.software": "软件",

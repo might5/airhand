@@ -97,6 +97,9 @@ enum Commands {
         c["h"] = h
         return c
     }
+    /// 打开 / 关掉对方的自适应分辨率（`airhand_proto::session` 的 `ControllerMsg::Adaptive`）：开着时本机报的
+    /// 屏幕尺寸才决定对方补屏那块虚拟显示器的大小
+    static func adaptive(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("adaptive", sid); c["on"] = on; return c }
     /// 让对方替本机把它的屏幕解开（见 `airhand_proto::session` 的"远程解锁"）：密码只走这条命令，
     /// 不进 `settings` 之类会被重发的东西。`submit` 为 true 表示这次就投键击
     static func unlock(_ sid: UInt32, _ password: String) -> JSON {

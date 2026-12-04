@@ -195,6 +195,8 @@
     <string name="av_buffer_off">Off</string>
     <string name="av_buffer_value">%1$d ms</string>
     <string name="show_stats">Show stats overlay</string>
+    <string name="adaptive_res">Adaptive resolution</string>
+    <string name="adaptive_res_desc">When the other side is a computer, the virtual display it creates takes this device's screen size, so the picture isn't scaled; off keeps 1920x1080</string>
     <string name="show_stats_desc">Show the path, codec, frame rate, resolution, bitrate, decoder, latency and stalled frames above the remote screen</string>
     <string name="auto_rotate">Auto-rotate screen</string>
     <string name="auto_rotate_desc">Follow your phone\'s physical orientation automatically; you can still rotate manually in the menu</string>

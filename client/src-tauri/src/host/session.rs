@@ -769,6 +769,8 @@ impl Platform for Desktop {
                 let displays = self.stream_displays();
                 self.injector.handle(events, &displays);
             }
+            // 控制端在界面上开 / 关自适应分辨率（见 virtual_display）：开着时它报的视口尺寸才定虚拟屏大小
+            Request::Adaptive(on) => self.screens.want_adaptive(on),
             Request::Settings(s) => {
                 self.settings = s;
                 for (stream, p) in self.pipelines.iter().enumerate() {

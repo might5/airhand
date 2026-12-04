@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Dns
@@ -207,6 +208,9 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
             when (current) {
                 SettingsCategory.VIDEO -> {
                     Item(Icons.Outlined.HighQuality, stringResource(R.string.default_quality), presetName(Preset.of(s.preset))) { dialog = "preset" }
+                    Toggle(Icons.Outlined.AspectRatio, stringResource(R.string.adaptive_res), stringResource(R.string.adaptive_res_desc), s.adaptiveRes) { v ->
+                        app.updateSettings { it.copy(adaptiveRes = v) }
+                    }
                     Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
                         app.updateSettings { it.copy(showStats = v) }
                     }

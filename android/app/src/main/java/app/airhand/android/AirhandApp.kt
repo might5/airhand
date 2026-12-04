@@ -97,6 +97,8 @@ class AirhandApp : Application() {
         val old = settings.value
         settings.update(f)
         val now = settings.value
+        // 自适应分辨率的开关变了：马上告诉对方（见 Settings.adaptiveRes）
+        if (old.adaptiveRes != now.adaptiveRes) _session.value?.pushAdaptive()
         val trustReset = old.trustedFp.isNotEmpty() && now.trustedFp.isEmpty()
         if (old.server != now.server || old.fingerprint != now.fingerprint || old.deviceName != now.deviceName || trustReset) {
             endSession()

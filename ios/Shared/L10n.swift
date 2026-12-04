@@ -82,6 +82,8 @@ enum L {
         "server_restart_note": "保存后用新的设置重新连接服务器",
         // 画质预设
         "preset_saver": "省流", "preset_saver_desc": "720p · 24 fps · 1.2 Mbps，适合移动网络",
+        "adaptive_res": "自适应分辨率",
+        "adaptive_res_desc": "对方是电脑时，补屏用的虚拟显示器按本机屏幕大小建，画面不用缩放；关掉固定 1920×1080",
         "preset_balanced": "均衡", "preset_balanced_desc": "1080p · 30 fps · 4 Mbps",
         "preset_smooth": "流畅", "preset_smooth_desc": "1080p · 60 fps · 8 Mbps",
         "preset_hd": "高清", "preset_hd_desc": "1440p · 60 fps · 16 Mbps",
@@ -273,6 +275,8 @@ enum L {
         "codec_auto": "Automatic", "codec_auto_value": "Automatic (%@)", "show_tips": "Gestures",
         "server_restart_note": "Saving reconnects with the new settings",
         "preset_saver": "Data saver", "preset_saver_desc": "720p · 24 fps · 1.2 Mbps, for mobile data",
+        "adaptive_res": "Adaptive resolution",
+        "adaptive_res_desc": "When the other side is a computer, the virtual display it creates takes this device's screen size, so the picture isn't scaled; off keeps 1920×1080",
         "preset_balanced": "Balanced", "preset_balanced_desc": "1080p · 30 fps · 4 Mbps",
         "preset_smooth": "Smooth", "preset_smooth_desc": "1080p · 60 fps · 8 Mbps",
         "preset_hd": "HD", "preset_hd_desc": "1440p · 60 fps · 16 Mbps",

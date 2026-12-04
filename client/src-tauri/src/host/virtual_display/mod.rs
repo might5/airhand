@@ -52,7 +52,6 @@ mod plan;
 mod topology;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -145,6 +144,9 @@ struct Wanted {
     /// 每个会话报上来的视口尺寸（像素，见 [`Lease::want_size`]）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     sizes: HashMap<u64, (u32, u32)>,
+    /// 在界面上开了自适应分辨率的会话（见 [`Lease::want_adaptive`]）：只有它们报的尺寸算数
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    adaptive: HashSet<u64>,
     /// 自适应分辨率：正在等的尺寸和它是从什么时候起要的（稳定 [`SIZE_SETTLE`] 之后才建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     size_pending: Option<((u32, u32), Instant)>,
@@ -180,7 +182,10 @@ impl Wanted {
     /// 看下一个）。`None`：谁都没报过，照默认的 1920×1080 建
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn size_target(&self) -> Option<(u32, u32)> {
-        self.order.iter().find_map(|id| self.sizes.get(id).copied())
+        self.order
+            .iter()
+            .filter(|id| self.adaptive.contains(id))
+            .find_map(|id| self.sizes.get(id).copied())
     }
 
     fn poke(&mut self) {
@@ -202,35 +207,6 @@ static HUB: LazyLock<Hub> = LazyLock::new(|| Hub {
 /// 被控端的设置允许防窥模式
 fn allowed() -> bool {
     crate::config::settings().privacy_mode
-}
-
-/// 自适应分辨率（菜单里的开关，`config.toml` 的 `adaptive_resolution`）：开着时补屏那块虚拟显示器按第一个连上来的
-/// 控制端的视口尺寸建，关着时照原来的 1920×1080。启动时按配置，菜单里切换的马上生效
-static ADAPTIVE: LazyLock<AtomicBool> = LazyLock::new(|| {
-    AtomicBool::new(crate::config::settings().adaptive_resolution)
-});
-
-/// 开着自适应分辨率
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn adaptive() -> bool {
-    ADAPTIVE.load(Ordering::Acquire)
-}
-
-/// 打开 / 关掉自适应分辨率，马上生效（保存进 `config.toml` 的是调用的一方，见 `host::set_adaptive_resolution`）：
-/// 尺寸重新从第一个控制端算起，管理线程马上按新的建
-pub fn set_adaptive(on: bool) {
-    if ADAPTIVE.swap(on, Ordering::AcqRel) == on {
-        return;
-    }
-    tracing::info!(on, "adaptive resolution: changed");
-    let mut w = HUB.wants.lock().unwrap();
-    // 关掉：按默认的建；打开：从现在的第一个控制端算起（见 [`wanted_size`]）
-    w.size_pending = None;
-    w.size_applied = match (on, w.size_target()) {
-        (true, Some(size)) => Some(size),
-        _ => None,
-    };
-    w.poke();
 }
 
 /// 控制端报来的视口尺寸收成能建的桌面尺寸：等比缩到长边不超过 [`SIZE_MAX`]、短边不小于 [`SIZE_MIN_SHORT`]，
@@ -255,15 +231,12 @@ fn fitted(w: u32, h: u32) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// 自适应分辨率现在该建多大的桌面（像素）；`None`：关闭着、或者控制端没报过，照默认的 1920×1080
+/// 自适应分辨率现在该建多大的桌面（像素）；`None`：没有控制端开着自适应、或者它没报过，照默认的 1920×1080
 ///
 /// 控制端报的尺寸要稳定 [`SIZE_SETTLE`] 才算数：拖动窗口时尺寸一直在变，等它停下来再重建。
 /// 第一个连上来的控制端断开之后，尺寸自然轮到还在的下一个（[`Wanted::size_target`]）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) fn wanted_size(now: Instant) -> Option<(u32, u32)> {
-    if !adaptive() {
-        return None;
-    }
     let mut w = HUB.wants.lock().unwrap();
     let target = w.size_target();
     // 已经是在用的那个（或者一直没人报得出）：不用等
@@ -443,6 +416,33 @@ impl Lease {
         }
         w.poke();
     }
+
+    /// 控制端打开 / 关掉自适应分辨率（`on`，见 `airhand_proto::session` 的 `ControllerMsg::Adaptive`）：
+    /// 开着时它报的视口尺寸才决定补屏那块虚拟显示器的大小，关掉就回到默认的 1920×1080
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn want_adaptive(&self, on: bool) {
+        let mut w = HUB.wants.lock().unwrap();
+        if !w.sessions.contains(&self.session_id) {
+            return;
+        }
+        let changed = if on {
+            w.adaptive.insert(self.session_id)
+        } else {
+            w.adaptive.remove(&self.session_id)
+        };
+        if !changed {
+            return;
+        }
+        tracing::info!(
+            session_id = self.session_id,
+            on,
+            "the controller switched adaptive resolution"
+        );
+        // 换回默认尺寸、或者改按另一个控制端的尺寸：不用等稳定，马上按新的算
+        w.size_pending = None;
+        w.size_applied = w.size_target();
+        w.poke();
+    }
 }
 
 impl Drop for Lease {
@@ -453,6 +453,7 @@ impl Drop for Lease {
         // 它报的尺寸也不算了：自适应分辨率接着照还在的第一个控制端（见 [`wanted_size`]）
         w.order.retain(|&id| id != self.session_id);
         w.sizes.remove(&self.session_id);
+        w.adaptive.remove(&self.session_id);
         if w.holders.remove(&self.session_id) && w.holders.is_empty() {
             // 打开防窥的都走了：接着开着，远程控制结束了才关（先锁屏，或者给断线的重连的时间，见 host::ending）
             w.linger = Some(now + PRIVACY_HOLD_MAX);

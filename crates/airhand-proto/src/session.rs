@@ -753,6 +753,13 @@ pub enum ControllerMsg {
         #[n(1)]
         h: u16,
     },
+    /// 控制端打开 / 关掉被控端的自适应分辨率：开着时被控端补屏那块虚拟显示器按第一个连上来的控制端的视口尺寸建
+    /// （见 [`ControllerMsg::Viewport`]），关着时照默认的 1920×1080。只有报出视口的控制端开了才算数
+    #[n(16)]
+    Adaptive {
+        #[n(0)]
+        on: bool,
+    },
 }
 
 impl ControllerMsg {
@@ -771,7 +778,8 @@ impl ControllerMsg {
             | Self::Mic { .. }
             | Self::Privacy { .. }
             | Self::Unlock { .. }
-            | Self::Viewport { .. } => SessionLane::Control,
+            | Self::Viewport { .. }
+            | Self::Adaptive { .. } => SessionLane::Control,
         }
     }
 }
