@@ -1257,10 +1257,8 @@ final class FloatingMenuButton: UIView {
         // 底色不再自己画：深色实底 + 白描边 + 0.9 半透明那套在明亮画面上比菜单卡片闷，
         // 现在交给玻璃层 OrbBallSurface（跟主栏 / 二级面板同一块玻璃、同一档染色、同一套系统透明度）
         backgroundColor = .clear
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.4
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 0, height: 3)
+        // 不给玻璃加外投影：Liquid Glass 的层级感由系统渲染（玻璃会自己从下方内容取光），
+        // 手写一层黑板阴影既违反「不手绘玻璃光影」，也会在明亮画面上糊出一圈脏边
         content.clipsToBounds = true
         content.isUserInteractionEnabled = false
         addSubview(content)
@@ -1441,9 +1439,7 @@ final class FloatingMenuButton: UIView {
         } else {
             icon.frame = bounds.insetBy(dx: 13, dy: 13)
         }
-        // 背景改成透明后，阴影没内容可依，得自己给一条路径：圆角半径取半高，
-        // 圆态画出来是正圆，药丸态两端自然成半圆，阴影也是连着的一条
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: h / 2).cgPath
+        // 玻璃层跟着球一起变形：圆态是正圆，延展成药丸时同一块玻璃跟着拉长，不再有第二种渲染
     }
 
     /// 圆球（不含延展部分）的左上角：位置比例记的始终是圆球本身，药丸怎么长都不影响还原

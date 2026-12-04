@@ -88,59 +88,30 @@ struct AppMark: View {
 
 // ───────────────────────────── 液态玻璃 ─────────────────────────────
 
-/// 悬浮菜单玻璃的参数（只在这里调，主栏 / 二级面板 / 悬浮球共用同一套）。
+/// 全 App **唯一**的玻璃渲染入口：悬浮球、首页三处（状态药丸 / 粘贴胶囊 / dock）、
+/// 会话页状态条与二级面板、提示条、键盘工具条、游戏布局编辑条，全部走这一个 View。
 ///
-/// 踩过的坑：`Glass.regular.tint(c)` 里颜色的 alpha 只决定「着色浓淡」，
-/// 并不控制系统玻璃本身的厚度 / 不透明度——所以把染色 0.5 降到 0.3，实机看不出任何变化。
-/// 透明度完全交回系统：iOS 26 的玻璃由系统 Liquid Glass 渲染，跟随
-/// 「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的用户偏好（选「透明」更通透，
-/// 选「色调」系统自己加不透明度）。这里不手写任何 opacity、也不再自行判断辅助功能开关
-/// 去切实色，否则就是拿手写的常量把系统偏好削平。
-enum OrbGlass {
-    /// 玻璃染色浓度（只影响着色深浅，只着色不压透明度：alpha 越小越接近无染色玻璃）。
-    /// 悬浮球与菜单卡片（主栏 / 二级面板）**共用这一个值**——同一段渲染代码、同一个变体、同一浓度，
-    /// 不再给卡片留更淡的兜底值。
-    /// 0.30 → 0.12：球延展成药丸后面积一大，原来这层着色在远程画面上糊成半块深色板，压得背景看不见。
-    static let tint: Double = 0.12
-    /// **一律 `Glass.regular`**。历史上这里用 `Glass.clear` 求「真通透」，但 clear 的亮度完全
-    /// 依赖背景、系统为可读性要额外维持背景采样；首页 3 块玻璃长期挂在深色静态渐变上，
-    /// 通透收益接近零、代价却是常驻的离屏合成。改成 regular：玻璃自带底色厚度，
-    /// 静态背景下的开销明显更省，观感上「药丸/卡片」也不会再糊成半块深色板。
-    static let clearVariant: Bool = false
-    /// 菜单卡片的衬底暗度（0 = 不垫，悬浮球 / 药丸保持纯通透，**不受此值影响**）。
-    ///
-    /// 为什么卡片要单独垫一层：`Glass.clear` 只负责「透」，亮度完全跟着底下的远程画面走。
-    /// 小面积的球压在画面上时透出来还像一块玻璃，但主栏 / 二级面板面积一大，
-    /// 底下是明亮的浅色画面时整块卡片就跟着发亮，白字压上去就糊了（药丸有衬底感、卡片没有，
-    /// 所以同一套玻璃看着两个亮度）。系统玻璃的透明度归系统管、染色 alpha 又只改着色不改厚度，
-    /// 想「比系统通透再暗一档」只能在玻璃**底下**垫一层自己颜色的半透明底：玻璃先把这层底磨开，
-    /// 于是卡片拿到一块均匀的深色磨砂，文字对比度稳住，同时系统的「透明 / 色调」偏好照旧生效，
-    /// 通透的模糊感也还在（垫的是半透明，不是实色）。
-    static let cardDim: Double = 0.55
-}
-
-/// 球与菜单卡片**共用**的同一段玻璃渲染：同一个变体判断、同一套 `OrbGlass` 参数、
-/// 同一套透明度来源（iOS 26 系统 Liquid Glass；老系统 `GlassSurface` 材质兜底）。
-/// 以前这三处各写一份，参数漂了就一边闷一边透，现在只有这一份。
+/// 严格按苹果 Liquid Glass 规范（WWDC25「Meet Liquid Glass」/「Build a SwiftUI app with Liquid Glass」）：
+/// 1. **只用系统 API 生成玻璃**：`Color.clear.glassEffect(_:in:)`，变体一律 `Glass.regular`。
+///    不手写 opacity、不叠白色高光渐变、不给玻璃描边、不给玻璃加投影——那些都是自绘模拟。
+/// 2. **不染色**：不使用 `Glass.tint`。染色只应用于表达语义（强调某个按钮），不用来压明暗。
+///    历史上的 `tint(0.5)` 就是拿染色替玻璃撑场面，已删除。
+/// 3. **玻璃底下不垫任何衬底**：垫层会被系统认作「玻璃下的内容层」，backdrop 缓冲常驻有效，
+///    静态画面也在维持离屏合成（无会话首页发热的主因之一）。历史上的 `dim` 垫层已删除。
+/// 4. **同屏相邻玻璃必须进 `GlassGroup`（`GlassEffectContainer`）**统一采样，不要每块各自采样一遍。
+/// 5. **需要展开 / 收起的玻璃传 `glassID` + `namespace`**，由系统负责 morph 形变，不自己写 scale/opacity 过渡。
+/// 6. **可交互玻璃**（整块可点）传 `interactive: true`，交给 `Glass.interactive()` 出按压高光与形变；
+///    玻璃上的图标按钮**不再叠第二块玻璃**（玻璃套玻璃违规），改用按压缩放（`DockIconButtonStyle`）。
+///
+/// 老系统（无 Liquid Glass）退回**单层** `.ultraThinMaterial` + 一根细描边：材质由系统给，
+/// 不是自绘高光，也不再叠第二层着色。
 struct OrbGlassSurface<S: InsettableShape>: View {
     let shape: S
-    /// 染色浓度（球与卡片统一取 `OrbGlass.tint`）
-    var tint: Double = OrbGlass.tint
-    /// 比系统玻璃再暗一档的浓度（0 = 不加浓）。卡片传 `OrbGlass.cardDim` 让白字压在亮画面上不发糊，
-    /// 球保持 0：球面积小，透出来本来就像一块玻璃。
-    /// **注意：这个浓度是折算进玻璃自身的 `tint`，不是垫在玻璃下方**（垫层会被系统当成玻璃下的内容层，
-    /// 导致 backdrop 缓冲常驻、静态也维持离屏合成）。
-    var dim: Double = 0
-    /// 染色的基色，默认 `Theme.card`（深色玻璃，压在远程画面上不发亮）。
-    /// **传 `nil` 表示不染色**——纯系统 `Glass.regular`，苹果 Dock / 工具栏的标准形态。
-    /// 首页三处（状态药丸、粘贴按钮、底部 dock）一律用 `nil`：Dock 的观感来自
-    /// 「玻璃之下有可采样的内容层次」，而不是给玻璃刷一层颜色补亮。
-    /// 只改染色基色，不额外垫层，也不影响透明度的系统来源。
-    var tintColor: Color? = Theme.card
-    /// 可交互玻璃：系统会在按压时给出高光与形变反馈（`Glass.interactive()`）。
-    /// Dock 里点图标用的是「整块玻璃 + 内容自身响应」，所以只有**整块都可点**的区域传 `true`
-    /// （如粘贴胶囊），内部图标按钮不叠第二块玻璃、改用按压缩放。
+    /// 可交互玻璃：整块都可点的区域传 `true`（如粘贴胶囊、悬浮球）
     var interactive: Bool = false
+    /// 参与容器 morph 的标识（配合 `namespace` 使用），如状态条 → 二级面板的展开
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
 
     var body: some View {
         #if compiler(>=6.2)
@@ -155,42 +126,26 @@ struct OrbGlassSurface<S: InsettableShape>: View {
     }
 
     #if compiler(>=6.2)
-        /// iOS 26 液态玻璃：不手写 opacity，透明度由系统 Liquid Glass 渲染。
-        ///
-        /// **不在玻璃底下垫实色衬底**。以前 `dim > 0` 时会在 `shape` 里铺一层半透明深色再盖玻璃，
-        /// 系统会把垫层认作「玻璃下的内容层」，backdrop 缓冲因此常驻有效——静态画面也在维持离屏合成，
-        /// 这是无会话首页发热的主因之一，也偏离苹果「玻璃明暗只能用 tint 表达、不得垫层」的规范。
-        /// 现在压暗改为把浓度折进玻璃自身的 tint（见 `glass`），玻璃仍是完整的一块。
+        /// iOS 26 系统液态玻璃：不染色、不垫层、不描边、不投影，明暗与透明度全归系统，
+        /// 跟随「设置 → 显示与亮度 → Liquid Glass → 透明 / 色调」的用户偏好。
         @available(iOS 26.0, *)
+        @ViewBuilder
         private var liquid: some View {
-            Color.clear.glassEffect(glass, in: shape)
-        }
-
-        /// 系统玻璃本体：变体 + 染色。`dim`（想比系统再暗一档的浓度）折算进 tint，
-        /// 而不是垫在玻璃下方。
-        @available(iOS 26.0, *)
-        private var glass: Glass {
-            var base: Glass = OrbGlass.clearVariant ? .clear : .regular
-            if interactive { base = base.interactive() }
-            // 不染色 = 纯系统本体，Dock 的标准形态
-            guard let tintColor else { return base }
-            return base.tint(tintColor.opacity(min(1, tint + dim * 0.55)))
+            let base: Glass = interactive ? .regular.interactive() : .regular
+            if let glassID, let namespace {
+                Color.clear
+                    .glassEffect(base, in: shape)
+                    .glassEffectID(glassID, in: namespace)
+            } else {
+                Color.clear.glassEffect(base, in: shape)
+            }
         }
     #endif
 
-    /// 老系统兜底：**只有一层**材质（.ultraThinMaterial 是最薄的一档）+ 一根细描边定边。
-    ///
-    /// 之前这里转手交给 `GlassSurface`，而它会再叠两层：先垫一层自家深色 tint、又盖一层白色高光渐变，
-    /// 底下才是材质 —— 球和菜单卡片放在远程画面上就是「两层磨砂叠着」，卡片面积一大，看着就比球更闷、
-    /// 还多出一层说不清的模糊。这里不再叠着色层与高光层，材质之外只留描边（描边是线条，不是模糊层）。
+    /// 老系统兜底：只有一层材质 + 一根定边描边，不叠着色层、不叠高光层。
     private var fallback: some View {
         shape
             .fill(.ultraThinMaterial)
-            // 衬底从「材质下方」挪到「材质上方」：老系统没有新系统那种 backdrop 常驻，
-            // 但两层观感要一致，不出现「高版本深、低版本亮」；衬底在材质之下时系统还会多算一层混合
-            .overlay {
-                if dim > 0 { shape.fill((tintColor ?? Theme.card).opacity(dim)) }
-            }
             .overlay {
                 shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
             }
@@ -206,49 +161,7 @@ struct OrbBallSurface: View {
     var body: some View {
         // 不染色 + interactive：和首页三处、菜单卡片同一套 Dock 标准。
         // 球是整块可点的区域（点击开菜单、拖动换位），交给系统玻璃给按压高光与形变。
-        OrbGlassSurface(shape: Capsule(), tintColor: nil, interactive: true)
-    }
-}
-
-/// 液态玻璃面板：新系统走系统 Liquid Glass，老系统用材质 + 高光描边兜底，两边观感一致
-struct GlassSurface<S: InsettableShape>: View {
-    let shape: S
-    var tint: Color?
-    var line: CGFloat = 1
-
-    init(_ shape: S, tint: Color? = nil, line: CGFloat = 1) {
-        self.shape = shape
-        self.tint = tint
-        self.line = line
-    }
-
-    var body: some View {
-        #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                Color.clear.glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
-            } else {
-                fallback
-            }
-        #else
-            fallback
-        #endif
-    }
-
-    private var fallback: some View {
-        shape
-            .fill(.ultraThinMaterial)
-            .overlay {
-                // 带了 tint 就先垫一层自家颜色：卡片在深色背景上别被材质冲淡
-                if let tint { shape.fill(tint) }
-            }
-            .overlay {
-                shape.fill(LinearGradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)],
-                                          startPoint: .top, endPoint: .bottom))
-            }
-            .overlay {
-                shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.30), Color.white.opacity(0.07)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: line)
-            }
+        OrbGlassSurface(shape: Capsule(), interactive: true)
     }
 }
 
@@ -276,26 +189,15 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-/// 整页玻璃背板：sheet 透明后，底下的远程画面透上来形成玻璃
-struct GlassBackdrop: View {
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            // 压一层深色，玻璃透亮但字还看得清
-            Rectangle().fill(Color.black.opacity(0.22))
-            LinearGradient(colors: [Color.white.opacity(0.06), Color.clear, Color.black.opacity(0.22)],
-                           startPoint: .top, endPoint: .bottom)
-        }
-    }
-}
-
 /// 圆角卡片
 ///
 /// 只开了颜色口子（`fill` / `line`）：首页传和设备行同一套的 `Home.cardFill`（白光渐变叠在 #1C1C1C 上）+ 细描边，
-/// 其它页面不传就还是原来的液态玻璃 + `Theme.stroke`，排版/圆角/内边距一处没动。
+/// 其它页面不传就走实色 `Theme.card`。**卡片本身不是玻璃**——按苹果规范，玻璃只给浮在内容之上的
+/// 控件层（dock、工具栏、菜单、悬浮球、提示条），铺在背景上的大面积内容容器用实色，避免为「透出背景」
+/// 维持一份常驻背景采样。
 struct Card<Content: View>: View {
     var padding: CGFloat = 16
-    /// 卡面填充：传 `Home.cardFill` 这类渐变也行（设备行同款），不传走液态玻璃
+    /// 卡面填充：传 `Home.cardFill` 这类渐变也行（设备行同款），不传走实色 `Theme.card`
     var fill: AnyShapeStyle?
     var line: Color = Theme.stroke
     @ViewBuilder var content: Content
@@ -564,9 +466,9 @@ struct ToastView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.1)))
-        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
+        // 提示条也是一块玻璃：走共享玻璃（系统 Liquid Glass / 老系统材质兜底），
+        // 不再自己叠材质 + 白描边 + 黑板阴影那三层手绘模拟
+        .background { OrbGlassSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
         .padding(.horizontal, 16)
     }
 }

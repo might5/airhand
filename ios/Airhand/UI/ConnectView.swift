@@ -12,30 +12,36 @@ struct ConnectView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                // 区块间距 20 → 28、卡片内 padding 与行距同步放大：首页原来上下挤在一起，
-                // 卡片之间几乎贴边；这里统一放宽一档，不是只动一两处
-                VStack(alignment: .leading, spacing: 28) {
-                    header
-                    if app.settings.server.trimmingCharacters(in: .whitespaces).isEmpty {
-                        setupCard
+            // 首页三块玻璃（右上状态药丸、控制码卡里的粘贴胶囊、底部 dock）放进同一个
+            // `GlassEffectContainer`：Liquid Glass 规范要求同屏相邻玻璃统一容器采样，
+            // 由系统合并成一批合成，而不是每块各自对背景采样一遍（也省掉多份常驻离屏缓冲）。
+            GlassGroup(spacing: 20) {
+                ScrollView {
+                    // 区块间距 20 → 28、卡片内 padding 与行距同步放大：首页原来上下挤在一起，
+                    // 卡片之间几乎贴边；这里统一放宽一档，不是只动一两处
+                    VStack(alignment: .leading, spacing: 28) {
+                        header
+                        if app.settings.server.trimmingCharacters(in: .whitespaces).isEmpty {
+                            setupCard
+                        }
+                        if let s = app.session, s.phase == .live, !app.showingSession {
+                            liveCard(s)
+                        }
+                        codeSection
+                        devices
                     }
-                    if let s = app.session, s.phase == .live, !app.showingSession {
-                        liveCard(s)
-                    }
-                    codeSection
-                    devices
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 84)    // 给底部液态玻璃 dock 留出位置（装饰胶囊约 40pt + 4pt 底距 + 余量）
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 84)    // 给底部液态玻璃 dock 留出位置（装饰胶囊约 40pt + 4pt 底距 + 余量）
-                .frame(maxWidth: 640)
-                .frame(maxWidth: .infinity)
+                .scrollDismissesKeyboard(.interactively)
+                .background(background)
+                // dock 浮在内容之上（不是 safeAreaInset）：滚动时玻璃底下的内容会跟着动，才是 dock 的观感
+                .overlay(alignment: .bottom) { dock }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(background)
-            // dock 浮在内容之上（不是 safeAreaInset）：滚动时玻璃底下的内容会跟着动，才是 dock 的观感
-            .overlay(alignment: .bottom) { dock }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar(.hidden, for: .navigationBar)
         }
         .alert(L.t("rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -212,7 +218,7 @@ struct ConnectView: View {
         // 严格按苹果 Dock 的标准：整块是**不染色的**系统 `Glass.regular`，边缘折光由系统给，
         // 不再手写描边、不垫衬底。整颗药丸都可点（PasteButton 铺满），所以带 `interactive()`，
         // 按压时由系统出高光与形变，和 Dock 里按图标同一套反馈。
-        .background { OrbGlassSurface(shape: Capsule(), tintColor: nil, interactive: true) }
+        .background { OrbGlassSurface(shape: Capsule(), interactive: true) }
         .overlay {
             PasteButton(payloadType: String.self) { strings in
                 guard let code = strings.lazy.compactMap({ Code.find($0) }).first else {
@@ -299,7 +305,7 @@ struct ConnectView: View {
         .background {
             // 严格按苹果 Dock 的标准：不染色的系统 `Glass.regular`，边缘折光与高光全由系统给，
             // 不手写描边、不垫任何衬底（Dock 就是一块纯系统玻璃承载内容）。
-            OrbGlassSurface(shape: Capsule(), tintColor: nil)
+            OrbGlassSurface(shape: Capsule())
         }
         .padding(.bottom, 4)
         .allowsHitTesting(false)     // 纯装饰：不拦滚动和点击
@@ -438,7 +444,7 @@ struct ServerPill: View {
         .frame(height: 44)
         // Dock 标准：整颗药丸一块不染色的系统玻璃，齿轮是**玻璃上的内容**，
         // 不叠第二块玻璃（玻璃套玻璃属违规），按压反馈走内容自身的缩放，和 Dock 图标一致。
-        .background { OrbGlassSurface(shape: Capsule(), tintColor: nil) }
+        .background { OrbGlassSurface(shape: Capsule()) }
     }
 }
 

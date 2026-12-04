@@ -29,6 +29,8 @@ struct OrbToolbar: View {
     /// EnvironmentValues keypath（CI 会报 no exact matches in call to initializer / cannot infer
     /// key path type），两者读到的是同一个系统对比度偏好（`.increased` / `.standard`）。
     @Environment(\.colorSchemeContrast) private var contrast
+    /// 状态条与二级面板共用的玻璃命名空间：两者在同一容器里，展开 / 收起时由系统做 morph
+    @Namespace private var glassNS
 
     private var computer: Bool { !session.os.isPhone }
 
@@ -43,11 +45,15 @@ struct OrbToolbar: View {
                     .contentShape(Rectangle())
                     .onTapGesture { actions.close() }
 
-                VStack(alignment: .center, spacing: gap) {
-                    statusBar(width: barWidth(geo))
-                    if let p = page {
-                        panel(p, width: panelWidth(geo), maxHeight: panelRoom(geo))
-                            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                // 状态条与二级面板是同屏相邻的两块玻璃：放进同一个容器由系统统一采样，
+                // 并由 glassEffectID 负责状态条 → 面板的形变过渡（morph）
+                GlassGroup(spacing: gap) {
+                    VStack(alignment: .center, spacing: gap) {
+                        statusBar(width: barWidth(geo))
+                        if let p = page {
+                            panel(p, width: panelWidth(geo), maxHeight: panelRoom(geo))
+                                .transition(.opacity)
+                        }
                     }
                 }
                 // 整条状态条贴屏幕上沿、左右各留 margin：不管竖屏、横屏还是小屏，永远整条在屏幕里
@@ -106,12 +112,12 @@ struct OrbToolbar: View {
         max(200, geo.size.height - anchor.top - margin - infoHeight - (expanded ? buttonsHeight : 0) - gap * 2 - 16)
     }
 
-    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一套 Dock 标准。
-    /// 一律**不染色**（`tintColor: nil`）：明暗只由系统 Liquid Glass 根据下方画面决定，
-    /// 不再给玻璃刷一层深色补亮。卡片面积大、底下亮画面顶得白字发糊的问题，
-    /// 由玻璃自身的 regular 变体 + 文字阴影解决，不靠加浓染色。
-    private func card<S: InsettableShape>(_ shape: S) -> some View {
-        OrbGlassSurface(shape: shape, tintColor: nil)
+    /// 卡片背景：渲染与悬浮球**共用** `OrbGlassSurface`，同一段代码、同一个变体、同一套系统玻璃。
+    /// 一律**不染色**：明暗只由系统 Liquid Glass 根据下方画面决定，不给玻璃刷深色补亮。
+    /// `id` 是容器内的玻璃标识——状态条与面板在同一个 `GlassGroup` 里，展开时由系统把
+    /// 状态条 morp 成面板（`glassEffectID` + 共享 `Namespace`），不自己写 scale / opacity 过渡。
+    private func card<S: InsettableShape>(_ shape: S, id: String) -> some View {
+        OrbGlassSurface(shape: shape, glassID: id, namespace: glassNS)
     }
 
     // ── 状态条 ──
@@ -179,7 +185,7 @@ struct OrbToolbar: View {
         }
         // 一行时圆角 = 高度一半（胶囊）；两行时收成圆角矩形，还是同一块玻璃
         .frame(width: width)
-        .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous)) }
+        .background { card(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous), id: "bar") }
     }
 
     /// 状态条上显示的名字：没有主机名就退回控制码
@@ -351,7 +357,7 @@ struct OrbToolbar: View {
         // 高度只由内容决定，这里**不能再挂 `.frame(maxHeight:)`**：弹性 frame 会把自身高度
         // 撑到提议给它的大小（横屏时父级 HStack 提议的就是整屏高度），于是卡片高度 = 可用高度、
         // 内容被顶到上部、底下留一大片空白。预算封顶只放在 `OrbFitScroll` 里做（内容真超高才封顶滚动）。
-        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+        .background { card(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "panel") }
     }
 
     private func title(_ p: OrbPage) -> String {
