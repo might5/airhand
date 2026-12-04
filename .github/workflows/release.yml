@@ -254,8 +254,12 @@ jobs:
     # Xcode 27 只有 Apple 芯片的机器：Intel 版在上面交叉编译。Xcode 27 的 SDK 仍然能编 x86_64（部署目标低于
     # macOS 27 即可，这里是 13）；C 依赖由 cc / cmake 按 --target 编（cmake-rs 会设 CMAKE_OSX_ARCHITECTURES）
     # fork 环境没有上游自建的 xcode-27 runner，改用 GitHub 托管镜像。
-    # 只用 macos-26：同版本的 iOS job 在 macos-26 上能稳定拿到 runner，macos-15 长期排队到超时被取消
-    runs-on: macos-26
+    # 不要用 macos-15：长期排队到超时被取消（当初因此改用 macos-26）。
+    # runner 池拥塞（排队 15 分钟拿不到机器 → job 被自动 cancelled，与代码无关）时，改仓库变量
+    # AIRHAND_MACOS_RUNNER=macos-26-intel 即可切池，无需改文件、无需重跑整条 Release：Intel 镜像
+    # 通常秒级就能拿到机器，arm64 产物由交叉编译生成。注意 Intel 上编 arm64 桌面端属未验证路径，
+    # 首次切换请先走 Rebuild Apple（targets=macos, upload=false）验证。
+    runs-on: ${{ vars.AIRHAND_MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -457,8 +461,10 @@ jobs:
     needs: prepare
     # 本次只验证 iOS：手机横屏菜单改过，其余平台不动
     # 必须用 macos-26 镜像：液态玻璃（Liquid Glass）要 iOS 26 SDK，macos-15 上默认是 16.4，
-    # 即便挑到最高 Xcode 也不是用户要的那套观感。排队 15 分钟拿不到 runner 会被取消，重跑即可。
-    runs-on: macos-26
+    # 即便挑到最高 Xcode 也不是用户要的那套观感。排队 15 分钟拿不到 runner 会被自动取消，
+    # 此时不要一次次重跑同一条流水线（同一失败模式重复），改仓库变量 AIRHAND_MACOS_RUNNER
+    # 切 macos-26-intel，或用 Rebuild Apple（targets=ios）单独补包。
+    runs-on: ${{ vars.AIRHAND_MACOS_RUNNER || 'macos-26' }}
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
