@@ -742,6 +742,17 @@ pub enum ControllerMsg {
         #[n(1)]
         submit: bool,
     },
+    /// 控制端本机屏幕的物理像素尺寸：被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
+    /// （后来连上的不跟着改；第一个断开之后再按那时的连接改，见 `host` 那边的 `virtual_display`）
+    ///
+    /// `w` / `h` 都是 0：报不出可靠的尺寸（没有界面的客户端），被控端按默认的 1920×1080 建
+    #[n(15)]
+    Viewport {
+        #[n(0)]
+        w: u16,
+        #[n(1)]
+        h: u16,
+    },
 }
 
 impl ControllerMsg {
@@ -759,7 +770,8 @@ impl ControllerMsg {
             | Self::Direct(_)
             | Self::Mic { .. }
             | Self::Privacy { .. }
-            | Self::Unlock { .. } => SessionLane::Control,
+            | Self::Unlock { .. }
+            | Self::Viewport { .. } => SessionLane::Control,
         }
     }
 }

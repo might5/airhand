@@ -51,7 +51,8 @@ mod plan;
 #[cfg(windows)]
 mod topology;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,16 @@ const PRIVACY_HOLD_MAX: Duration = Duration::from_secs(90);
 const SESSION_LINGER: Duration = Duration::from_secs(30);
 /// 会话开始时没有显示器：最多等虚拟显示器这么久
 pub const APPEAR_WAIT: Duration = Duration::from_secs(15);
+/// 自适应分辨率：控制端报的尺寸要稳定这么久才照着建 / 重建（窗口拖动、旋转屏幕时尺寸一直在变，
+/// 每变一次就重建一遍虚拟显示器的话桌面会一直闪）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SIZE_SETTLE: Duration = Duration::from_millis(800);
+/// 自适应分辨率建出来的桌面：短边不小于这个、长边不大于 [`SIZE_MAX`]（控制端报来的尺寸照它等比收一下，
+/// 免得建出一块系统放不下、或者小到没法用的屏）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) const SIZE_MIN_SHORT: u32 = 720;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) const SIZE_MAX: u32 = 2560;
 
 /// 一个显示模式：虚拟显示器用和本机主显示器一样的（控制端看到的画面大小不变）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +139,18 @@ struct Wanted {
     curtain: bool,
     /// 有事了，管理线程马上看一眼
     poked: bool,
+    /// 会话加入的先后（先加入的在前）：自适应分辨率的尺寸以第一个还连着的控制端为准（见 [`Sizes`]）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    order: Vec<u64>,
+    /// 每个会话报上来的视口尺寸（像素，见 [`Lease::want_size`]）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    sizes: HashMap<u64, (u32, u32)>,
+    /// 自适应分辨率：正在等的尺寸和它是从什么时候起要的（稳定 [`SIZE_SETTLE`] 之后才建）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    size_pending: Option<((u32, u32), Instant)>,
+    /// 自适应分辨率：已经在用的尺寸（`None`：照默认的 1080p 建）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    size_applied: Option<(u32, u32)>,
     /// 管理线程在运行
     running: bool,
     /// 进程要退出了：管理线程恢复原样之后结束
@@ -153,6 +176,13 @@ impl Wanted {
         }
     }
 
+    /// 自适应分辨率该照谁的尺寸建：第一个还连着的控制端报上来的那个（先连的还没报、或者没报得出来时，
+    /// 看下一个）。`None`：谁都没报过，照默认的 1920×1080 建
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn size_target(&self) -> Option<(u32, u32)> {
+        self.order.iter().find_map(|id| self.sizes.get(id).copied())
+    }
+
     fn poke(&mut self) {
         self.poked = true;
         HUB.wake.notify_all();
@@ -172,6 +202,92 @@ static HUB: LazyLock<Hub> = LazyLock::new(|| Hub {
 /// 被控端的设置允许防窥模式
 fn allowed() -> bool {
     crate::config::settings().privacy_mode
+}
+
+/// 自适应分辨率（菜单里的开关，`config.toml` 的 `adaptive_resolution`）：开着时补屏那块虚拟显示器按第一个连上来的
+/// 控制端的视口尺寸建，关着时照原来的 1920×1080。启动时按配置，菜单里切换的马上生效
+static ADAPTIVE: LazyLock<AtomicBool> = LazyLock::new(|| {
+    AtomicBool::new(crate::config::settings().adaptive_resolution)
+});
+
+/// 开着自适应分辨率
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn adaptive() -> bool {
+    ADAPTIVE.load(Ordering::Acquire)
+}
+
+/// 打开 / 关掉自适应分辨率，马上生效（保存进 `config.toml` 的是调用的一方，见 `host::set_adaptive_resolution`）：
+/// 尺寸重新从第一个控制端算起，管理线程马上按新的建
+pub fn set_adaptive(on: bool) {
+    if ADAPTIVE.swap(on, Ordering::AcqRel) == on {
+        return;
+    }
+    tracing::info!(on, "adaptive resolution: changed");
+    let mut w = HUB.wants.lock().unwrap();
+    // 关掉：按默认的建；打开：从现在的第一个控制端算起（见 [`wanted_size`]）
+    w.size_pending = None;
+    w.size_applied = match (on, w.size_target()) {
+        (true, Some(size)) => Some(size),
+        _ => None,
+    };
+    w.poke();
+}
+
+/// 控制端报来的视口尺寸收成能建的桌面尺寸：等比缩到长边不超过 [`SIZE_MAX`]、短边不小于 [`SIZE_MIN_SHORT`]，
+/// 都是偶数（帧缓冲按像素算，奇数的模式系统不一定给）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn fitted(w: u32, h: u32) -> Option<(u32, u32)> {
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let long = w.max(h) as f64;
+    let short = w.min(h) as f64;
+    // 太大的收下来，太小的放大（控制端在小窗口里看时也建一块够大的桌面：窗口能放大，桌面不能）
+    let k = if long > SIZE_MAX as f64 {
+        SIZE_MAX as f64 / long
+    } else if short < SIZE_MIN_SHORT as f64 {
+        SIZE_MIN_SHORT as f64 / short
+    } else {
+        1.0
+    };
+    let even = |v: f64| ((v * k).round() as u32) & !1;
+    let (w, h) = (even(w as f64).max(2), even(h as f64).max(2));
+    Some((w, h))
+}
+
+/// 自适应分辨率现在该建多大的桌面（像素）；`None`：关闭着、或者控制端没报过，照默认的 1920×1080
+///
+/// 控制端报的尺寸要稳定 [`SIZE_SETTLE`] 才算数：拖动窗口时尺寸一直在变，等它停下来再重建。
+/// 第一个连上来的控制端断开之后，尺寸自然轮到还在的下一个（[`Wanted::size_target`]）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn wanted_size(now: Instant) -> Option<(u32, u32)> {
+    if !adaptive() {
+        return None;
+    }
+    let mut w = HUB.wants.lock().unwrap();
+    let target = w.size_target();
+    // 已经是在用的那个（或者一直没人报得出）：不用等
+    if target == w.size_applied {
+        w.size_pending = None;
+        return w.size_applied;
+    }
+    match w.size_pending {
+        // 要的还是同一个：稳定够久了就换过去
+        Some((t, since)) if Some(t) == target => {
+            if now.duration_since(since) >= SIZE_SETTLE {
+                tracing::info!(
+                    w = t.0,
+                    h = t.1,
+                    "the desktop follows the first controller's size"
+                );
+                w.size_applied = target;
+                w.size_pending = None;
+            }
+        }
+        // 又变了（或者刚刚才要）：从现在重新等
+        _ => w.size_pending = target.map(|t| (t, now)),
+    }
+    w.size_applied
 }
 
 /// 按现在想要的、管理线程报告的，更新发给控制端的状态
@@ -231,6 +347,9 @@ pub fn join(session_id: u64) -> Lease {
     let privacy = curtain::usable();
     let mut w = HUB.wants.lock().unwrap();
     w.sessions.insert(session_id);
+    // 自适应分辨率照第一个连上来的控制端建（见 [`wanted_size`]）：连上来的顺序就是这里的顺序
+    w.order.push(session_id);
+    w.sizes.remove(&session_id);
     w.idle_since = None;
     w.usable = usable;
     #[cfg(target_os = "macos")]
@@ -297,6 +416,33 @@ impl Lease {
     pub fn can_fill_in(&self) -> bool {
         HUB.wants.lock().unwrap().usable
     }
+
+    /// 控制端报来它的视口尺寸（像素，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）：自适应分辨率开着时，
+    /// 第一个还连着的控制端的尺寸就是补屏那块虚拟显示器的大小（见 [`wanted_size`]）。报 0 表示报不出可靠的尺寸，
+    /// 当作没报
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn want_size(&self, width: u32, height: u32) {
+        let mut w = HUB.wants.lock().unwrap();
+        // 已经走了的会话：不算数（尺寸自然的轮到下一个）
+        if !w.sessions.contains(&self.session_id) {
+            return;
+        }
+        match fitted(width, height) {
+            Some(size) => {
+                tracing::info!(
+                    session_id = self.session_id,
+                    w = size.0,
+                    h = size.1,
+                    "the controller reported its viewport size"
+                );
+                w.sizes.insert(self.session_id, size);
+            }
+            None => {
+                w.sizes.remove(&self.session_id);
+            }
+        }
+        w.poke();
+    }
 }
 
 impl Drop for Lease {
@@ -304,6 +450,9 @@ impl Drop for Lease {
         let now = Instant::now();
         let mut w = HUB.wants.lock().unwrap();
         w.sessions.remove(&self.session_id);
+        // 它报的尺寸也不算了：自适应分辨率接着照还在的第一个控制端（见 [`wanted_size`]）
+        w.order.retain(|&id| id != self.session_id);
+        w.sizes.remove(&self.session_id);
         if w.holders.remove(&self.session_id) && w.holders.is_empty() {
             // 打开防窥的都走了：接着开着，远程控制结束了才关（先锁屏，或者给断线的重连的时间，见 host::ending）
             w.linger = Some(now + PRIVACY_HOLD_MAX);

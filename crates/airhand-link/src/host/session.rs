@@ -156,6 +156,12 @@ pub enum Request {
     /// 用本机用户的登录密码解锁屏幕（见 `airhand_proto::session` 的"远程解锁"）。不支持的平台回
     /// [`airhand_proto::session::UnlockFailure::Unsupported`]
     Unlock(UnlockRequest),
+    /// 控制端的视口尺寸（像素，见 `airhand_proto::session` 的 [`ControllerMsg::Viewport`]）：被控端开着自适应
+    /// 分辨率时，第一个连上来的控制端决定补屏那块虚拟显示器的大小。0 表示这一端报不出可靠尺寸
+    Viewport {
+        w: u16,
+        h: u16,
+    },
 }
 
 /// 一次解锁请求（[`Request::Unlock`]）

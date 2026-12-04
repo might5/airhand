@@ -564,6 +564,26 @@ final class RemoteSession {
         sentSettings = s
         settingsSentAt = Date()
         command { Commands.settings($0, s) }
+        // 被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小：连上之后报一次本机的屏幕尺寸
+        if !sentViewport {
+            sentViewport = true
+            reportViewport()
+        }
+    }
+
+    /// 把本机屏幕的物理像素尺寸报给被控端（横着报：对方是电脑，桌面本来就是横的）
+    private func reportViewport() {
+        main {
+            let screen = UIScreen.main
+            let px = CGSize(
+                width: screen.bounds.width * screen.nativeScale,
+                height: screen.bounds.height * screen.nativeScale
+            )
+            let w = Int(max(px.width, px.height).rounded())
+            let h = Int(min(px.width, px.height).rounded())
+            Log.info("reporting this screen's size \(w)x\(h) to the host")
+            self.command { Commands.viewport($0, w, h) }
+        }
     }
 
     // ───────────────────────────── 命令 ─────────────────────────────

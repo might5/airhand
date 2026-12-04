@@ -159,6 +159,20 @@ impl Hosting {
         }
     }
 
+    /// 菜单里切换"自适应分辨率"（macOS，见 `host::virtual_display`）。`hub`：本进程里的被控端用的状态（就是托盘的）
+    fn set_adaptive_resolution(&self, hub: &StatusHub, on: bool) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                // 要写配置文件，不在主线程上做
+                std::thread::spawn(move || host::set_adaptive_resolution(&hub, on));
+            }
+            // 服务里的被控端没有这一项（`HostStatus::adaptive_resolution` 是 `None`，菜单里不显示）
+            #[cfg(windows)]
+            Hosting::Service(_) => {}
+        }
+    }
+
     fn pairing(&self, cmd: PairingCmd) {
         match self {
             Hosting::InProcess(h) => {
@@ -476,6 +490,15 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
             let current = state.hub.borrow().host.prevent_sleep;
             if let (Some(current), Some(h)) = (current, &state.services.lock().unwrap().host) {
                 h.set_prevent_sleep(&state.hub, !current);
+            }
+            // 同上：先按原来的设置重建菜单，改好了再刷新
+            state.hub.send_modify(|_| {});
+        }
+        "adaptive_resolution" => {
+            let state = app.state::<AppState>();
+            let current = state.hub.borrow().host.adaptive_resolution;
+            if let (Some(current), Some(h)) = (current, &state.services.lock().unwrap().host) {
+                h.set_adaptive_resolution(&state.hub, !current);
             }
             // 同上：先按原来的设置重建菜单，改好了再刷新
             state.hub.send_modify(|_| {});

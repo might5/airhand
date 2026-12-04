@@ -811,6 +811,11 @@ impl Platform for Desktop {
                 self.screens.set_privacy(on);
             }
             Request::Unlock(req) => self.unlock(req)?,
+            // 控制端的视口尺寸：被控端开着自适应分辨率时，第一个连上来的控制端决定补屏那块虚拟显示器的尺寸
+            // （见 `virtual_display`）
+            Request::Viewport { w, h } => {
+                self.screens.want_size(w as u32, h as u32)
+            }
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
                 if enabled && self.mic.lease.is_none() {

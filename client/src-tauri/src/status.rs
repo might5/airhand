@@ -92,6 +92,10 @@ pub struct HostStatus {
     /// （Linux）、被控端还没启动，菜单里不显示这一项
     #[serde(default)]
     pub auto_unlock: Option<bool>,
+    /// 自适应分辨率（macOS，菜单栏图标的菜单里切换，见 `host::virtual_display`）。`None`：这个平台没有这一项
+    /// （Windows、Linux）、被控端还没启动，菜单里不显示这一项
+    #[serde(default)]
+    pub adaptive_resolution: Option<bool>,
 }
 
 impl Default for HostStatus {
@@ -106,6 +110,7 @@ impl Default for HostStatus {
             lock_on_end: None,
             prevent_sleep: None,
             auto_unlock: None,
+            adaptive_resolution: None,
         }
     }
 }

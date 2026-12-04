@@ -211,6 +211,8 @@ impl Platform for Phone {
             Request::Mic(_) => {}
             // 手机没有防窥模式：不发 HostMsg::Privacy，控制端不会显示这个开关
             Request::Privacy(_) => {}
+            // 手机的桌面（屏幕）大小由系统定，不跟着控制端变：自适应分辨率只在被控端是电脑时有用
+            Request::Viewport { .. } => {}
             // 手机被控端不解锁屏幕：回"不支持"，别让控制端一直等
             Request::Unlock(_) => {
                 self.out.send(&HostMsg::Notice(Some(Notice::UnlockResult {

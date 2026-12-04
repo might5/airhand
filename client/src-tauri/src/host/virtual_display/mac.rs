@@ -1053,18 +1053,37 @@ fn run() {
             .into_iter()
             .chain(usable.iter().copied())
             .find_map(shape_of);
-        let shape = match FIXED_SIZE {
-            // 定死了就照它建，不用跟着本机屏走（见 FIXED_SIZE）
+        let shape = match super::wanted_size(now) {
+            // 自适应分辨率（见 `super::wanted_size`）：照着第一个连上来的控制端的视口尺寸建
             Some((w, h)) => Shape::fixed(w, h),
-            None => {
-                let mut last = SEEN.lock().unwrap();
-                if seen.is_some() {
-                    *last = seen;
+            None => match FIXED_SIZE {
+                // 定死了就照它建，不用跟着本机屏走（见 FIXED_SIZE）
+                Some((w, h)) => Shape::fixed(w, h),
+                None => {
+                    let mut last = SEEN.lock().unwrap();
+                    if seen.is_some() {
+                        *last = seen;
+                    }
+                    last.or_else(|| builtin.and_then(shape_of))
+                        .unwrap_or_default()
                 }
-                last.or_else(|| builtin.and_then(shape_of))
-                    .unwrap_or_default()
-            }
+            },
         };
+        // 自适应分辨率：要的尺寸和现在这块不一样了（控制端换了、第一个断了、开关关掉了）：撤掉，下一轮按新的建。
+        // 控制端那边能感觉到桌面换了一下（窗口重新排布），所以 `wanted_size` 等尺寸稳定了才换
+        if let Some(f) = &filling
+            && f.display.shape != shape
+        {
+            let (w, h) = shape.pixels();
+            info!(
+                id = f.display.id,
+                w, h, "the desktop size changed: rebuilding the virtual display"
+            );
+            filling = None;
+            retry_at = None;
+            unmirrored_since = None;
+            bump();
+        }
         if fill {
             usable_since = None;
         } else {

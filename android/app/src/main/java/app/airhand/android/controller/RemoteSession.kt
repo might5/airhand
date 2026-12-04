@@ -26,6 +26,8 @@ import app.airhand.android.core.UnlockFailure
 import app.airhand.android.core.UnlockState
 import app.airhand.android.core.optStringOrNull
 import app.airhand.android.data.UnlockStore
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -218,6 +220,9 @@ class RemoteSession(
     /** 最近发给对方的画质设置 */
     @Volatile
     private var sentSettings: Quality? = null
+    /** 已经报过本机屏幕的尺寸（[Commands.viewport]）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小，报一次就够 */
+    @Volatile
+    private var sentViewport = false
     /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
     private var settingsSentAt = 0L
 
@@ -669,6 +674,20 @@ class RemoteSession(
         sentSettings = s
         settingsSentAt = System.currentTimeMillis()
         command { Commands.settings(it, s) }
+        // 对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小：连上之后报一次本机的屏幕尺寸
+        if (!sentViewport) {
+            sentViewport = true
+            reportViewport()
+        }
+    }
+
+    /** 把本机屏幕的物理像素尺寸报给对方（横着报：对方是电脑，桌面本来就是横的） */
+    private fun reportViewport() {
+        val m = app.resources.displayMetrics
+        val w = max(m.widthPixels, m.heightPixels)
+        val h = min(m.widthPixels, m.heightPixels)
+        Log.i(TAG, "reporting this screen's size ${w}x$h to the host")
+        command { Commands.viewport(it, w, h) }
     }
 
     // ───────────────────────────── 命令 ─────────────────────────────

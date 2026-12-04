@@ -89,6 +89,14 @@ enum Commands {
     static func mic(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("mic", sid); c["enabled"] = on; return c }
     /// 打开 / 关闭对方的防窥模式（对方说过它的状态之后才有用，见 `RemoteSession.setPrivacy`）
     static func privacy(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("privacy", sid); c["on"] = on; return c }
+    /// 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
+    /// （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
+    static func viewport(_ sid: UInt32, _ w: Int, _ h: Int) -> JSON {
+        var c = cmd("viewport", sid)
+        c["w"] = w
+        c["h"] = h
+        return c
+    }
     /// 让对方替本机把它的屏幕解开（见 `airhand_proto::session` 的"远程解锁"）：密码只走这条命令，
     /// 不进 `settings` 之类会被重发的东西。`submit` 为 true 表示这次就投键击
     static func unlock(_ sid: UInt32, _ password: String) -> JSON {

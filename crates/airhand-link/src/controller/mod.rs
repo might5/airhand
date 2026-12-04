@@ -221,6 +221,13 @@ pub enum Command {
         sid: u32,
         on: bool,
     },
+    /// 本机屏幕的物理像素尺寸：被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
+    /// （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）。界面连上之后报一次
+    Viewport {
+        sid: u32,
+        w: u16,
+        h: u16,
+    },
     /// 把界面复制的文本发给被控端（网页版、Android：剪贴板由界面自己读）。走大块通道，网络慢、
     /// 前面还排着好几次没发完时丢掉这一次
     Clipboard {
@@ -272,6 +279,7 @@ impl Command {
             | Command::Audio { sid, .. }
             | Command::Mic { sid, .. }
             | Command::Privacy { sid, .. }
+            | Command::Viewport { sid, .. }
             | Command::Clipboard { sid, .. }
             | Command::ClipboardSync { sid, .. }
             | Command::ClipboardCleared { sid }
@@ -628,6 +636,7 @@ impl ControllerService {
             }
             Command::Audio { sid, enabled } => (sid, ControllerMsg::Audio { enabled }),
             Command::Privacy { sid, on } => (sid, ControllerMsg::Privacy { on }),
+            Command::Viewport { sid, w, h } => (sid, ControllerMsg::Viewport { w, h }),
             Command::Unlock {
                 sid,
                 password,
@@ -798,6 +807,12 @@ impl ControllerService {
                 submit,
             },
         )
+    }
+
+    /// 界面这边的视口尺寸（像素）：被控端开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小。
+    /// 报 `0, 0`（这一端算不出可靠尺寸）就不参与；界面的尺寸变了才用再发一次
+    pub fn viewport(&self, sid: u32, w: u16, h: u16) -> Result<(), Problem> {
+        self.send(sid, ControllerMsg::Viewport { w, h })
     }
 
     /// 断开会话（[`Command::Disconnect`]）
