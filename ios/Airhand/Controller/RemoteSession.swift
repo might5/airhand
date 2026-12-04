@@ -109,6 +109,9 @@ final class RemoteSession {
     @ObservationIgnored private var mic: MicCapture?
     @ObservationIgnored private var sender: InputSender!
     @ObservationIgnored private var sentSettings: Quality?
+    /// 已经报过本机屏幕的尺寸（`Commands.viewport`）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块
+    /// 虚拟屏的大小，报一次就够
+    @ObservationIgnored private var sentViewport = false
     /// 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的
     @ObservationIgnored private var settingsSentAt = Date.distantPast
     @ObservationIgnored private var sentAudio = false
