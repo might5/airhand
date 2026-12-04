@@ -90,8 +90,13 @@ struct AppSettings: Codable, Equatable {
     /// 音画同步时的缓冲档位（毫秒，0 = 关闭）
     var avBufferMs: Int = AvBuffer.defaultMs
     var localCursor: Bool = true
-    /// 自适应分辨率（控制端的开关）：对方是电脑时，补屏用的虚拟显示器按本机屏幕的大小建。默认打开
+    /// 自适应分辨率（控制端的开关）：对方是电脑时，补屏用的虚拟显示器按本机屏幕的大小建。默认打开。
+    /// 打开时本机横竖屏一转就重报一次可用画面尺寸（对方那块虚拟屏跟着换宽高比）；关掉就只在手动点
+    /// 「适配当前画面」时重报。
     var adaptiveRes: Bool = true
+    /// 自动旋转：打开时远程画面跟着手机怎么拿走（竖着拿竖屏、横着拿横屏）；关掉就锁在当前方向，
+    /// 只能用菜单里的旋转按钮切。安卓端同名设置（`Settings.autoRotate`）语义一致
+    var autoRotate: Bool = true
     /// 远程控制栏里被收起的低频按钮（见 `OrbToolbar.optionalChips`）：空数组 = 全部显示
     var hiddenChips: [String] = []
     var tipsShown: Bool = false
@@ -116,6 +121,7 @@ struct AppSettings: Codable, Equatable {
         avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
+        autoRotate = (try? c.decode(Bool.self, forKey: .autoRotate)) ?? d.autoRotate
         hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips
         tipsShown = (try? c.decode(Bool.self, forKey: .tipsShown)) ?? d.tipsShown
     }

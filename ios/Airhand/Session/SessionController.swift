@@ -186,7 +186,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var mice: [GCMouse] = []
     private var mouseButtonDown: String?
     private var orientationPortrait: Bool?
-    private var manualOrientation = false
+    /// 设备方向的监听器（自动旋转开着时靠它决定横竖屏）
+    private var deviceOrientationObserver: NSObjectProtocol?
+    /// 上次 layout 时的画面尺寸：方向变了 / 键盘收起时用它判断要不要重报分辨率
+    private var lastLayoutSize: CGSize = .zero
+    /// 重报分辨率的延时任务：转屏动画期间会连着来好几次 layout，收成一次
+    private var viewportWork: DispatchWorkItem?
     private var shownFrames = false
     let ui = SessionUIState()
 
@@ -319,6 +324,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         observe { [weak self] in self?.sessionChanged() }
         observe { [weak self] in self?.gameChanged() }
+        // 设置里改了「自动旋转」：立刻按新开关决定跟不跟设备方向，不用等下一次会话变化
+        observe { [weak self] in self?.settingsChanged() }
         cursorChanged(session.cursor)
     }
 
@@ -326,6 +333,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewDidAppear(animated)
         session.decoder.setLayer(video.displayLayer)
         becomeFirstResponder()
+        // 自动旋转：从现在起跟着手机怎么拿
+        watchDeviceOrientation()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "AirhandNoTips") { app.settings.tipsShown = true }
         if UserDefaults.standard.bool(forKey: "AirhandSelfTest") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.selfTest() } }
@@ -387,6 +396,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewDidDisappear(animated)
         waitTimer?.invalidate()
         waitTimer = nil
+        viewportWork?.cancel()
+        viewportWork = nil
+        stopWatchingDeviceOrientation()
         session.decoder.setLayer(nil)
     }
 
@@ -437,6 +449,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let b = view.bounds
+        // 可用画面尺寸变了（横竖屏切换、键盘收起 / 弹出）：按新尺寸重报一次分辨率，
+        // 自适应分辨率开着时被控端那块补屏就跟着换宽高比
+        if b.size != lastLayoutSize {
+            let first = lastLayoutSize == .zero
+            lastLayoutSize = b.size
+            if !first { viewportChanged() }
+        }
         overlayHost.view.frame = b
         game.frame = availableRect()
         game.setNeedsLayout()
@@ -504,15 +523,64 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────
 
-    /// 手机上跟着对方的画面横 / 竖（菜单里可以转）
+    /// 手机上：自动旋转开着就跟着手机怎么拿走（竖着拿竖屏、横着拿横屏）；关着就锁在当前方向，
+    /// 只能用菜单里的旋转按钮切。
+    ///
+    /// 以前这里跟着对方画面的宽高转：对方是横着用的电脑，这边就永远是横屏，手机竖着拿也不转
+    /// ——「屏幕方向默认横屏」就是这么来的。
     private func updateOrientation() {
-        guard UIDevice.current.userInterfaceIdiom == .phone, !manualOrientation else { return }
-        if let vs = session.videoSize, vs.width > 0, vs.height > 0 {
-            // 对方转了屏（手机），这边也跟着转
-            apply(vs.height > vs.width)
-        } else if orientationPortrait == nil, session.os.isPhone {
-            apply(true)
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        guard app.settings.autoRotate else {
+            // 关着：方向锁死，只能用菜单里的旋转按钮切。第一次进来先按当前姿势定一下，
+            // 别把 `supportedInterfaceOrientations` 留在 .all 上让系统跟着设备乱转
+            if orientationPortrait == nil {
+                let b = view.bounds
+                if b.width > 0, b.height > 0 { apply(b.height >= b.width) }
+            }
+            return
         }
+        guard let portrait = devicePortrait() else { return }
+        apply(portrait)
+    }
+
+    /// 设置里的「自动旋转」变了（自动旋转关掉时不再监听设备方向，开着时立刻按当前姿势摆正）
+    private func settingsChanged() {
+        let auto = app.settings.autoRotate
+        if auto { watchDeviceOrientation() }
+        updateOrientation()
+    }
+
+    /// 手机现在是竖着拿还是横着拿；平放在桌上 / 取不到方向时返回 nil，保持当前方向不动
+    private func devicePortrait() -> Bool? {
+        switch UIDevice.current.orientation {
+        case .portrait, .portraitUpsideDown: return true
+        case .landscapeLeft, .landscapeRight: return false
+        default: return nil
+        }
+    }
+
+    /// 盯着手机怎么拿：自动旋转开着才有意义（关掉时退订，免得白收通知）
+    private func watchDeviceOrientation() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        guard app.settings.autoRotate else {
+            stopWatchingDeviceOrientation()
+            return
+        }
+        guard deviceOrientationObserver == nil else { return }
+        // 通知的开关是进程级的，`PortraitRestore` 也在用：这里只挂自己的监听，不去 end（会把别人的也停掉）
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        deviceOrientationObserver = NotificationCenter.default.addObserver(
+            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.updateOrientation()
+        }
+    }
+
+    private func stopWatchingDeviceOrientation() {
+        if let observer = deviceOrientationObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        deviceOrientationObserver = nil
     }
 
     private func apply(_ portrait: Bool) {
@@ -521,12 +589,23 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         AppDelegate.orientationLock = portrait ? .portrait : .landscape
         setNeedsUpdateOfSupportedInterfaceOrientations()
         view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: portrait ? .portrait : .landscape)) { _ in }
+        // 转完屏布局会跟着变，viewDidLayoutSubviews 里按新的可用尺寸重报一次分辨率
+        DispatchQueue.main.async { [weak self] in self?.viewportChanged() }
     }
 
-    /// 菜单里的“旋转画面”：之后不再跟着对方的画面自动转
+    /// 菜单里的「旋转画面」：切到另一个方向。自动旋转关着时这是唯一的转向方式
     func rotate() {
-        manualOrientation = true
         apply(!(orientationPortrait ?? (view.bounds.height > view.bounds.width)))
+    }
+
+    /// 可用画面尺寸变了（横竖屏切换、键盘收起 / 弹出）：把新尺寸报给被控端
+    ///
+    /// 拖一下再发：转屏动画里 layout 会连着来好几次，只要最后那次的尺寸。
+    private func viewportChanged() {
+        viewportWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.session.viewportChanged() }
+        viewportWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     /// 操作方式：手机（能接收触摸就多点触摸，否则直通），电脑按设置（自动 = 触控板）或者菜单里的选择

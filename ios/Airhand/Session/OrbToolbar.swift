@@ -456,6 +456,17 @@ struct OrbToolbar: View {
                 app.settings.adaptiveRes.toggle()
                 session.pushAdaptive()
             }
+            // 手机上才有方向可转：自动旋转开着就横竖自动适配，关掉方向锁住，靠菜单里的「旋转画面」手动切
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                row(L.t("auto_rotate"), L.t("auto_rotate_desc"), check: app.settings.autoRotate) {
+                    app.settings.autoRotate.toggle()
+                    // 打开后立刻按手机现在怎么拿摆正，并把可用画面尺寸重报给被控端
+                    if app.settings.autoRotate { session.fitViewport() }
+                }
+                row(L.t("fit_now"), L.t("fit_now_desc")) {
+                    session.fitViewport()
+                }
+            }
             Divider().overlay(hairline).padding(.vertical, 4)
             let usable = session.usableCodecs
             let auto = app.settings.codec.isEmpty || !usable.contains(where: { $0.wire == app.settings.codec })

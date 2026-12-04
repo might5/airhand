@@ -1227,6 +1227,13 @@ private fun VideoCategoryPage(
         desc = stringResource(R.string.auto_rotate_desc),
         checked = settings.autoRotate,
     ) { v -> onUpdate { it.copy(autoRotate = v) } }
+    // 自适应分辨率开着但关掉了自动旋转时，手动转完屏用它按新方向重报一次尺寸
+    if (settings.adaptiveRes && !settings.autoRotate) {
+        MenuRow(stringResource(R.string.fit_now), stringResource(R.string.fit_now_desc)) {
+            session.fitViewport()
+            onClose()
+        }
+    }
     if (view.zoomed) {
         MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc)) {
             view.fit()

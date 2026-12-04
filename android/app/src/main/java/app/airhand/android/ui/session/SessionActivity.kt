@@ -58,12 +58,11 @@ import app.airhand.android.AirhandApp
 import app.airhand.android.R
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
-import app.airhand.android.core.DisplayInfo
 import app.airhand.android.core.OsKind
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.theme.AirhandTheme
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -72,17 +71,20 @@ import kotlinx.coroutines.launch
  * 会话本身在 [RemoteSession] 里（属于整个应用），这个界面只是显示它：旋转、弹出键盘都不会重建，
  * 切到后台时会话降到很低的帧率，回来时马上恢复。离开这个界面（确认断开）才结束会话。
  *
- * 横屏还是竖屏跟着对方的画面走，手机上可以在菜单里换（见 [ScreenOrientation]）；电视一直横着。
+ * 横屏还是竖屏看设置里的「自动旋转」：开着就跟着手机怎么拿，关掉方向锁住、用菜单里的旋转按钮手动换；
+ * 不再跟着对方画面的宽高走（对方横着用电脑时这边就不会一直横屏）。电视一直横着。
  */
 class SessionActivity : ComponentActivity(), RemoteView.Host {
     private val app get() = AirhandApp.instance
     private var session: RemoteSession? = null
     private lateinit var view: RemoteView
     private val keyboardOpen = mutableStateOf(false)
-    private val orientation = ScreenOrientation()
     private val landscape = mutableStateOf(true)
     private var autoRotate = true
+    /** 手动点过旋转按钮之后的方向（null = 没点过，自动旋转开着时跟着设备走） */
     private var manualLandscape: Boolean? = null
+    /** 重报分辨率的延时任务：转屏动画里会连着来几次配置变化，收成一次 */
+    private var viewportWork: Job? = null
 
     override val keyboard = KeyboardController(
         swapCtrlCommand = { session?.let { it.os == OsKind.MAC && it.swapCtrlCommand.value } == true },
@@ -117,13 +119,13 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
                 showCursor = false
             }
         }
-        // 横竖屏：默认跟随手机重力感应自动旋转，也可在设置里关闭改为跟随对方画面方向，或菜单里手动切换；电视保持横屏
+        // 横竖屏：设置里的「自动旋转」开着就跟着手机怎么拿（SENSOR），关掉方向锁住、用菜单里的旋转按钮手动切；
+        // 电视保持横屏
         if (AirhandApp.isTv(this)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             autoRotate = app.settings.value.autoRotate
             landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            remoteSize(s.videoSize.value, s.displays.value, s.currentDisplay.value)?.let { (w, h) -> orientation.remote(w, h) }
             applyOrientation()
             lifecycleScope.launch {
                 app.settings.flow.collect { st ->
@@ -132,12 +134,6 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
                         manualLandscape = null
                         applyOrientation()
                     }
-                }
-            }
-            lifecycleScope.launch {
-                combine(s.videoSize, s.displays, s.currentDisplay, ::remoteSize).filterNotNull().collect { (w, h) ->
-                    orientation.remote(w, h)
-                    if (!autoRotate) applyOrientation()
                 }
             }
         }
@@ -156,18 +152,17 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
         }
     }
 
-    /** 对方画面的尺寸：收到的画面；还没收到时用对方当前显示器的尺寸 */
-    private fun remoteSize(video: Pair<Int, Int>?, displays: List<DisplayInfo>, current: Int): Pair<Int, Int>? =
-        video ?: displays.firstOrNull { it.index == current }?.let { it.width to it.height }
-
     private fun applyOrientation() {
         val manual = manualLandscape
+        // 自动旋转开着又没手动锁方向：跟着手机怎么拿（SENSOR）
         if (autoRotate && manual == null) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
             landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             return
         }
-        val wantLandscape = manual ?: orientation.landscape
+        // 其余情况方向锁住：手动点过旋转就用那个方向，没点过就保持现在这个方向
+        // （以前这里跟对方画面的宽高走，对方是横着用的电脑，这边就永远是横屏）
+        val wantLandscape = manual ?: landscape.value
         landscape.value = wantLandscape
         requestedOrientation = if (wantLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -178,19 +173,31 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (!AirhandApp.isTv(this)) {
-            landscape.value = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (AirhandApp.isTv(this)) return
+        val land = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        landscape.value = land
+        // 自动旋转开着时用户自己转手机：解除手动锁定，重新跟着设备走
+        if (autoRotate && manualLandscape != null && manualLandscape != land) {
+            manualLandscape = null
+            applyOrientation()
         }
+        viewportChangedSoon()
     }
 
-    /** 菜单里的“切到竖屏 / 切到横屏”：手动切到另一个方向 */
+    /** 菜单里的“切到竖屏 / 切到横屏”：切到另一个方向并锁住，不管自动旋转开没开 */
     private fun rotate() {
-        if (autoRotate) {
-            manualLandscape = !landscape.value
-        } else {
-            orientation.toggle()
-        }
+        manualLandscape = !landscape.value
         applyOrientation()
+        viewportChangedSoon()
+    }
+
+    /** 方向变了之后重报可用画面尺寸（转屏动画里会连着来几次，拖一下只发最后一次） */
+    private fun viewportChangedSoon() {
+        viewportWork?.cancel()
+        viewportWork = lifecycleScope.launch {
+            delay(350)
+            session?.viewportChanged()
+        }
     }
 
     /** 结束会话并离开 */
@@ -218,6 +225,7 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
      * 转屏等配置变化重建界面时不算
      */
     override fun onDestroy() {
+        viewportWork?.cancel()
         val s = session
         if (s != null && isFinishing && !isChangingConfigurations && app.session.value === s) {
             android.util.Log.i("airhand", "the session screen went away (task removed), disconnecting")

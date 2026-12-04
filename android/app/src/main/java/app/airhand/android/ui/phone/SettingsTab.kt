@@ -279,12 +279,12 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
                     )
                     // 低频按钮一个个开 / 关：关掉的不在远程菜单里出现，常用的几个位置就宽松了
+                    // 旋转按钮不列在这里：关掉自动旋转以后就靠它手动转屏，必须一直在
                     val chips = listOf(
                         Triple("game", Icons.Outlined.SportsEsports, R.string.cat_on_screen_keys),
                         Triple("help", Icons.AutoMirrored.Outlined.HelpOutline, R.string.menu_help),
                         Triple("audio", Icons.AutoMirrored.Outlined.VolumeUp, R.string.cat_audio),
                         Triple("keyboard", Icons.Outlined.Keyboard, R.string.cat_keyboard),
-                        Triple("rotate", Icons.Outlined.ScreenRotation, R.string.menu_to_landscape),
                     )
                     chips.forEach { (id, icon, label) ->
                         val shown = id !in s.hiddenChips

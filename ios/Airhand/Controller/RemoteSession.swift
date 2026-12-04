@@ -110,8 +110,10 @@ final class RemoteSession {
     @ObservationIgnored private var sender: InputSender!
     @ObservationIgnored private var sentSettings: Quality?
     /// 已经报过本机屏幕的尺寸（`Commands.viewport`）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块
-    /// 虚拟屏的大小，报一次就够
+    /// 虚拟屏的大小
     @ObservationIgnored private var sentViewport = false
+    /// 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报
+    @ObservationIgnored private var lastViewport: (w: Int, h: Int)?
     /// 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的
     @ObservationIgnored private var settingsSentAt = Date.distantPast
     @ObservationIgnored private var sentAudio = false
@@ -584,30 +586,51 @@ final class RemoteSession {
     /// 所以先用 `safeAreaInsets` 把顶 / 底（竖屏时是上下、横屏时是左右）各让出一条，
     /// 再按可用矩形报宽高——被控端建出来的桌面宽高比就等于真正能看见的那块画面。
     /// R 角本身不进安全区，但让出的这一条（59pt 量级）远大于圆角半径，四个角也就跟着躲开了。
-    private func reportViewport() {
+    private func reportViewport(force: Bool = false) {
         main {
-            let screen = UIScreen.main
-            let insets = Self.screenInsets()
+            let frame = Self.screenFrame()
+            let insets = frame.insets
             let usable = CGSize(
-                width: max(1, screen.bounds.width - insets.left - insets.right),
-                height: max(1, screen.bounds.height - insets.top - insets.bottom)
+                width: max(1, frame.bounds.width - insets.left - insets.right),
+                height: max(1, frame.bounds.height - insets.top - insets.bottom)
             )
-            let px = CGSize(width: usable.width * screen.nativeScale, height: usable.height * screen.nativeScale)
-            let w = Int(max(px.width, px.height).rounded())
-            let h = Int(min(px.width, px.height).rounded())
+            let scale = UIScreen.main.nativeScale
+            // 跟着当前方向报：竖着拿报「窄高」，横着拿报「宽窄」。
+            // 以前这里固定把长边当宽（"对方是电脑，桌面本来就是横的"），手机竖着拿时报的仍然是
+            // 横屏尺寸，对方那块补屏就建成横的，画面只能缩在中间一条
+            let w = Int((usable.width * scale).rounded())
+            let h = Int((usable.height * scale).rounded())
+            if !force, let last = self.lastViewport, last.w == w, last.h == h { return }
+            self.lastViewport = (w, h)
             Log.info("reporting this screen's usable size \(w)x\(h) to the host (insets \(insets))")
             self.command { Commands.viewport($0, w, h) }
         }
     }
 
-    /// 当前窗口的安全区（灵动岛 / 刘海、Home 指示条、横屏时的两侧）
+    /// 方向 / 可用画面尺寸变了（横竖屏切换、键盘收起、分屏变动）时重报一次
     ///
-    /// 按当前界面方向取：竖屏时安全区在上下，横屏时在左右，`UIScreen.bounds` 本身已是旋转后的，
+    /// 自适应分辨率开着才自动重报：对方按新尺寸重建那块补屏，画面就铺满新方向，
+    /// 这就是「横竖屏自动适配」。开关关着时不打扰对方的显示器布局，用户要在设置里手动点「适配当前画面」。
+    func viewportChanged() {
+        guard app?.settings.adaptiveRes ?? true else { return }
+        reportViewport()
+        pushAdaptive()
+    }
+
+    /// 手动「适配当前画面」：不管自适应开关，按现在的方向重报一次尺寸
+    func fitViewport() {
+        reportViewport(force: true)
+        pushAdaptive()
+    }
+
+    /// 当前窗口的尺寸与安全区（灵动岛 / 刘海、Home 指示条、横屏时的两侧）
+    ///
+    /// 按当前界面方向取：竖屏时安全区在上下，横屏时在左右，窗口 bounds 本身已是旋转后的，
     /// 两边的 insets 跟着窗口走，所以直接读窗口即可，不需要自己换算方向。
-    private static func screenInsets() -> UIEdgeInsets {
+    private static func screenFrame() -> (bounds: CGRect, insets: UIEdgeInsets) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-        return window?.safeAreaInsets ?? .zero
+        return (window?.bounds ?? UIScreen.main.bounds, window?.safeAreaInsets ?? .zero)
     }
 
     /// 把"自适应分辨率"开关的状态发给被控端（见 `AppSettings.adaptiveRes`、`Commands.adaptive`）：它按本机报的

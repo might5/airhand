@@ -223,9 +223,12 @@ class RemoteSession(
     /** 最近发给对方的画质设置 */
     @Volatile
     private var sentSettings: Quality? = null
-    /** 已经报过本机屏幕的尺寸（[Commands.viewport]）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小，报一次就够 */
+    /** 已经报过本机屏幕的尺寸（[Commands.viewport]）：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小 */
     @Volatile
     private var sentViewport = false
+    /** 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报 */
+    @Volatile
+    private var lastViewport: Pair<Int, Int>? = null
     /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
     private var settingsSentAt = 0L
 
@@ -686,21 +689,39 @@ class RemoteSession(
     }
 
     /**
-     * 把本机**可用画面的**物理像素尺寸报给对方（横着报：对方是电脑，桌面本来就是横的）
+     * 把本机**可用画面的**物理像素尺寸报给对方，跟着当前横竖报（竖着拿报"窄高"，横着拿报"宽窄"）
      *
      * 报的是扣掉系统栏与挖孔之后的尺寸：远程画面整屏铺满，状态栏 / 导航条 / 前摄挖孔
      * 会压住画面的上下边缘，按整屏尺寸建虚拟屏，桌面最上沿和最下沿正好被这几处挡住。
      * 用 [WindowInsets] 取到这些遮挡的高度并让出去，被控端建出来的宽高比就等于真正能看见的那块。
      */
-    private fun reportViewport() {
+    private fun reportViewport(force: Boolean = false) {
         val m = app.resources.displayMetrics
         val insets = usableInsets()
-        val usableW = m.widthPixels - insets.first
-        val usableH = m.heightPixels - insets.second
-        val w = max(usableW, usableH)
-        val h = min(usableW, usableH)
+        val w = max(1, m.widthPixels - insets.first)
+        val h = max(1, m.heightPixels - insets.second)
+        if (!force && lastViewport?.let { it.first == w && it.second == h } == true) return
+        lastViewport = w to h
         Log.i(TAG, "reporting this screen's usable size ${w}x$h to the host (insets ${insets.first}x${insets.second})")
         command { Commands.viewport(it, w, h) }
+    }
+
+    /**
+     * 横竖屏切换、键盘收起、分屏变动之后按新的可用画面尺寸重报一次
+     *
+     * 自适应分辨率开着才自动重报：对方按新尺寸重建补屏，画面就铺满新方向，这就是「横竖屏自动适配」。
+     * 开关关着时不打扰对方的显示器布局，用户要在设置里手动点「适配当前画面」（见 [fitViewport]）。
+     */
+    fun viewportChanged() {
+        if (!app.settings.value.adaptiveRes) return
+        reportViewport()
+        pushAdaptive()
+    }
+
+    /** 手动「适配当前画面」：不管自适应开关，按现在的方向重报一次尺寸 */
+    fun fitViewport() {
+        reportViewport(force = true)
+        pushAdaptive()
     }
 
     /** 系统栏 + 挖孔在横 / 竖两个方向各占掉多少像素（取不到就按 0 算，不影响原来的行为） */
