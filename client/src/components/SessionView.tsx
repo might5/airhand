@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { BUFFER_LEVELS } from "../lib/avsync";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
@@ -171,106 +171,172 @@ export function useToolbarReveal(active: boolean, toolbar: RefObject<HTMLElement
   return revealed;
 }
 
-/** 工具栏宽度不够摆下所有按钮（手机、竖屏、窄窗口）时返回 true，见下面的 tb-extra */
-const NARROW_BAR = 640;
-
-export function useNarrowToolbar(ref: RefObject<HTMLElement | null>) {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    // 工具栏自己就是容器（见 styles.css 的 container-type）：拿它的宽度判断，不看窗口宽度
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW_BAR));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref]);
-  return narrow;
-}
-
 /** 设备名被压缩时的保底宽度（像素）：圆点 + 两三个字，再窄就认不出是哪台机器了 */
 const MIN_NAME_W = 96;
+/** 地址栏胶囊的左右内边距（13px×2）、边框（1px×2）合计，以及设备名与统计项之间的间距（对齐 styles.css 的 .addr） */
+const ADDR_PAD = 28;
+const ADDR_GAP = 10;
 
-/** 状态条统计项「放不下才藏」。
+/** 一个统计项的两套文案：dense 只写数值与单位，rich 带描述（大屏放得下时才用） */
+type StatItem = { key: string; must?: boolean; dense: ReactNode; rich: ReactNode };
+
+/** 工具栏一行之内的适配结果 */
+type BarFit = {
+  /** 当前藏起来的统计项 */
+  off: string[];
+  /** 统计项用丰富文案（大屏）还是紧凑文案 */
+  rich: boolean;
+  /** 被收进收纳区的按钮（按 DOM 顺序，最右端的先收） */
+  hidden: string[];
+  /** 展开收纳区时这一行实在塞不下，按钮改浮到工具栏下方的面板里 */
+  panel: boolean;
+};
+
+/** 工具栏适配：一行之内决定「统计项藏哪几项、用紧凑还是丰富文案、按钮从末尾收走哪几个」。
  *
- *  以前是按地址栏宽度切几档（>560 全显示、<560 藏分辨率、<460 只留 fps 与延迟）：
- *  阈值是拍出来的，手机竖屏必然落进最窄那一档，明明还有几十像素富余也把码率藏了；
- *  而且判定的是容器宽度，跟设备名占了多少无关 —— 名字短的时候一样被砍。
- *
- *  现在改成真测量：`mirror` 是一份不可见、不参与布局的同一组项（宽度等于它们各自的固有宽度），
- *  拿 `.addr-stats` 真实分到的可用宽度去逐项塞，塞不下的打 `stat-off`。
- *  `data-must` 的项（帧率、延迟、编码软硬标识）先落位、永不隐藏；
- *  其余项按 DOM 顺序（= 优先级从左到右）依次尝试；一旦某项放不下，它右边的全部一起让位，
- *  所以隐藏顺序永远是「音画同步 → 直连/中转 → 分辨率 → 码率」，不会跳着留更靠后的项，也不横向滚动。
+ *  让位顺序（先到后）：统计项从右往左逐个藏 → 右侧按钮从末尾逐个收进收纳区 → 压缩设备名。
+ *  宽度全部实测：`.addr-mirror` / `.tb-mirror` 是两份不可见、不占位的同一批内容，
+ *  量出来就是各自的固有宽度；真实布局交给 flex，这里只判断「塞不塞得下」。
+ *  任何宽度下都不换行：装不下就让位，所以工具栏永远只有一行。
  */
-function useStatFit(box: RefObject<HTMLDivElement | null>, mirror: RefObject<HTMLDivElement | null>) {
-  const [off, setOff] = useState<string[]>([]);
-  useLayoutEffect(() => {
-    const b = box.current;
-    const m = mirror.current;
-    if (!b || !m) return;
-    const fit = () => {
-      const kids = Array.from(m.children) as HTMLElement[];
-      // 没有统计项（断开 / 连接中，只有一个状态文字）：把上一轮的宽度地板撤掉，
-      // 否则那条居中的状态文字会被硬撑到几百像素宽
-      if (!kids.length) {
-        b.style.minWidth = "";
-        setOff((prev) => (prev.length ? [] : prev));
-        return;
-      }
-      const cs = getComputedStyle(b);
-      const gap = parseFloat(cs.columnGap) || 0;
-      const width = kids.map((k) => k.getBoundingClientRect().width);
-      // 第一轮：必须项（帧率、延迟、编码软硬）先落位 —— 它们之间各算一个间距
-      let mustTotal = 0;
-      const must: boolean[] = [];
-      kids.forEach((k, i) => {
-        const isMust = k.dataset.must === "1";
-        must.push(isMust);
-        if (isMust) mustTotal += (mustTotal > 0 ? gap : 0) + width[i];
-      });
-      // 量之前先把上一轮的地板清零：地板本身会挡住 flex 收缩，窗口从宽变窄时
-      // 统计区就永远缩不回去，量出来的可用宽度只会越来越宽，该藏的项也就永远藏不掉。
-      // 清零后拿到的是「设备名保持自然宽时统计区能分到多少」，这是与地板无关的稳定基准。
-      b.style.minWidth = "0px";
-      const avail = b.clientWidth;
-      if (avail <= 0) return;
-      // 设备名可以让位：名字自己有省略号，宁可短一点也别把统计数字挤没。
-      // 能抢的宽度 = 名字当前宽 - 保底宽（保底 = 圆点 + 两三个字，还认得出是哪台机器）。
-      // 这个「可用宽度 + 可抢宽度」化简后等于 内容宽 - 间距 - 保底宽，与名字当前多宽无关，
-      // 所以不会出现「压了就多显示、多显示了又放开」的来回抖动。
-      const nameEl = b.parentElement?.querySelector<HTMLElement>(".addr-title");
-      const nameW = nameEl ? nameEl.getBoundingClientRect().width : 0;
-      const cap = avail + Math.max(0, nameW - MIN_NAME_W);
-      // 第二轮：可选项目按优先级（DOM 顺序）依次塞。一旦有一项塞不下，它右边的全部一起藏 ——
-      // 保证隐藏顺序严格是「音画同步 → 直连/中转 → 分辨率 → 码率」，绝不跳过某项留着更靠后的
-      let used = mustTotal;
+function useBarFit(refs: {
+  bar: RefObject<HTMLElement | null>;
+  name: RefObject<HTMLElement | null>;
+  stats: RefObject<HTMLDivElement | null>;
+  statsMirror: RefObject<HTMLDivElement | null>;
+  tools: RefObject<HTMLDivElement | null>;
+  toolsMirror: RefObject<HTMLDivElement | null>;
+  toolsOpen: boolean;
+  /** 设备名、按钮集合、语言等变化时重算（refs 本身是稳定的，指望不上它们触发） */
+  sig: string;
+}): BarFit {
+  const { bar, name, stats, statsMirror, tools, toolsMirror, toolsOpen, sig } = refs;
+  const [fit, setFit] = useState<BarFit>({ off: [], rich: false, hidden: [], panel: false });
+
+  const run = useCallback(() => {
+    const barEl = bar.current;
+    const sm = statsMirror.current;
+    const tm = toolsMirror.current;
+    const toolsEl = tools.current;
+    const statsEl = stats.current;
+    if (!barEl || !sm || !tm || !toolsEl || !statsEl) return;
+    const cs = getComputedStyle(barEl);
+    // 一行能用的总宽（不含工具栏自己的左右内边距）
+    const sliceW = barEl.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const barGap = parseFloat(cs.columnGap) || 0;
+    if (sliceW <= 0) return;
+
+    // 统计项两套文案各自的固有宽度
+    const statsGap = parseFloat(getComputedStyle(sm).columnGap) || 0;
+    const sets: Record<"dense" | "rich", { key: string; w: number; must: boolean }[]> = { dense: [], rich: [] };
+    for (const k of Array.from(sm.children) as HTMLElement[]) {
+      const mode = k.dataset.mode === "rich" ? "rich" : "dense";
+      sets[mode].push({ key: k.dataset.key || "", w: k.getBoundingClientRect().width, must: k.dataset.must === "1" });
+    }
+    /** 必须项（帧率、延迟、编码软硬）合起来多宽 */
+    const mustW = (list: { w: number; must: boolean }[]) => {
+      let n = 0;
+      for (const it of list) if (it.must) n += (n > 0 ? statsGap : 0) + it.w;
+      return n;
+    };
+
+    // 按钮的固有宽度：镜像里跟真实那一行同规则（宽屏带文字标签，窄屏只有图标）
+    const toolsGap = parseFloat(getComputedStyle(tm).columnGap) || 0;
+    const wid = new Map<string, number>();
+    for (const k of Array.from(tm.children) as HTMLElement[]) wid.set(k.dataset.key || "", k.getBoundingClientRect().width);
+    const order = Array.from(toolsEl.querySelectorAll<HTMLElement>("[data-tool]")).map((el) => el.dataset.tool || "");
+    const moreW = wid.get("__more") || 32;
+    /** 留下前 keep 个按钮时，按钮区（含收纳按钮）占多宽 */
+    const toolsW = (keep: number) => {
+      let total = 0;
+      for (let i = 0; i < keep && i < order.length; i++) total += (i > 0 ? toolsGap : 0) + (wid.get(order[i]) || 0);
+      if (keep < order.length) total += (total > 0 ? toolsGap : 0) + moreW;
+      return total;
+    };
+    /** 地址栏内部（设备名 + 统计项）能分到多宽 */
+    const room = (keep: number) => sliceW - barGap - toolsW(keep) - ADDR_PAD;
+    /** 按可用宽塞统计项：必须项先落位，其余按顺序从左往右，一旦塞不下右边的一起让位 */
+    const pack = (list: { key: string; w: number; must: boolean }[], avail: number) => {
+      let used = 0;
       let blocked = false;
-      const out: string[] = [];
-      kids.forEach((k, i) => {
-        if (must[i]) return;
-        if (!blocked && width[i] > 0 && used + gap + width[i] <= cap) {
-          used += gap + width[i];
-          return;
+      const off: string[] = [];
+      for (const it of list) {
+        if (it.must) {
+          used += (used > 0 ? statsGap : 0) + it.w;
+          continue;
+        }
+        if (!blocked && used + statsGap + it.w <= avail) {
+          used += statsGap + it.w;
+          continue;
         }
         blocked = true;
-        out.push(k.dataset.key || String(i));
-      });
-      // 把统计区的地板钉在「最终要显示的那些项」的宽度上：flex 才会真的从设备名身上拿走空间
-      const floor = `${Math.ceil(used)}px`;
-      if (b.style.minWidth !== floor) b.style.minWidth = floor;
-      setOff((prev) => (prev.join("\u0000") === out.join("\u0000") ? prev : out));
+        off.push(it.key);
+      }
+      return { used, off, shown: list.length - off.length };
     };
-    fit();
-    // 只盯「.addr 的宽度」和「镜像的宽度」，绝不盯 .addr-stats 自己：
-    // fit 会改它自己的 min-width，盯着它就会形成 ResizeObserver 自触发死循环。
-    // .addr 的宽度由工具栏决定、不受内容影响，镜像是内容固有宽度的代理，两者足够覆盖所有变化。
-    const ro = new ResizeObserver(() => fit());
-    const host = b.parentElement;
-    if (host) ro.observe(host);
-    ro.observe(m);
+
+    // ① 常态：设备名留保底宽，统计项最少只剩必须项时还放不下，就从末尾收按钮，直到放得下
+    let keep = 0;
+    for (let k = order.length; k >= 0; k--) {
+      keep = k;
+      if (MIN_NAME_W + ADDR_GAP + mustW(sets.dense) <= room(k)) break;
+    }
+    const normalRoom = room(keep);
+    // 设备名还可以再让出来的宽度：短名字本来就没多少可抢，所以这里不会来回抖动
+    const nameNat = name.current ? name.current.scrollWidth : 0;
+    const cap = normalRoom + Math.max(0, nameNat - MIN_NAME_W);
+    const densePack = pack(sets.dense, cap);
+    const richPack = sets.rich.length ? pack(sets.rich, cap) : densePack;
+    // 大屏用带描述的那套：只要必须项也装得下、能显示的项不比重紧文案少
+    const useRich = richPack.shown >= densePack.shown && mustW(sets.rich) <= cap && richPack.shown > 0;
+
+    let next: BarFit = {
+      off: useRich ? richPack.off : densePack.off,
+      rich: useRich,
+      hidden: order.slice(keep),
+      panel: false,
+    };
+    let floor = useRich ? richPack.used : densePack.used;
+
+    // ② 展开收纳区：按钮全部回到这一行，信息栏压到只剩必须项，设备名整个让位；
+    //    窄到连这样都放不下（手机竖屏）就浮成面板，不再挤这一行
+    if (toolsOpen) {
+      // 展开时收纳按钮自己也还在这一行：连"设备名保底 + 必须项 + 全部按钮 + 收纳按钮"都放不下，就浮成面板
+      if (MIN_NAME_W + ADDR_GAP + mustW(sets.dense) + Math.max(0, moreW) <= room(order.length)) {
+        next = { off: sets.dense.filter((it) => !it.must).map((it) => it.key), rich: false, hidden: [], panel: false };
+        floor = mustW(sets.dense);
+      } else {
+        next = { ...next, panel: true };
+      }
+    }
+
+    // flex 靠这个地板把宽度从设备名身上拿走，统计项才不会被压成一根线
+    const floorPx = floor > 0 ? `${Math.ceil(floor)}px` : "";
+    if (statsEl.style.minWidth !== floorPx) statsEl.style.minWidth = floorPx;
+
+    setFit((prev) =>
+      prev.off.join("\u0000") === next.off.join("\u0000") &&
+      prev.rich === next.rich &&
+      prev.hidden.join("\u0000") === next.hidden.join("\u0000") &&
+      prev.panel === next.panel
+        ? prev
+        : next,
+    );
+  }, [bar, name, stats, statsMirror, tools, toolsMirror, toolsOpen, sig]);
+
+  useLayoutEffect(() => run(), [run]);
+  useLayoutEffect(() => {
+    // 只盯工具栏宽度和两份镜像的宽度：改 stats 的 min-width 不会反过来动它们，不会自触发死循环
+    const els = [bar.current, statsMirror.current, toolsMirror.current].filter((el): el is HTMLElement => !!el);
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", run);
+      return () => window.removeEventListener("resize", run);
+    }
+    const ro = new ResizeObserver(() => run());
+    for (const el of els) ro.observe(el);
     return () => ro.disconnect();
-  }, [box, mirror]);
-  return off;
+  }, [run]);
+  return fit;
 }
 
 export function SessionView({ s }: { s: RemoteSession }) {
@@ -299,13 +365,45 @@ export function SessionView({ s }: { s: RemoteSession }) {
       s.closedReason?.kind === "hostKeyChanged");
   const toolbarRef = useRef<HTMLElement>(null);
   const reveal = useToolbarReveal(immersive, toolbarRef);
-  // 工具栏太窄（手机、竖屏、窄窗口）时只留常用的几个按钮，其余收进「更多」里：状态条不许顶出屏幕
-  const narrow = useNarrowToolbar(toolbarRef);
-  // 地址栏统计项：真量宽度决定谁留谁藏，不再按固定阈值整组砍掉（见 useStatFit）
+  // 信息栏只有一行：宽度不够时统计项先让位、再把右侧按钮从末尾收进收纳区、最后才压缩设备名
+  const nameRef = useRef<HTMLSpanElement>(null);
   const statsRef = useRef<HTMLDivElement>(null);
   const statsMirrorRef = useRef<HTMLDivElement>(null);
-  const statsOff = useStatFit(statsRef, statsMirrorRef);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const toolsMirrorRef = useRef<HTMLDivElement>(null);
+  const toolsRightRef = useRef<HTMLDivElement>(null);
+  /** 收纳区展开：收起来的按钮全部回到这一行；窄到这一行放不下时，按钮浮成工具栏下方的一块面板 */
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const bar = useBarFit({
+    bar: toolbarRef,
+    name: nameRef,
+    stats: statsRef,
+    statsMirror: statsMirrorRef,
+    tools: toolsRef,
+    toolsMirror: toolsMirrorRef,
+    toolsOpen,
+    // 名字、按钮集合、文案变了要重算（refs 是稳定的，指望不上它们触发）
+    sig: `${title}|${s.allDisplays}|${s.displays.length}|${s.privacyState !== null}|${s.encoder ? `${s.encoder.codec}${s.encoder.name}` : ""}|${s.hostPlatform}`,
+  });
+  // 点外面、按 Esc 收起收纳区（和别的菜单一致）
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const out = (e: PointerEvent) => {
+      const box = toolsRightRef.current;
+      if (box && !box.contains(e.target as Node)) setToolsOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setToolsOpen(false);
+    };
+    // 推迟一轮：点收纳按钮的那次点击不算「点外面」
+    const timer = window.setTimeout(() => window.addEventListener("pointerdown", out), 0);
+    window.addEventListener("keydown", esc);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointerdown", out);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [toolsOpen]);
   // 专注模式：工具栏默认收着，点悬浮球才出来；菜单开着的时候不收起（见下面的 CSS :has(.popover)）
   const compact = useStore((st) => st.chrome === "compact");
   /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
@@ -381,55 +479,82 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
 
-  /** 地址栏统计项，数组顺序 = 从左到右的显示顺序 = 从右往左的隐藏优先级（末尾最先被藏）。
-   *  must 的三项（帧率、延迟、编码软硬）任何宽度下都留着，其余项放不下才让位。 */
-  const statItems: { key: string; must?: boolean; node: ReactNode }[] = [];
+  /** 地址栏统计项：数组顺序 = 从左到右的显示顺序 = 从右往左的让位优先级（末尾的先让）。
+   *  must 的三项（帧率、延迟、编码软硬）任何宽度下都留着，其余放不下才让位。
+   *  每项备两套文案：dense 只写数值与单位，rich 带描述——大屏放得下就用 rich，别让前面空一片。 */
+  const statItems: StatItem[] = [];
   if (live) {
     statItems.push(
-      { key: "fps", must: true, node: <>{Math.round(st.fps)} fps</> },
-      { key: "rtt", must: true, node: <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span> },
-      { key: "kbps", node: <>{fmtKbps(st.kbps)}</> },
+      { key: "fps", must: true, dense: <>{Math.round(st.fps)} fps</>, rich: <>{t("session.statFps", { n: Math.round(st.fps) })}</> },
+      {
+        key: "rtt",
+        must: true,
+        dense: <span className={`rtt ${rttClass}`}>{rtt != null ? `${rtt} ms` : "— ms"}</span>,
+        rich: <span className={`rtt ${rttClass}`}>{t("session.statRtt", { n: rtt ?? "—" })}</span>,
+      },
+      { key: "kbps", dense: <>{fmtKbps(st.kbps)}</>, rich: <>{t("session.statKbps", { v: fmtKbps(st.kbps) })}</> },
     );
     if (s.encoder) {
+      const enc = s.encoder;
+      // 硬 / 软标识是常驻项：紧凑文案用一个字，大屏换成完整的「硬件编码」
+      const tag = (body: ReactNode) => (
+        <span className={`tag ${enc.hardware ? "hw" : ""}`} title={enc.name}>
+          <IconCpu size={13} />
+          <span className="tag-text">{body}</span>
+        </span>
+      );
       statItems.push({
         key: "codec",
         must: true,
-        node: (
-          <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
-            <IconCpu size={13} />
-            <span className="tag-text">
-              {CODEC_LABEL[s.encoder.codec]}{" "}
-              <span className={s.encoder.hardware ? "codec-hw" : "codec-sw"}>{codecMark(s.encoder.hardware)}</span>
-            </span>
-          </span>
+        dense: tag(
+          <>
+            {CODEC_LABEL[enc.codec]}{" "}
+            <span className={enc.hardware ? "codec-hw" : "codec-sw"}>{codecMark(enc.hardware)}</span>
+          </>,
         ),
+        rich: tag(`${CODEC_LABEL[enc.codec]} ${t(enc.hardware ? "session.hwEncoding" : "session.swEncoding")}`),
       });
     }
     if (st.width > 0) {
-      // 带 px 单位：只给一串 "1440×810" 看不出这是对方画面的分辨率
-      statItems.push({ key: "res", node: <span className="muted">{st.width}×{st.height} px</span> });
-    }
-    if (st.width > 0) {
+      statItems.push({
+        key: "res",
+        dense: <span className="muted">{st.width}×{st.height} px</span>,
+        rich: <span className="muted">{t("session.statRes", { w: st.width, h: st.height })}</span>,
+      });
       statItems.push({
         key: "path",
-        node: (
+        dense: (
           <span className="muted" title={t("session.pathTitle")}>
             {st.direct ? t("session.direct") : t("session.relayed")}
+          </span>
+        ),
+        rich: (
+          <span className="muted" title={t("session.pathTitle")}>
+            {st.direct ? t("session.directFull") : t("session.relayedFull")}
           </span>
         ),
       });
     }
     if (s.syncActive && s.syncStats.videoDelayMs >= 5) {
+      const ms = Math.round(s.syncStats.videoDelayMs);
       statItems.push({
         key: "sync",
-        node: (
+        dense: (
           <span className="muted" title={t("session.syncTitle")}>
-            {t("session.sync", { ms: Math.round(s.syncStats.videoDelayMs) })}
+            {t("session.sync", { ms })}
+          </span>
+        ),
+        rich: (
+          <span className="muted" title={t("session.syncTitle")}>
+            {t("session.syncFull", { ms })}
           </span>
         ),
       });
     }
   }
+
+  /** 被收进收纳区的按钮：先藏起来，展开时才回到这一行（浮成面板时由 CSS 在面板里显示） */
+  const toolOff = (key: string) => (bar.hidden.includes(key) ? "tb-off" : "");
 
   return (
     <div className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}>
@@ -446,7 +571,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 onClick={() => toggleMenu("sessions")}
               >
                 <span className={`dot ${s.state}`} />
-                <span className="host">{title}</span>
+                <span className="host" ref={nameRef}>{title}</span>
                 <IconChevron size={14} />
               </button>
               {menu === "sessions" && <SessionSwitcher current={s} onClose={closeMenu} />}
@@ -454,546 +579,570 @@ export function SessionView({ s }: { s: RemoteSession }) {
           ) : (
             <div className="addr-title">
               <span className={`dot ${s.state}`} />
-              <span className="host">{title}</span>
+              <span className="host" ref={nameRef}>{title}</span>
             </div>
           )}
           {/* 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧：帧率、延迟、码率、
               编码软硬标识、分辨率、直连/中转、音画同步延迟（Web / iOS / Android / TV 统一策略）。
               顺序即优先级：越靠右越先被藏，帧率、延迟、编码标识任何宽度下都在。
               断开、重连、连接中这类状态文字必须留着，否则出问题看不出原因。 */}
-          <div className="addr-stats" ref={statsRef}>
+          <div className={`addr-stats ${bar.rich ? "rich" : ""}`} ref={statsRef}>
             {live ? (
+              // 两套文案都渲染，靠 CSS 显示其中一套：这样换文案时高度、间距都不跳
               statItems.map((it) => (
-                <span key={it.key} className={statsOff.includes(it.key) ? "stat-off" : undefined}>
-                  {it.node}
+                <span key={it.key} className={bar.off.includes(it.key) ? "stat-off" : undefined}>
+                  <span className="stat-dense">{it.dense}</span>
+                  <span className="stat-rich">{it.rich}</span>
                 </span>
               ))
             ) : (
               <span className="muted">{sessionStateText(s)}</span>
             )}
           </div>
-          {/* 量固有宽度用：脱离文档流、不可见，只让 useStatFit 拿到每一项「本来要多宽」 */}
+          {/* 量固有宽度用：脱离文档流、不可见，只让 useBarFit 拿到每一项「本来要多宽」（两套文案各量一次） */}
           <div className="addr-mirror" aria-hidden="true" ref={statsMirrorRef}>
             {statItems.map((it) => (
-              <span key={it.key} data-key={it.key} data-must={it.must ? "1" : undefined}>
-                {it.node}
-              </span>
+              <Fragment key={it.key}>
+                <span data-key={it.key} data-mode="dense" data-must={it.must ? "1" : undefined}>
+                  {it.dense}
+                </span>
+                <span data-key={it.key} data-mode="rich" data-must={it.must ? "1" : undefined}>
+                  {it.rich}
+                </span>
+              </Fragment>
             ))}
           </div>
         </div>
 
-        <div className="tb-right">
-          {narrow && (
-            <button
-              className={`tb-btn icon ${moreOpen ? "on" : ""}`}
-              title={moreOpen ? t("session.less") : t("session.more")}
-              onClick={() => {
-                setMenu(null);
-                setMoreOpen((v) => !v);
-              }}
-            >
-              <IconChevron size={16} style={{ transform: moreOpen ? "rotate(180deg)" : undefined }} />
-            </button>
-          )}
-          {s.displays.length > 1 && (
-            <div className="menu-anchor">
-              <button className="tb-btn" onClick={() => toggleMenu("display")} title={t("session.switchDisplay")}>
-                <IconMonitor size={17} />
-                <span>
-                  {showingAll ? t("session.allDisplays") : t("session.display", { n: s.currentDisplay + 1 })}
-                </span>
-                <IconChevron size={14} />
-              </button>
-              {menu === "display" && (
-                <Dropdown onClose={closeMenu} className="display-menu">
-                  {s.displays.map((d) => {
-                    const popped = s.isPopped(d.index);
-                    const canPop = s.canPopOut(d.index);
-                    return (
-                      <div key={d.index} className="dd-row">
-                        <button
-                          className={`dd-item ${(showingAll ? s.shown.includes(d.index) : d.index === s.currentDisplay) ? "active" : ""}`}
-                          onClick={() => {
-                            // 点一个显示器：只看它；它在单独的窗口里时切到那个窗口
-                            if (popped) {
-                              setMenu(null);
-                              s.focusPopout(d.index);
-                              return;
-                            }
-                            s.selectDisplay(d.index);
-                            closeMenu();
-                          }}
-                        >
-                          <span>
-                            {t("session.display", { n: d.index + 1 })}
-                            {d.primary ? t("session.primary") : ""}
-                            {popped && <span className="muted small block">{t("session.inWindow")}</span>}
-                          </span>
-                          <span className="muted small">
-                            {d.width}×{d.height}
-                          </span>
-                        </button>
-                        {(popped || canPop) && (
-                          // 放到单独的窗口里 / 放回来（要在点击里开窗口：浏览器只在用户操作里让开）
+        <div className={`tb-right ${bar.panel ? "tools-panel" : ""}`} ref={toolsRightRef}>
+          <div className="tb-tools" ref={toolsRef}>
+            {s.displays.length > 1 && (
+              <div className={`menu-anchor ${toolOff("display")}`} data-tool="display">
+                <button className="tb-btn" onClick={() => toggleMenu("display")} title={t("session.switchDisplay")}>
+                  <IconMonitor size={17} />
+                  <span>
+                    {showingAll ? t("session.allDisplays") : t("session.display", { n: s.currentDisplay + 1 })}
+                  </span>
+                  <IconChevron size={14} />
+                </button>
+                {menu === "display" && (
+                  <Dropdown onClose={closeMenu} className="display-menu">
+                    {s.displays.map((d) => {
+                      const popped = s.isPopped(d.index);
+                      const canPop = s.canPopOut(d.index);
+                      return (
+                        <div key={d.index} className="dd-row">
                           <button
-                            className="dd-icon"
-                            title={popped ? t("session.popIn") : t("session.popOut")}
+                            className={`dd-item ${(showingAll ? s.shown.includes(d.index) : d.index === s.currentDisplay) ? "active" : ""}`}
                             onClick={() => {
+                              // 点一个显示器：只看它；它在单独的窗口里时切到那个窗口
                               if (popped) {
-                                s.dockDisplay(d.index);
-                                closeMenu();
-                              } else {
                                 setMenu(null);
-                                if (!s.popOut(d.index)) setToast(t("session.popOutFailed"));
+                                s.focusPopout(d.index);
+                                return;
                               }
+                              s.selectDisplay(d.index);
+                              closeMenu();
                             }}
                           >
-                            {popped ? <IconPopIn size={16} /> : <IconPopOut size={16} />}
+                            <span>
+                              {t("session.display", { n: d.index + 1 })}
+                              {d.primary ? t("session.primary") : ""}
+                              {popped && <span className="muted small block">{t("session.inWindow")}</span>}
+                            </span>
+                            <span className="muted small">
+                              {d.width}×{d.height}
+                            </span>
                           </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                  {s.canShowAll && (
-                    <>
-                      <div className="dd-sep" />
-                      <label className="dd-item toggle">
-                        <span>
-                          {t("session.showAll")}
-                          <span className="muted small block">{t("session.showAllHint")}</span>
-                          {s.displays.length > s.maxStreams && (
-                            <span className="muted small block">{t("session.showAllLimit", { n: s.maxStreams })}</span>
+                          {(popped || canPop) && (
+                            // 放到单独的窗口里 / 放回来（要在点击里开窗口：浏览器只在用户操作里让开）
+                            <button
+                              className="dd-icon"
+                              title={popped ? t("session.popIn") : t("session.popOut")}
+                              onClick={() => {
+                                if (popped) {
+                                  s.dockDisplay(d.index);
+                                  closeMenu();
+                                } else {
+                                  setMenu(null);
+                                  if (!s.popOut(d.index)) setToast(t("session.popOutFailed"));
+                                }
+                              }}
+                            >
+                              {popped ? <IconPopIn size={16} /> : <IconPopOut size={16} />}
+                            </button>
                           )}
-                        </span>
-                        <input
-                          type="checkbox"
-                          className="switch"
-                          checked={s.allDisplays}
-                          onChange={(e) => {
-                            s.setAllDisplays(e.target.checked);
-                            s.focus();
-                          }}
-                        />
-                      </label>
-                      <div className="dd-foot muted small">{t("session.popOutHint")}</div>
-                    </>
-                  )}
-                </Dropdown>
-              )}
-            </div>
-          )}
-
-          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
-          <div className="menu-anchor">
-            <button
-              className={`tb-btn icon ${menu === "clipboard" ? "on" : ""}`}
-              title={t("session.clipboard")}
-              onClick={() => toggleMenu("clipboard")}
-            >
-              <IconClipboard size={17} />
-              {s.clipboardSync && <span className="tb-dot" />}
-            </button>
-            {menu === "clipboard" && (
-              <Dropdown onClose={closeMenu}>
-                <label className="dd-item toggle">
-                  <span>
-                    {t("session.clipSync")}
-                    <span className="muted small block">
-                      {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
-                    </span>
-                    <span className="muted small block">
-                      {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
-                    </span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.clipboardSync}
-                    onChange={(e) => s.setClipboardSync(e.target.checked)}
-                  />
-                </label>
-                <button
-                  className="dd-item"
-                  onClick={() => {
-                    closeMenu();
-                    void typeClipboard();
-                  }}
-                >
-                  <span>
-                    {t("session.clipType")}
-                    <span className="muted small block">{t("session.clipTypeHint")}</span>
-                  </span>
-                </button>
-              </Dropdown>
-            )}
-          </div>
-          </div>
-
-          <div className="menu-anchor">
-            <button
-              className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
-              title={
-                s.micEnabled
-                  ? `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
-                  : `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")}`
-              }
-              onClick={() => toggleMenu("audio")}
-            >
-              <IconSparklesTV size={17} />
-              {s.micEnabled && <MicBadge s={s} />}
-              {s.audioEnabled && s.audioError !== null ? (
-                <span className="tb-dot warn" />
-              ) : s.audioEnabled ? (
-                s.avSync && <span className="tb-dot" />
-              ) : (
-                <span className="tb-dot off" />
-              )}
-            </button>
-            {menu === "audio" && (
-              <Dropdown onClose={closeMenu} className="audio-menu av-menu">
-                <label className="dd-item toggle">
-                  <span>
-                    {t("session.playSound")}
-                    <span className="muted small block">{audioHint(s)}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.audioEnabled}
-                    onChange={(e) => s.setAudioEnabled(e.target.checked)}
-                  />
-                </label>
-                <label className={`dd-item toggle ${s.audioEnabled ? "" : "disabled"}`}>
-                  <span>
-                    {t("session.avSync")}
-                    <span className="muted small block">{t("session.avSyncHint")}</span>
-                    <span className="muted small block">{syncHint(s)}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.avSync}
-                    disabled={!s.audioEnabled}
-                    onChange={(e) => s.setAvSync(e.target.checked)}
-                  />
-                </label>
-                {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
-                <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
-                  <span>
-                    {t("session.avBuffer")}
-                    <span className="muted small block">{t("session.avBufferHint")}</span>
-                  </span>
-                  {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
-                  <div className="segmented wrap">
-                    {BUFFER_LEVELS.map((ms) => (
-                      <button
-                        key={ms}
-                        className={s.avBufferMs === ms ? "active" : ""}
-                        disabled={!s.audioEnabled || !s.avSync}
-                        onClick={() => s.setAvBufferMs(ms)}
-                      >
-                        {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {/* 麦克风收在声音菜单里：都是"听 / 说"的事，原来两个按钮各占一格 */}
-                {s.micState !== null && s.micState !== "unsupported" && (
-                  <>
-                    <div className="dd-sep" />
-                    <div className="dd-title pop-title">{t("session.mic")}</div>
-                    <label className="dd-item toggle">
-                      <span>
-                        {t("mic.send")}
-                        <span className="muted small block">{micHint(s)}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        className="switch"
-                        checked={s.micEnabled}
-                        onChange={(e) => s.setMicEnabled(e.target.checked)}
-                      />
-                    </label>
-                  </>
+                        </div>
+                      );
+                    })}
+                    {s.canShowAll && (
+                      <>
+                        <div className="dd-sep" />
+                        <label className="dd-item toggle">
+                          <span>
+                            {t("session.showAll")}
+                            <span className="muted small block">{t("session.showAllHint")}</span>
+                            {s.displays.length > s.maxStreams && (
+                              <span className="muted small block">{t("session.showAllLimit", { n: s.maxStreams })}</span>
+                            )}
+                          </span>
+                          <input
+                            type="checkbox"
+                            className="switch"
+                            checked={s.allDisplays}
+                            onChange={(e) => {
+                              s.setAllDisplays(e.target.checked);
+                              s.focus();
+                            }}
+                          />
+                        </label>
+                        <div className="dd-foot muted small">{t("session.popOutHint")}</div>
+                      </>
+                    )}
+                  </Dropdown>
                 )}
-                <div className="dd-sep" />
-                <QualityPanel s={s} embed onClose={closeMenu} />
-              </Dropdown>
+              </div>
             )}
-          </div>
-          <div className={`tb-extra ${narrow && !moreOpen ? "collapsed" : ""}`}>
-          {s.privacyState !== null && (
-            // 防窥模式：对方说了它的状态才显示（Windows、macOS 被控端）；开不了的也显示，在菜单里说明为什么
-            <div className="menu-anchor">
+
+            <div className={`menu-anchor ${toolOff("clipboard")}`} data-tool="clipboard">
               <button
-                className={`tb-btn icon ${menu === "privacy" || privacyActive(s) ? "on" : ""}`}
-                title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
-                onClick={() => toggleMenu("privacy")}
+                className={`tb-btn icon ${menu === "clipboard" ? "on" : ""}`}
+                title={t("session.clipboard")}
+                onClick={() => toggleMenu("clipboard")}
               >
-                {privacyActive(s) ? <IconShield size={17} /> : <IconShieldOff size={17} />}
-                {s.privacyState === "failed" ? (
-                  <span className="tb-dot warn" />
-                ) : (
-                  s.privacyState === "on" && <span className="tb-dot" />
-                )}
+                <IconClipboard size={17} />
+                {s.clipboardSync && <span className="tb-dot" />}
               </button>
-              {menu === "privacy" && (
-                <Dropdown onClose={closeMenu} className="audio-menu">
-                  <label className={`dd-item toggle ${privacyUsable(s) ? "" : "disabled"}`}>
+              {menu === "clipboard" && (
+                <Dropdown onClose={closeMenu}>
+                  <label className="dd-item toggle">
                     <span>
-                      {t("privacy.toggle")}
-                      <span className="muted small block">{privacyHint(s)}</span>
+                      {t("session.clipSync")}
+                      <span className="muted small block">
+                        {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
+                      </span>
+                      <span className="muted small block">
+                        {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
+                      </span>
                     </span>
                     <input
                       type="checkbox"
                       className="switch"
-                      checked={privacyActive(s)}
-                      disabled={!privacyUsable(s)}
-                      onChange={(e) => s.setPrivacy(e.target.checked)}
+                      checked={s.clipboardSync}
+                      onChange={(e) => s.setClipboardSync(e.target.checked)}
                     />
                   </label>
-                  {privacyUsable(s) && (
-                    <>
-                      <div className="dd-sep" />
-                      <div className="dd-foot muted small">{t("privacy.note")}</div>
-                    </>
-                  )}
+                  <button
+                    className="dd-item"
+                    onClick={() => {
+                      closeMenu();
+                      void typeClipboard();
+                    }}
+                  >
+                    <span>
+                      {t("session.clipType")}
+                      <span className="muted small block">{t("session.clipTypeHint")}</span>
+                    </span>
+                  </button>
                 </Dropdown>
               )}
             </div>
-          )}
-          {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable || true) && (
-            // 输入：鼠标模式、触摸方式、快捷键、系统操作……原来鼠标、键盘两个按钮，合成一个
-            <div className="menu-anchor">
+
+            <div className={`menu-anchor ${toolOff("audio")}`} data-tool="audio">
               <button
-                className={`tb-btn icon ${menu === "input" || s.mouseMode === "game" ? "on" : ""}`}
-                title={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })}
-                onClick={() => toggleMenu("input")}
+                className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
+                title={
+                  s.micEnabled
+                    ? `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
+                    : `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")}`
+                }
+                onClick={() => toggleMenu("audio")}
               >
-                <MouseIcon size={17} />
+                <IconSparklesTV size={17} />
+                {s.micEnabled && <MicBadge s={s} />}
+                {s.audioEnabled && s.audioError !== null ? (
+                  <span className="tb-dot warn" />
+                ) : s.audioEnabled ? (
+                  s.avSync && <span className="tb-dot" />
+                ) : (
+                  <span className="tb-dot off" />
+                )}
               </button>
-              {menu === "input" && (
-                <Dropdown onClose={closeMenu} className="mouse-menu">
-                  {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable) && (
+              {menu === "audio" && (
+                <Dropdown onClose={closeMenu} className="audio-menu av-menu">
+                  <label className="dd-item toggle">
+                    <span>
+                      {t("session.playSound")}
+                      <span className="muted small block">{audioHint(s)}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={s.audioEnabled}
+                      onChange={(e) => s.setAudioEnabled(e.target.checked)}
+                    />
+                  </label>
+                  <label className={`dd-item toggle ${s.audioEnabled ? "" : "disabled"}`}>
+                    <span>
+                      {t("session.avSync")}
+                      <span className="muted small block">{t("session.avSyncHint")}</span>
+                      <span className="muted small block">{syncHint(s)}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={s.avSync}
+                      disabled={!s.audioEnabled}
+                      onChange={(e) => s.setAvSync(e.target.checked)}
+                    />
+                  </label>
+                  {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
+                  <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
+                    <span>
+                      {t("session.avBuffer")}
+                      <span className="muted small block">{t("session.avBufferHint")}</span>
+                    </span>
+                    {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
+                    <div className="segmented wrap">
+                      {BUFFER_LEVELS.map((ms) => (
+                        <button
+                          key={ms}
+                          className={s.avBufferMs === ms ? "active" : ""}
+                          disabled={!s.audioEnabled || !s.avSync}
+                          onClick={() => s.setAvBufferMs(ms)}
+                        >
+                          {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {/* 麦克风收在声音菜单里：都是"听 / 说"的事，原来两个按钮各占一格 */}
+                  {s.micState !== null && s.micState !== "unsupported" && (
                     <>
-                      <MouseItems s={s} onClose={closeMenu} />
                       <div className="dd-sep" />
+                      <div className="dd-title pop-title">{t("session.mic")}</div>
+                      <label className="dd-item toggle">
+                        <span>
+                          {t("mic.send")}
+                          <span className="muted small block">{micHint(s)}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          className="switch"
+                          checked={s.micEnabled}
+                          onChange={(e) => s.setMicEnabled(e.target.checked)}
+                        />
+                      </label>
                     </>
                   )}
-                  <div className="dd-title pop-title">{t("session.shortcuts")}</div>
-
-                {s.hostActions.length > 0
-                  ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
-                    s.hostActions.map((a) => (
-                      <button
-                        key={a}
-                        className="dd-item"
-                        onClick={() => {
-                          s.sendSystem(a);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      >
-                        {t(`action.${a}` as const)}
-                      </button>
-                    ))
-                  : combosFor(s.hostPlatform, s.hostOs).map((c) => (
-                      <button
-                        key={c.label}
-                        className="dd-item"
-                        onClick={() => {
-                          s.sendCombo(c.keys);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      >
-                        {t(c.label)}
-                      </button>
-                    ))}
-                {s.hostPlatform === "mac" && (
-                  <>
-                    <div className="dd-sep" />
-                    <label className="dd-item toggle">
-                      <span>{t("session.swapCtrlCommand")}</span>
-                      <input
-                        type="checkbox"
-                        className="switch"
-                        checked={s.swapCtrlCommand}
-                        onChange={(e) => {
-                          s.setSwapCtrlCommand(e.target.checked);
-                          closeMenu();
-                          s.focus();
-                        }}
-                      />
-                    </label>
-                  </>
-                )}
-                {touchable && (
-                  <>
-                    <div className="dd-sep" />
-                    {/* 触摸屏没有实体键盘：画面不是输入框，系统键盘不会自己弹出来，只能从这里打开 */}
-                    <label className="dd-item toggle">
+                  <div className="dd-sep" />
+                  <QualityPanel s={s} embed onClose={closeMenu} />
+                </Dropdown>
+              )}
+            </div>
+            {s.privacyState !== null && (
+              // 防窥模式：对方说了它的状态才显示（Windows、macOS 被控端）；开不了的也显示，在菜单里说明为什么
+              <div className={`menu-anchor ${toolOff("privacy")}`} data-tool="privacy">
+                <button
+                  className={`tb-btn icon ${menu === "privacy" || privacyActive(s) ? "on" : ""}`}
+                  title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
+                  onClick={() => toggleMenu("privacy")}
+                >
+                  {privacyActive(s) ? <IconShield size={17} /> : <IconShieldOff size={17} />}
+                  {s.privacyState === "failed" ? (
+                    <span className="tb-dot warn" />
+                  ) : (
+                    s.privacyState === "on" && <span className="tb-dot" />
+                  )}
+                </button>
+                {menu === "privacy" && (
+                  <Dropdown onClose={closeMenu} className="audio-menu">
+                    <label className={`dd-item toggle ${privacyUsable(s) ? "" : "disabled"}`}>
                       <span>
-                        {t("session.typing")}
-                        <span className="muted small block">{t("session.typingHint")}</span>
+                        {t("privacy.toggle")}
+                        <span className="muted small block">{privacyHint(s)}</span>
                       </span>
                       <input
                         type="checkbox"
                         className="switch"
-                        checked={s.keypadOpen}
-                        onChange={(e) => {
-                          // 键位焦点要交给软键盘的输入框，所以不能走 closeMenu（它会把焦点还给画面）
-                          setMenu(null);
-                          if (e.target.checked) s.openKeyboard();
-                          else s.closeKeyboard();
-                        }}
+                        checked={privacyActive(s)}
+                        disabled={!privacyUsable(s)}
+                        onChange={(e) => s.setPrivacy(e.target.checked)}
                       />
                     </label>
-                  </>
+                    {privacyUsable(s) && (
+                      <>
+                        <div className="dd-sep" />
+                        <div className="dd-foot muted small">{t("privacy.note")}</div>
+                      </>
+                    )}
+                  </Dropdown>
                 )}
-                {/* 对方允许远程解锁时才出现：不自动解锁时装了密码也能从这里手动来一下 */}
-                {s.unlockable && (
-                  <>
-                    <div className="dd-sep" />
-                    <button
-                      className="dd-item"
-                      onClick={() => {
-                        closeMenu();
-                        s.askUnlock(null);
-                      }}
-                    >
-                      <IconLock size={18} />
-                      <span>{t("unlock.menu")}</span>
-                    </button>
-                    <button
-                      className="dd-item"
-                      onClick={() => {
-                        closeMenu();
-                        void s.forgetUnlockPassword().then(() => setToast(t("unlock.cleared")));
-                      }}
-                    >
-                      <span className="muted">{t("unlock.clearSaved")}</span>
-                    </button>
-                  </>
-                )}
-                </Dropdown>
-              )}
-            </div>
-          )}
-          {/* 视图：专注模式、全屏、实际大小，原来三个按钮各占一格，收进一个菜单 */}
-          <div className="menu-anchor">
-            <button
-              className={`tb-btn icon ${menu === "view" || compact || immersive ? "on" : ""}`}
-              title={t("session.view")}
-              onClick={() => toggleMenu("view")}
-            >
-              {compact ? <IconRestoreBar size={17} /> : immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
-            </button>
-            {menu === "view" && (
-              <Dropdown onClose={closeMenu}>
-                <div className="dd-title pop-title">{t("session.view")}</div>
-                <label className="dd-item toggle">
-                  <span>
-                    {t("view.focus")}
-                    <span className="muted small block">{t("view.focusHint")}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={compact}
-                    onChange={(e) => {
-                      closeMenu();
-                      setBarOpen(false);
-                      store.setChrome(e.target.checked ? "compact" : "full");
-                    }}
-                  />
-                </label>
-                <label className="dd-item toggle">
-                  <span>
-                    {t("session.fullscreen")}
-                    <span className="muted small block">{t("view.fullscreenHint")}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={immersive}
-                    onChange={() => {
-                      closeMenu();
-                      fullscreen();
-                    }}
-                  />
-                </label>
-                <label className="dd-item toggle">
-                  <span>
-                    {t("view.native")}
-                    <span className="muted small block">{t("view.nativeHint")}</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    className="switch"
-                    checked={s.scaleMode === "native"}
-                    onChange={(e) => {
-                      s.setScaleMode(e.target.checked ? "native" : "fit");
-                      closeMenu();
-                      s.focus();
-                    }}
-                  />
-                </label>
-              </Dropdown>
+              </div>
             )}
-          </div>
-          </div>
-          <span className="tb-sep" />
-          {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
-          <div className="menu-anchor">
-            <button
-              className={`tb-btn icon danger ${menu === "power" ? "on" : ""}`}
-              title={t("session.power")}
-              onClick={() => toggleMenu("power")}
-            >
-              <IconPower size={17} />
-            </button>
-            {menu === "power" && (
-              <Dropdown onClose={closeMenu} className="power-menu">
-                {canRebuildScreen && (
-                  <>
-                    <button
-                      className="dd-item"
-                      onClick={() => {
-                        s.sendSystem("restartCapture");
+            {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable || true) && (
+              // 输入：鼠标模式、触摸方式、快捷键、系统操作……原来鼠标、键盘两个按钮，合成一个
+              <div className={`menu-anchor ${toolOff("input")}`} data-tool="input">
+                <button
+                  className={`tb-btn icon ${menu === "input" || s.mouseMode === "game" ? "on" : ""}`}
+                  title={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })}
+                  onClick={() => toggleMenu("input")}
+                >
+                  <MouseIcon size={17} />
+                </button>
+                {menu === "input" && (
+                  <Dropdown onClose={closeMenu} className="mouse-menu">
+                    {((s.hostPlatform !== "android" && s.hostPlatform !== "ios") || touchable) && (
+                      <>
+                        <MouseItems s={s} onClose={closeMenu} />
+                        <div className="dd-sep" />
+                      </>
+                    )}
+                    <div className="dd-title pop-title">{t("session.shortcuts")}</div>
+
+                  {s.hostActions.length > 0
+                    ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
+                      s.hostActions.map((a) => (
+                        <button
+                          key={a}
+                          className="dd-item"
+                          onClick={() => {
+                            s.sendSystem(a);
+                            closeMenu();
+                            s.focus();
+                          }}
+                        >
+                          {t(`action.${a}` as const)}
+                        </button>
+                      ))
+                    : combosFor(s.hostPlatform, s.hostOs).map((c) => (
+                        <button
+                          key={c.label}
+                          className="dd-item"
+                          onClick={() => {
+                            s.sendCombo(c.keys);
+                            closeMenu();
+                            s.focus();
+                          }}
+                        >
+                          {t(c.label)}
+                        </button>
+                      ))}
+                  {s.hostPlatform === "mac" && (
+                    <>
+                      <div className="dd-sep" />
+                      <label className="dd-item toggle">
+                        <span>{t("session.swapCtrlCommand")}</span>
+                        <input
+                          type="checkbox"
+                          className="switch"
+                          checked={s.swapCtrlCommand}
+                          onChange={(e) => {
+                            s.setSwapCtrlCommand(e.target.checked);
+                            closeMenu();
+                            s.focus();
+                          }}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {touchable && (
+                    <>
+                      <div className="dd-sep" />
+                      {/* 触摸屏没有实体键盘：画面不是输入框，系统键盘不会自己弹出来，只能从这里打开 */}
+                      <label className="dd-item toggle">
+                        <span>
+                          {t("session.typing")}
+                          <span className="muted small block">{t("session.typingHint")}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          className="switch"
+                          checked={s.keypadOpen}
+                          onChange={(e) => {
+                            // 键位焦点要交给软键盘的输入框，所以不能走 closeMenu（它会把焦点还给画面）
+                            setMenu(null);
+                            if (e.target.checked) s.openKeyboard();
+                            else s.closeKeyboard();
+                          }}
+                        />
+                      </label>
+                    </>
+                  )}
+                  {/* 对方允许远程解锁时才出现：不自动解锁时装了密码也能从这里手动来一下 */}
+                  {s.unlockable && (
+                    <>
+                      <div className="dd-sep" />
+                      <button
+                        className="dd-item"
+                        onClick={() => {
+                          closeMenu();
+                          s.askUnlock(null);
+                        }}
+                      >
+                        <IconLock size={18} />
+                        <span>{t("unlock.menu")}</span>
+                      </button>
+                      <button
+                        className="dd-item"
+                        onClick={() => {
+                          closeMenu();
+                          void s.forgetUnlockPassword().then(() => setToast(t("unlock.cleared")));
+                        }}
+                      >
+                        <span className="muted">{t("unlock.clearSaved")}</span>
+                      </button>
+                    </>
+                  )}
+                  </Dropdown>
+                )}
+              </div>
+            )}
+            {/* 视图：专注模式、全屏、实际大小，原来三个按钮各占一格，收进一个菜单 */}
+            <div className={`menu-anchor ${toolOff("view")}`} data-tool="view">
+              <button
+                className={`tb-btn icon ${menu === "view" || compact || immersive ? "on" : ""}`}
+                title={t("session.view")}
+                onClick={() => toggleMenu("view")}
+              >
+                {compact ? <IconRestoreBar size={17} /> : immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
+              </button>
+              {menu === "view" && (
+                <Dropdown onClose={closeMenu}>
+                  <div className="dd-title pop-title">{t("session.view")}</div>
+                  <label className="dd-item toggle">
+                    <span>
+                      {t("view.focus")}
+                      <span className="muted small block">{t("view.focusHint")}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={compact}
+                      onChange={(e) => {
                         closeMenu();
-                        setToast(t("session.restartCaptureSent"));
+                        setBarOpen(false);
+                        store.setChrome(e.target.checked ? "compact" : "full");
+                      }}
+                    />
+                  </label>
+                  <label className="dd-item toggle">
+                    <span>
+                      {t("session.fullscreen")}
+                      <span className="muted small block">{t("view.fullscreenHint")}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={immersive}
+                      onChange={() => {
+                        closeMenu();
+                        fullscreen();
+                      }}
+                    />
+                  </label>
+                  <label className="dd-item toggle">
+                    <span>
+                      {t("view.native")}
+                      <span className="muted small block">{t("view.nativeHint")}</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      className="switch"
+                      checked={s.scaleMode === "native"}
+                      onChange={(e) => {
+                        s.setScaleMode(e.target.checked ? "native" : "fit");
+                        closeMenu();
                         s.focus();
                       }}
-                    >
-                      <span className="dd-label">
-                        <IconRefresh size={14} />
-                        {t("session.restartCapture")}
-                      </span>
-                    </button>
-                    {/* 重建画面是救图像，断开连接是结束会话：中间分开，免得点错 */}
-                    <div className="dd-sep" />
-                  </>
-                )}
-                <button
-                  className={`dd-item ${confirmDisconnect ? "danger" : ""}`}
-                  onClick={() => {
-                    // 断开是对会话的破坏性操作：先变成确认态，再点一次才真的断开
-                    if (!confirmDisconnect) {
-                      setConfirmDisconnect(true);
-                      return;
-                    }
-                    closeMenu();
-                    closeTab(s.id);
-                  }}
-                >
-                  <span className="dd-label">
-                    <IconLogout size={14} />
-                    {t(confirmDisconnect ? "session.disconnectConfirm" : "session.disconnect")}
-                  </span>
-                </button>
-              </Dropdown>
+                    />
+                  </label>
+                </Dropdown>
+              )}
+            </div>
+            <span className={`tb-sep ${toolOff("__sep")}`} data-tool="__sep" />
+            {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
+            <div className={`menu-anchor ${toolOff("power")}`} data-tool="power">
+              <button
+                className={`tb-btn icon danger ${menu === "power" ? "on" : ""}`}
+                title={t("session.power")}
+                onClick={() => toggleMenu("power")}
+              >
+                <IconPower size={17} />
+              </button>
+              {menu === "power" && (
+                <Dropdown onClose={closeMenu} className="power-menu">
+                  {canRebuildScreen && (
+                    <>
+                      <button
+                        className="dd-item"
+                        onClick={() => {
+                          s.sendSystem("restartCapture");
+                          closeMenu();
+                          setToast(t("session.restartCaptureSent"));
+                          s.focus();
+                        }}
+                      >
+                        <span className="dd-label">
+                          <IconRefresh size={14} />
+                          {t("session.restartCapture")}
+                        </span>
+                      </button>
+                      {/* 重建画面是救图像，断开连接是结束会话：中间分开，免得点错 */}
+                      <div className="dd-sep" />
+                    </>
+                  )}
+                  <button
+                    className={`dd-item ${confirmDisconnect ? "danger" : ""}`}
+                    onClick={() => {
+                      // 断开是对会话的破坏性操作：先变成确认态，再点一次才真的断开
+                      if (!confirmDisconnect) {
+                        setConfirmDisconnect(true);
+                        return;
+                      }
+                      closeMenu();
+                      closeTab(s.id);
+                    }}
+                  >
+                    <span className="dd-label">
+                      <IconLogout size={14} />
+                      {t(confirmDisconnect ? "session.disconnectConfirm" : "session.disconnect")}
+                    </span>
+                  </button>
+                </Dropdown>
+              )}
+            </div>
+          </div>
+          {/* 量按钮固有宽度用：脱离文档流、不可见，只让 useBarFit 知道每个按钮本来要多宽 */}
+          <div className="tb-mirror" aria-hidden="true" ref={toolsMirrorRef}>
+            {s.displays.length > 1 && (
+              <button className="tb-btn" data-key="display">
+                <IconMonitor size={17} />
+                <span>{showingAll ? t("session.allDisplays") : t("session.display", { n: s.currentDisplay + 1 })}</span>
+                <IconChevron size={14} />
+              </button>
             )}
+            <button className="tb-btn icon" data-key="clipboard"><IconClipboard size={17} /></button>
+            <button className="tb-btn icon" data-key="audio"><IconSparklesTV size={17} /></button>
+            {s.privacyState !== null && <button className="tb-btn icon" data-key="privacy"><IconShield size={17} /></button>}
+            <button className="tb-btn icon" data-key="input"><MouseIcon size={17} /></button>
+            <button className="tb-btn icon" data-key="view"><IconExpand size={17} /></button>
+            <span className="tb-sep" data-key="__sep" />
+            <button className="tb-btn icon danger" data-key="power"><IconPower size={17} /></button>
+            <button className="tb-btn icon" data-key="__more"><IconChevron size={16} /></button>
+          </div>
+          {/* 收纳按钮：永远在最末尾（学 macOS 菜单栏），点一下把收起来的按钮放回这一行 */}
+          <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
+            <button
+              className={`tb-btn icon ${toolsOpen ? "on" : ""}`}
+              title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
+              onClick={() => {
+                setMenu(null);
+                setToolsOpen((v) => !v);
+              }}
+            >
+              <IconChevron size={16} style={{ transform: toolsOpen ? "rotate(180deg)" : undefined }} />
+            </button>
           </div>
         </div>
       </header>

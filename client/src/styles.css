@@ -1735,8 +1735,9 @@ kbd {
   display: flex;
   align-items: center;
   align-content: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  /* 只有一行：放不下的东西由 useBarFit 决定谁让位（统计项 → 按钮收纳 → 设备名），永不折行 */
+  flex-wrap: nowrap;
+  gap: 10px;
   padding: 0 8px;
   background: rgba(13, 13, 14, 0.62);
   border-top: 1px solid var(--line);
@@ -1750,12 +1751,10 @@ kbd {
   container-name: toolbar;
 }
 /* 像地址栏：连的是哪台、现在怎么样
- * flex-basis 给一个"够用就好"的基准宽度（320px）而不是 auto：
- * 一是基准宽度就是这行的打包门槛 —— 地址栏 320 + 按钮组 434 + 间距，容不下才折行，
- * 桌面/宽窗口永远是原来的一行，不会被设备名长短决定要不要换行；
- * 二是 flex-grow 1 会把它撑满剩下的空间，宽屏看起来和以前一样（1280 下仍是 820px）。 */
+ * 它吃掉按钮区之外的所有宽度（flex: 1 1 auto），宽屏时里面塞得下越多信息，
+ * 就直接把它们都显示出来（见 useBarFit 的 rich 文案）。 */
 .addr {
-  flex: 1 1 320px;
+  flex: 1 1 auto;
   min-width: 0;
   height: 32px;
   display: flex;
@@ -1794,6 +1793,17 @@ kbd {
    还有几十像素富余也把码率藏了；而且只看容器宽度、不管设备名占了多少，名字短时同样被砍。 */
 .addr-stats .stat-off {
   display: none;
+}
+/* 同一个统计项备了两套文案：紧凑那套只有数值与单位，丰富那套带描述（"分辨率 1440×810"）。
+   大屏放得下就整组换成丰富那套，前面不会空一大片（谁上谁由 useBarFit 决定）。 */
+.addr-stats .stat-rich {
+  display: none;
+}
+.addr-stats.rich .stat-dense {
+  display: none;
+}
+.addr-stats.rich .stat-rich {
+  display: inline;
 }
 /* 量固有宽度用的镜像：同一组统计项、同样的字号与间距，但完全不可见、不参与布局。
    位置钉在 .addr 左侧外面，尺寸不撑开任何东西。 */
@@ -1966,22 +1976,71 @@ kbd {
   color: var(--text-3);
 }
 .tb-right {
-  flex: 0 1 auto;
-  min-width: 0;
+  /* 宽度交给 JS 收纳，自己既不收缩也不折行：这一行永远只有一行 */
+  flex: none;
   display: flex;
   align-items: center;
-  /* 按钮自己也能折行：窗口/工具栏比按钮总宽还窄时（手机横屏、窄窗口），
-     宁可在按钮组内部折成两行，也不许整排顶出屏幕（按钮是 flex: none，不折行就只能溢出） */
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 2px;
-  row-gap: 4px;
+  /* 展开的收纳面板挂在它下面 */
+  position: relative;
 }
-/* 收起状态下藏起来的那一半按钮（见 SessionView 里的 tb-extra） */
-.tb-extra {
-  display: contents;
+/* 按钮都在这里：放不下时从最右端逐个收进收纳区（.tb-off），剩下的照旧排在这一行 */
+.tb-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
 }
-.tb-extra.collapsed {
+.tb-right .tb-off {
+  display: none;
+}
+/* 量按钮固有宽度用的镜像：同样一串按钮，完全不可见、不参与布局 */
+.tb-mirror {
+  position: absolute;
+  top: 0;
+  left: -9999px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  width: max-content;
+  max-width: none;
+  gap: 2px;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+/* 展开收纳区时这一行仍放不下（手机竖屏）：按钮浮成工具栏下方的一块面板，全部列出来 */
+.tb-right.tools-panel .tb-tools {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 8px;
+  gap: 4px;
+  background: var(--pop);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  border: 1px solid var(--edge-2);
+  border-radius: 14px;
+  box-shadow:
+    var(--shadow),
+    var(--sheen);
+}
+.tb-right.tools-panel .tb-tools .tb-off {
+  display: inline-flex;
+}
+.tb-right.tools-panel .tb-tools .tb-sep {
+  display: none;
+}
+/* 一个按钮都没收起来、也没展开时，收纳按钮不占位置 */
+.tb-more.hide {
   display: none;
 }
 .tb-btn {
@@ -2029,10 +2088,6 @@ kbd {
  * 按钮太多时由「更多」按钮收起一半（见 SessionView 的 tb-extra），剩下的按行折。
  */
 @media (max-width: 900px) {
-  /* 折成两行时上下留点白，别贴着边框 */
-  .toolbar {
-    padding: 6px 8px;
-  }
   /* 按钮只留图标：文字标签（屏幕 3、画质）都不占地方了，提示还在 title 里 */
   .tb-btn {
     width: 32px;
@@ -2044,18 +2099,6 @@ kbd {
   }
 }
 @media (max-width: 700px) {
-  .addr {
-    flex: 1 1 100%;
-  }
-  .tb-right {
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 4px;
-  }
-  .tb-sep {
-    display: none;
-  }
   /* 菜单从按钮下方展开时不要顶出左右边界 */
   .popover {
     max-width: calc(100vw - 16px);
@@ -2082,18 +2125,6 @@ kbd {
   }
 }
 @container toolbar (max-width: 720px) {
-  .addr {
-    flex: 1 1 100%;
-  }
-  .tb-right {
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 4px;
-  }
-  .tb-sep {
-    display: none;
-  }
   .popover {
     max-width: calc(100vw - 16px);
   }

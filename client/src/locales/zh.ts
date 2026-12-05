@@ -162,6 +162,17 @@ export default {
   "session.direct": "直连",
   "session.relayed": "中转",
   "session.pathTitle": "画面走的路：直连是两台设备之间打通的路，不经过服务器；中转经过服务器。两条路都通时自动选延迟低的那条",
+  // 大屏放得下时用这套带描述的文案（紧凑那套只写数值与单位）
+  "session.statFps": "帧率 {n} fps",
+  "session.statRtt": "延迟 {n} ms",
+  "session.statKbps": "码率 {v}",
+  "session.statRes": "分辨率 {w}×{h}",
+  "session.syncFull": "音画同步 +{ms} ms",
+  "session.directFull": "P2P 直连",
+  "session.relayedFull": "服务器中转",
+  // 工具栏右侧收纳：放不下时从末尾收起来，点这个按钮再放回去
+  "session.toolsMore": "展开收起的 {n} 个按钮",
+  "session.toolsLess": "收起这些按钮",
   "session.switchSession": "切换到其它连接",
   "session.switchDisplay": "切换显示器",
   "session.display": "显示器 {n}",

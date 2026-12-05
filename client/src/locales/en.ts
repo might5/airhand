@@ -153,6 +153,17 @@ const en: Record<MsgKey, Msg> = {
   "session.direct": "Direct",
   "session.relayed": "Relayed",
   "session.pathTitle": "How the video gets here: Direct is a path between the two devices that bypasses the server; Relayed goes through the server. When both work, the one with lower latency is used",
+  // the roomy wording used when there is space for it (the dense one is just numbers + units)
+  "session.statFps": "FPS {n}",
+  "session.statRtt": "Latency {n} ms",
+  "session.statKbps": "Bitrate {v}",
+  "session.statRes": "Resolution {w}×{h}",
+  "session.syncFull": "A/V sync +{ms} ms",
+  "session.directFull": "Direct P2P",
+  "session.relayedFull": "Via server",
+  // toolbar overflow: buttons tuck away from the right end, this one brings them back
+  "session.toolsMore": "Show {n} hidden buttons",
+  "session.toolsLess": "Collapse these buttons",
   "session.switchSession": "Switch to another connection",
   "session.switchDisplay": "Switch display",
   "session.display": "Display {n}",
