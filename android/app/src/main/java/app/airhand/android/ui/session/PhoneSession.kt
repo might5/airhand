@@ -749,12 +749,10 @@ private fun StatsHud(session: RemoteSession) {
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        // 一行横排、超宽横滑，不折行：和 Web / iOS 状态条同一策略。
-        // 以前用 FlowRow，手机上九项必然折成两三行，把画面顶部压掉一大块。
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
+        // 多排折行：装不下就换到下一排，不横滑——横滑会把后面的项藏到屏幕外，看不到也不知道能滑。
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             HudItem(stringResource(R.string.hud_connection), link)
             HudItem(stringResource(R.string.hud_codec), codec)
