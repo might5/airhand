@@ -22,12 +22,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 发布版本的版本号以 tag 为准（和桌面端 / 移动端一致）：原来只读 web/Cargo.toml，
+      # 清单里的版本忘了跟着 tag 升，镜像 tag 就停在老版本（v0.4.6-rc.3 时镜像还是 rc.2）。
+      # 现在 tag 运行时用 tag 的版本并把清单同步过来，镜像里的二进制与网页显示的版本才是这次的。
       - name: 版本号
         id: ver
         run: |
-          VER=$(sed -n 's/^version *= *"\(.*\)".*/\1/p' web/Cargo.toml | head -1)
+          VER=""
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+            node .github/scripts/set-version.mjs "$VER"
+          else
+            VER=$(sed -n 's/^version *= *"\(.*\)".*/\1/p' web/Cargo.toml | head -1)
+          fi
           echo "web 版本号：$VER"
-          [ -n "$VER" ] || { echo "没能从 web/Cargo.toml 读到版本号"; exit 1; }
+          [ -n "$VER" ] || { echo "没能确定 web 版本号"; exit 1; }
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3

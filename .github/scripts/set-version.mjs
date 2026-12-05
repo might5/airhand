@@ -27,7 +27,16 @@ const targets = [
   // iOS
   ["ios/native/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],
   ["ios/project.yml", /^(\s*MARKETING_VERSION:\s*")([^"]*)(")/m, base],
+  // 网页控制台镜像：build-web.yml 从这个清单读版本号做镜像 tag，浏览器里显示的也是它
+  ["web/Cargo.toml", /^(version\s*=\s*")([^"]*)(")/m, version],
+  // 中转服务器：build-server.yml 读根 Cargo.toml 的 [workspace.package]
+  ["Cargo.toml", /(\[workspace\.package\][\s\S]*?^version\s*=\s*")([^"]*)(")/m, version],
 ];
+
+// Cargo.lock 里本地包的版本要和清单一致，否则 docker 里的 cargo build --locked 直接失败
+// （上面改的是清单，这里把 lock 里 name = "airhand-*" 的版本一并跟上）
+const locks = ["Cargo.lock", "web/Cargo.lock"];
+const lockRe = /(name = "airhand-[a-z0-9-]+"\nversion = ")([^"]*)(")/g;
 
 for (const [file, pattern, value] of targets) {
   const url = new URL(file, root);
@@ -39,4 +48,20 @@ for (const [file, pattern, value] of targets) {
   }
   writeFileSync(url, text.replace(pattern, (_, pre, _old, post) => pre + value + post));
   console.log(`${file}: ${found[2]} -> ${value}`);
+}
+
+for (const file of locks) {
+  const url = new URL(file, root);
+  let text;
+  try {
+    text = readFileSync(url, "utf8");
+  } catch {
+    continue;
+  }
+  const before = text;
+  text = text.replace(lockRe, (_, pre, _old, post) => pre + version + post);
+  if (text !== before) {
+    writeFileSync(url, text);
+    console.log(`${file}: airhand-* -> ${version}`);
+  }
 }
