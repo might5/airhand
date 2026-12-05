@@ -405,7 +405,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         waitTimer = nil
         viewportWork?.cancel()
         viewportWork = nil
-        stopWatchingDeviceOrientation()
         session.decoder.setLayer(nil)
     }
 
