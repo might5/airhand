@@ -33,10 +33,11 @@ const targets = [
   ["Cargo.toml", /(\[workspace\.package\][\s\S]*?^version\s*=\s*")([^"]*)(")/m, version],
 ];
 
-// Cargo.lock 里本地包的版本要和清单一致，否则 docker 里的 cargo build --locked 直接失败
-// （上面改的是清单，这里把 lock 里 name = "airhand-*" 的版本一并跟上）
+// Cargo.lock 里版本由上面清单控制的包要跟着改，否则 docker 里的 cargo build --locked 直接失败。
+// 只动 airhand-web（web/Cargo.toml）和 airhand-server（继承根 [workspace.package]）：
+// crates/ 下的库清单版本是硬编码的 0.4.0，不能跟着改。
 const locks = ["Cargo.lock", "web/Cargo.lock"];
-const lockRe = /(name = "airhand-[a-z0-9-]+"\nversion = ")([^"]*)(")/g;
+const lockRe = /(name = "airhand-(?:web|server)"\nversion = ")([^"]*)(")/g;
 
 for (const [file, pattern, value] of targets) {
   const url = new URL(file, root);
