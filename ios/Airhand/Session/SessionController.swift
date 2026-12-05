@@ -485,34 +485,37 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if view.bounds.size == lastLayoutSize { viewportChanged() }
     }
 
-    /// 竖屏时左右各要让开多宽：横屏时左右是灵动岛 / 刘海那一侧，安全区已经把 R 角躲开了；
-    /// 竖屏时安全区左右是 0，画面直接顶到屏幕边缘，四个 R 角会把画面切掉四角。
-    /// 按屏宽 3% 让（iPhone Air 420pt 宽约 12pt），最多 12pt —— iPad 上圆角小，几乎不用让。
-    private var cornerBleed: CGFloat {
-        min(12, view.bounds.width * 0.03)
-    }
-
-    /// 画面能用的区域：避开灵动岛 / 刘海（横屏时是左右两侧）、竖屏时躲开 R 角，再去掉键盘
+    /// 画面能用的区域：横屏与竖屏严格互为旋转 —— 只换方向，不改分辨率和比率
     ///
     /// 这块矩形就是报给被控端的分辨率来源（见 `RemoteSession.viewportSource`）：报的区域和画面真正
     /// 摆的区域必须是同一块，否则桌面的最上沿会落到灵动岛底下（iPhone Air 的灵动岛更靠下，
     /// 之前就是画面顶上被挖掉一条）。
-    /// 底部不避让：Home 指示条是浮在最下层的一条细线，画面铺到底也不会挡住内容，还能多显示一点
+    ///
+    /// 竖屏以前左右各让 `cornerBleed`（最多 12pt）躲 R 角，结果竖屏报上去的宽高比和横屏对不上，
+    /// 画面左右也顶不到屏幕边缘。现在竖屏直接取「横屏那块矩形转 90°」：
+    /// 横屏左右让开的是灵动岛 / 刘海与 Home 条，转到竖屏就落在上下；竖屏左右安全区本来就是 0，
+    /// 所以左右一定贴边。上下留出的空间顺带把四角圆角躲开了，不用再自己让边。
     private func availableRect() -> CGRect {
         let insets = view.safeAreaInsets
         var r = view.bounds
-        var left = insets.left
-        var right = insets.right
-        if r.height > r.width {
-            let pad = cornerBleed
-            left = max(left, pad)
-            right = max(right, pad)
+        if r.width >= r.height {
+            // 横屏：左右让开灵动岛 / 刘海那一侧，顶部让开安全区，再去掉键盘
+            r.origin.x += insets.left
+            r.size.width -= insets.left + insets.right
+            r.origin.y += insets.top
+            r.size.height -= insets.top
+            r.size.height -= keyboardHeight
+        } else {
+            // 竖屏：就是把横屏那块矩形转 90° —— 横屏的左右安全区（灵动岛 / 刘海那一侧）转到竖屏
+            // 正好落在顶部，且横屏时左右对称，所以扣两倍顶部安全区，宽取整屏宽。
+            // 这样竖屏报上去的宽高与横屏严格互换，被控端那块屏换方向时只转不改比率，画面左右贴边
+            let side = max(insets.top * 2, insets.top + insets.bottom)
+            r.origin.x += insets.left
+            r.size.width -= insets.left + insets.right
+            r.origin.y += insets.top
+            r.size.height -= side
+            r.size.height -= keyboardHeight
         }
-        r.origin.x += left
-        r.size.width -= left + right
-        r.origin.y += insets.top
-        r.size.height -= insets.top
-        r.size.height -= keyboardHeight
         if r.size.width < 1 { r.size.width = 1 }
         if r.size.height < 1 { r.size.height = 1 }
         return r
