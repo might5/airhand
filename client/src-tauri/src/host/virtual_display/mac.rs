@@ -363,9 +363,15 @@ const FIXED_SIZE: Option<(u32, u32)> = Some((1920, 1080));
 /// 手机 2x / 3x 屏、2 倍的 Retina 电脑都在这之上；1 倍屏的控制端按像素建 1 倍桌面
 const HIDPI_SCALE: u16 = 150;
 
-/// HiDPI 屏的点数宽小于这个数，系统就不认（自己退回 1 倍并把点数翻倍，见 [`Shape::fixed_hidpi`]）。
-/// 实测：点宽 1000/1024/1040/1208/1280/1311 都成，800/640/606/603 都不成，取 1000
-const HIDPI_MIN_POINTS: u32 = 1000;
+/// HiDPI 屏的**点数宽**小于这个数，系统就不认（自己退回 1 倍，见 [`Shape::fixed_hidpi`]）。
+///
+/// 实测（逐档建虚拟屏、换进程读回模式）：点宽 716/718/720/760/800/1260 都成，710/700/690/680/640/603
+/// 全部退回 1x（其中 640~710 这几档系统还把点数翻了一倍）。以前这里取 1000（当年只试过 800 和 1000 两档），
+/// 手机竖屏的 630 点上不去，只能按 1 倍建。
+const HIDPI_MIN_POINTS: u32 = 716;
+
+/// HiDPI 帧缓冲的长边上限：再大手机就硬解不动（4K 以内）
+const HIDPI_MAX_PIXELS: u32 = 4096;
 
 impl Shape {
     /// 定死的那个样子（见 [`FIXED_SIZE`]）：按每英寸 110 点估物理尺寸，和 [`Shape::of`] 读不出物理尺寸时一样
@@ -389,14 +395,31 @@ impl Shape {
         let per_mm = 110.0 / 25.4;
         let even = |v: u32| (v & !1).max(2);
         // 点数取像素的一半（顺手对齐成偶数：模式里的像素是点数的两倍，都是偶数才对得上）
-        let pixels = (width, height);
-        let (width, height) = (even(pixels.0 / 2), even(pixels.1 / 2));
-        // 点数太少的屏系统不肯 HiDPI：它自己退回 1 倍，还把点数翻一倍（实测要 pt603x1311 得到 pt1206x2622
-        // px1206x2622）。手机竖着报上来的像素本来就不宽（1134 上下），减半就落到这条线上。这种屏干脆按
-        // 1 倍建、点数直接取上报的像素：一像素对一像素，不再被放大插值（糊就是这么来的），带宽也不变。
-        // 不按「点数取像素、像素翻倍」建：那样竖屏帧缓冲要到 2000x4340 以上，超过 4K，手机硬解吃不下
+        let (pixels_w, pixels_h) = (width, height);
+        let (width, height) = (even(pixels_w / 2), even(pixels_h / 2));
+        // 点宽不够系统就不给 HiDPI（见 [`HIDPI_MIN_POINTS`]）。手机竖着拿时上报的像素本来就不宽
+        // （1134~1260），减半只剩 566~630 点，正好落在门槛下：以前这种屏按 1 倍建、点数直接取上报的像素，
+        // 1260 像素的屏变成 1260 点的桌面 —— 同一块屏上排了 3 倍的点，字只有横屏的三分之一大。
+        // 现在按比例把点宽抬到门槛上（长宽比不变，像素跟着涨），照样 HiDPI，字回到和横屏一个量级。
+        // 代价是帧缓冲比控制端屏幕多三四成，手机端下采样一点；抬完长边超 4K 就不抬了，宁可字小也别给一块
+        // 硬解不动的屏。
         if width < HIDPI_MIN_POINTS {
-            return Self::fixed(pixels.0, pixels.1);
+            let k = HIDPI_MIN_POINTS as f64 / width as f64;
+            let (px, py) = (
+                even((pixels_w as f64 * k).ceil() as u32),
+                even((pixels_h as f64 * k).ceil() as u32),
+            );
+            if px.max(py) <= HIDPI_MAX_PIXELS {
+                let (width, height) = (even(px / 2), even(py / 2));
+                return Self {
+                    width,
+                    height,
+                    hidpi: true,
+                    mm: (width as f64 / per_mm, height as f64 / per_mm),
+                };
+            }
+            // 抬不上门槛就没得选：按 1 倍建、点数取上报的像素（一像素对一像素，不插值）
+            return Self::fixed(pixels_w, pixels_h);
         }
         Self {
             width,
@@ -1528,23 +1551,37 @@ mod tests {
         assert_eq!(orient((286.0, 179.0), false), (286.0, 179.0));
     }
 
-    /// 自适应分辨率报上来的像素：够宽的屏按 HiDPI 建（点数是像素的一半），像素没到 HiDPI 门槛的
-    /// （手机竖着拿）按 1 倍建、点数就取上报的像素（一像素对一像素，不再放大插值）
+    /// 竖屏点宽不够：按比例把点宽抬到门槛上建 HiDPI，不再退回 1 倍（那样字只有横屏的三分之一大）
     #[test]
-    fn hidpi_falls_back_to_one_to_one_without_enough_points() {
-        // iPhone Air 横着拿：2622x1206 像素 → 点 1310x602，HiDPI
+    fn hidpi_lifts_narrow_screens_up_to_the_minimum() {
+        // iPhone Air 横着拿：2622x1206 像素 → 点 1310x602，点宽够，直接 HiDPI
         let landscape = Shape::fixed_hidpi(2622, 1206);
         assert!(landscape.hidpi);
         assert_eq!((landscape.width, landscape.height), (1310, 602));
         assert_eq!(landscape.pixels(), (2620, 1204));
-        // 竖着拿：1134x2622 像素 → 减半只剩 566 点，系统不肯 HiDPI，按 1 倍建、点数取像素
-        let portrait = Shape::fixed_hidpi(1134, 2622);
-        assert!(!portrait.hidpi);
-        assert_eq!((portrait.width, portrait.height), (1134, 2622));
-        assert_eq!(portrait.pixels(), (1134, 2622));
-        // 门槛上下的分界（实测点宽 1000 成、800 不成）
-        assert!(Shape::fixed_hidpi(2000, 1000).hidpi);
-        assert!(!Shape::fixed_hidpi(1600, 800).hidpi);
+        // 竖着拿：1260x2328 像素 → 减半只剩 630 点，抬到 716 点（实测这一档系统给 HiDPI，帧缓冲 1432x2644）
+        let portrait = Shape::fixed_hidpi(1260, 2328);
+        assert!(portrait.hidpi);
+        assert_eq!((portrait.width, portrait.height), (716, 1322));
+        assert_eq!(portrait.pixels(), (1432, 2644));
+        // 抬的时候长宽比不变（画面不会变形）
+        let want = 1260.0 / 2328.0;
+        let got = portrait.width as f64 / portrait.height as f64;
+        assert!((got - want).abs() < 0.01, "{got} vs {want}");
+        // 刚好踩在门槛上的不动：1432 像素 → 716 点
+        let exact = Shape::fixed_hidpi(1432, 2000);
+        assert!(exact.hidpi);
+        assert_eq!((exact.width, exact.height), (716, 1000));
+    }
+
+    /// 抬上门槛会超 4K 的极端长条屏宁可退回 1 倍：手机硬解不动
+    #[test]
+    fn hidpi_gives_up_when_lifting_would_exceed_4k() {
+        // 点宽 400 → 要抬 1.79 倍，长边 2622 点抬到 4700 点以上，超 4K
+        let tall = Shape::fixed_hidpi(800, 5244);
+        assert!(!tall.hidpi);
+        assert_eq!((tall.width, tall.height), (800, 5244));
+        assert_eq!(tall.pixels(), (800, 5244));
     }
 
     /// 序列号按规格派生：同一规格一直一样（macOS 记住排列），规格一变就换一个（不然旧那块记着的
