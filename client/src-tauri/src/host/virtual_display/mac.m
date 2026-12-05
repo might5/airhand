@@ -48,22 +48,33 @@ static void *failure(char *error, size_t size, NSString *what) {
 // The modes are registered up front (see ah_vd_create): picking another one is a plain display
 // reconfiguration, not applySettings again (which would tear the built-in display while mirrored).
 // Returns the refresh rate now in use, or -1 (reason in `error`).
-static double select_mode(CGDirectDisplayID display, uint32_t width, uint32_t height, double hz,
+static double select_mode(CGDirectDisplayID display, uint32_t width, uint32_t height,
+                          uint32_t pixel_width, uint32_t pixel_height, double hz,
                           char *error, size_t size) {
     CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
     if (!all) {
         snprintf(error, size, "CGDisplayCopyAllDisplayModes: no modes");
         return -1;
     }
+    // 同一个点数尺寸下系统会摆出**两个**模式：hiDPI 那个（点数 = width，像素 = 2x）和它的低分辨率孪生
+    // （点数 = 像素 = width）。只按点数找会撞上孪生（列表里通常排在前面），HiDPI 就这样被挑走了 ——
+    // 实测虚拟屏 630x1266 上报出去，系统里 settle 成 630x1266 1x，画面白白丢了 3/4 的分辨率。
+    // 所以先按「点数 + 像素」精确找，找不到再退回只按点数（非 HiDPI、系统只给一档的情况）。
     CGDisplayModeRef best = NULL;
     double best_diff = -1;
-    for (CFIndex i = 0; i < CFArrayGetCount(all); i++) {
-        CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(all, i);
-        if (CGDisplayModeGetWidth(mode) != width || CGDisplayModeGetHeight(mode) != height) continue;
-        double diff = fabs(CGDisplayModeGetRefreshRate(mode) - hz);
-        if (best_diff < 0 || diff < best_diff) {
-            best_diff = diff;
-            best = mode;
+    for (int pass = 0; pass < 2 && !best; pass++) {
+        for (CFIndex i = 0; i < CFArrayGetCount(all); i++) {
+            CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(all, i);
+            if (CGDisplayModeGetWidth(mode) != width || CGDisplayModeGetHeight(mode) != height) continue;
+            if (pass == 0 &&
+                (CGDisplayModeGetPixelWidth(mode) != pixel_width ||
+                 CGDisplayModeGetPixelHeight(mode) != pixel_height))
+                continue;
+            double diff = fabs(CGDisplayModeGetRefreshRate(mode) - hz);
+            if (best_diff < 0 || diff < best_diff) {
+                best_diff = diff;
+                best = mode;
+            }
         }
     }
     if (!best) {
@@ -101,10 +112,13 @@ static const double kAllHz[] = {50.0, 60.0, 75.0, 90.0, 120.0};
 // 全注册上；要让某一档真的生效，靠的是 select_mode 的事务（见 ah_vd_set_refresh_rate）。
 static BOOL apply_modes(CGVirtualDisplay *virtualDisplay, uint32_t width, uint32_t height,
                         int hidpi, double hz, size_t count) {
-    // CGVirtualDisplayMode 的大小是**像素**：hiDPI 时帧缓冲是点数的两倍，档位也要按像素注册，
-    // 否则系统只按点数给一档（点数和像素一样大），画面白白丢掉一半清晰度。
-    uint32_t scale = hidpi ? 2 : 1;
-    uint32_t pw = width * scale, ph = height * scale;
+    // CGVirtualDisplayMode 的宽高系统是当**点数**使的，不是像素：hiDPI 由 settings.hiDPI 打开，帧缓冲
+    // 自动是点数的两倍。以前这里按像素注册（width*2），系统就当成「点数也是 width*2 的一块屏」，点数凭空
+    // 翻倍 ——「适应屏幕后字太小」正是这条路；hiDPI 只在这块 mode 小于 descriptor.maxPixels 的一半时才
+    // 被接受（实测 maxPixels = 2 * mode 才行），所以 descriptor 那边留的是点数的两倍（见 ah_vd_create）。
+    // 实测：这里写 1280x800 + maxPixels 2560x1600 → 点 1280x800、像素 2560x1600（真 HiDPI）；
+    // 这里写 1206x2622 + maxPixels 1206x2622 → 点 1206x2622、像素一样（1x，字的笔画只有一个像素）。
+    uint32_t pw = width, ph = height;
     CGVirtualDisplayMode *first = [[modeClass() alloc] initWithWidth:pw height:ph refreshRate:hz];
     if (!first) return NO;
     NSMutableArray *modes = [NSMutableArray arrayWithObject:first];
@@ -173,7 +187,8 @@ void *ah_vd_create(uint32_t width, uint32_t height, int hidpi, double hz,
             // applySettings picks a mode itself (usually the fastest one registered): put it back on the
             // one we asked for. Failing here is not fatal: the display exists, just possibly at another rate.
             char ignored[128];
-            select_mode(*display, width, height, hz, ignored, sizeof ignored);
+            select_mode(*display, width, height, width * scale, height * scale, hz, ignored,
+                        sizeof ignored);
             return (__bridge_retained void *)virtualDisplay;
         } @catch (NSException *e) {
             return failure(error, size, [NSString stringWithFormat:@"CGVirtualDisplay: %@", e.reason]);
@@ -199,8 +214,11 @@ double ah_vd_set_refresh_rate(void *display, uint32_t width, uint32_t height, in
         }
         (void)hidpi;  // 档位在建屏时就按这个 hiDPI 注册好了，换档不改它
         CGVirtualDisplay *virtualDisplay = (__bridge CGVirtualDisplay *)display;
+        // 换档也要认准 HiDPI 那一档：同一个点数下还有它的低分辨率孪生（见 select_mode）
+        uint32_t scale = hidpi ? 2 : 1;
         char ignored[128];
-        double picked = select_mode(virtualDisplay.displayID, width, height, hz, ignored, sizeof ignored);
+        double picked = select_mode(virtualDisplay.displayID, width, height, width * scale,
+                                    height * scale, hz, ignored, sizeof ignored);
         if (picked < 0.0) {
             snprintf(error, size, "%s", ignored);
             return -1;

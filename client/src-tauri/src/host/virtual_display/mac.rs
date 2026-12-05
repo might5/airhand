@@ -124,9 +124,21 @@ const HZ_MIN: f64 = HZ_RATES[0];
 /// 虚拟显示器的身份（"AH"、"vd"）：一直一样，macOS 按它记住排列和窗口的位置
 const VENDOR: u32 = 0x4148;
 const PRODUCT: u32 = 0x7664;
-/// 测试建的用另一个序列号：同一个身份只能有一块（本机的 Airhand 正预备着时会被拒绝），也不动
-/// macOS 给真的那块记着的排列
-const SERIAL: u32 = if cfg!(test) { 0x7e57 } else { 1 };
+/// 序列号按这块屏的规格派生（见 [`serial_of`]）：macOS 按 vendor/product/serial 记住一块显示器的模式表，
+/// 序列号一直不变的话，早先以 1 倍建的那块记住了 1 倍的模式，之后要 HiDPI 也照样给 1 倍
+/// （实测：serial=1 要 pt1311x603 只得到 px1311x603；换成没用过的 serial 立刻是 pt1311x603 px2622x1206）
+
+/// 这块屏的序列号：同一规格一直一样（macOS 才能记住排列和窗口的位置），规格变了就换一个
+fn serial_of(shape: Shape) -> u32 {
+    let mut h = 0x811c_9dc5u32;
+    for v in [shape.width, shape.height, shape.hidpi as u32] {
+        h ^= v;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    // 测试与正式各占一段，别撞上本机正在预备的那块
+    let base = if cfg!(test) { 0x7e57_0000 } else { 0 };
+    base | (h & 0x000f_ffff) | 1
+}
 /// 看、换虚拟显示器的模式的子进程最多等这么久（实测 0.4 秒左右）
 const HELPER_WAIT: Duration = Duration::from_secs(5);
 /// 子进程的命令行参数（见 [`cli`]）
@@ -351,6 +363,10 @@ const FIXED_SIZE: Option<(u32, u32)> = Some((1920, 1080));
 /// 手机 2x / 3x 屏、2 倍的 Retina 电脑都在这之上；1 倍屏的控制端按像素建 1 倍桌面
 const HIDPI_SCALE: u16 = 150;
 
+/// HiDPI 屏的点数宽小于这个数，系统就不认（自己退回 1 倍并把点数翻倍，见 [`Shape::fixed_hidpi`]）。
+/// 实测：点宽 1000/1024/1040/1208/1280/1311 都成，800/640/606/603 都不成，取 1000
+const HIDPI_MIN_POINTS: u32 = 1000;
+
 impl Shape {
     /// 定死的那个样子（见 [`FIXED_SIZE`]）：按每英寸 110 点估物理尺寸，和 [`Shape::of`] 读不出物理尺寸时一样
     fn fixed(width: u32, height: u32) -> Self {
@@ -373,7 +389,15 @@ impl Shape {
         let per_mm = 110.0 / 25.4;
         let even = |v: u32| (v & !1).max(2);
         // 点数取像素的一半（顺手对齐成偶数：模式里的像素是点数的两倍，都是偶数才对得上）
-        let (width, height) = (even(width / 2), even(height / 2));
+        let pixels = (width, height);
+        let (width, height) = (even(pixels.0 / 2), even(pixels.1 / 2));
+        // 点数太少的屏系统不肯 HiDPI：它自己退回 1 倍，还把点数翻一倍（实测要 pt603x1311 得到 pt1206x2622
+        // px1206x2622）。手机竖着报上来的像素本来就不宽（1134 上下），减半就落到这条线上。这种屏干脆按
+        // 1 倍建、点数直接取上报的像素：一像素对一像素，不再被放大插值（糊就是这么来的），带宽也不变。
+        // 不按「点数取像素、像素翻倍」建：那样竖屏帧缓冲要到 2000x4340 以上，超过 4K，手机硬解吃不下
+        if width < HIDPI_MIN_POINTS {
+            return Self::fixed(pixels.0, pixels.1);
+        }
         Self {
             width,
             height,
@@ -491,7 +515,7 @@ impl VirtualDisplay {
                 shape.mm.1,
                 VENDOR,
                 PRODUCT,
-                SERIAL,
+                serial_of(shape),
                 c"Airhand".as_ptr(),
                 &mut id,
                 error.as_mut_ptr(),
@@ -1502,6 +1526,41 @@ mod tests {
         assert_eq!(orient((2560u32, 1440u32), true), (1440, 2560));
         assert_eq!(orient((1440.0, 2560.0), true), (1440.0, 2560.0));
         assert_eq!(orient((286.0, 179.0), false), (286.0, 179.0));
+    }
+
+    /// 自适应分辨率报上来的像素：够宽的屏按 HiDPI 建（点数是像素的一半），像素没到 HiDPI 门槛的
+    /// （手机竖着拿）按 1 倍建、点数就取上报的像素（一像素对一像素，不再放大插值）
+    #[test]
+    fn hidpi_falls_back_to_one_to_one_without_enough_points() {
+        // iPhone Air 横着拿：2622x1206 像素 → 点 1310x602，HiDPI
+        let landscape = Shape::fixed_hidpi(2622, 1206);
+        assert!(landscape.hidpi);
+        assert_eq!((landscape.width, landscape.height), (1310, 602));
+        assert_eq!(landscape.pixels(), (2620, 1204));
+        // 竖着拿：1134x2622 像素 → 减半只剩 566 点，系统不肯 HiDPI，按 1 倍建、点数取像素
+        let portrait = Shape::fixed_hidpi(1134, 2622);
+        assert!(!portrait.hidpi);
+        assert_eq!((portrait.width, portrait.height), (1134, 2622));
+        assert_eq!(portrait.pixels(), (1134, 2622));
+        // 门槛上下的分界（实测点宽 1000 成、800 不成）
+        assert!(Shape::fixed_hidpi(2000, 1000).hidpi);
+        assert!(!Shape::fixed_hidpi(1600, 800).hidpi);
+    }
+
+    /// 序列号按规格派生：同一规格一直一样（macOS 记住排列），规格一变就换一个（不然旧那块记着的
+    /// 1 倍模式会一直套在新屏上，要 HiDPI 也只给 1 倍）
+    #[test]
+    fn serial_follows_the_shape() {
+        let a = Shape::fixed_hidpi(2622, 1206);
+        let b = Shape::fixed_hidpi(2622, 1206);
+        let c = Shape::fixed_hidpi(2268, 5244);
+        assert_eq!(serial_of(a), serial_of(b));
+        assert_ne!(serial_of(a), serial_of(c));
+        assert_ne!(serial_of(a), 0);
+        assert_ne!(serial_of(a), 1, "别落在早先记着 1 倍模式的那个身份上");
+        // 同一块点数的屏，HiDPI 与 1 倍是不同的身份
+        let plain = Shape::fixed(a.pixels().0, a.pixels().1);
+        assert_ne!(serial_of(a), serial_of(plain));
     }
 
     /// 直接读显示模式（熄着屏的也读得到）：亮着的显示器读出来和显示器列表里的一样

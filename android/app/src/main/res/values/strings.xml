@@ -200,8 +200,6 @@
     <string name="adaptive_res">Adaptive resolution</string>
     <string name="adaptive_res_desc">When the other side is a computer, the virtual display it creates takes on the screen size of this device, so the picture needs no scaling; off keeps 1920x1080</string>
     <string name="show_stats_desc">Show the path, codec, frame rate, resolution, bitrate, decoder, latency and stalled frames above the remote screen</string>
-    <string name="auto_rotate">Auto-rotate screen</string>
-    <string name="auto_rotate_desc">Follow your phone\'s physical orientation automatically; you can still rotate manually in the menu</string>
     <string name="fit_now">Fit current view</string>
     <string name="fit_now_desc">Tell the other side the current screen size again (e.g. after rotating with auto-rotate off)</string>
     <string name="double_tap_keyboard">Double-tap menu button for keyboard</string>

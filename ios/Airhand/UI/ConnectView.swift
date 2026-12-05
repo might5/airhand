@@ -129,23 +129,16 @@ struct ConnectView: View {
             }
             .padding(16)
             .background {
-                // 高亮：会话还在跑，这张卡要压过下面的普通设备行——底色叠一层品牌渐变，
-                // 外圈一圈品牌描边，再加一层同色柔光，不是只把文字调亮
+                // 和桌面端一致：活动设备卡就是一张普通中性卡面（同一层白色渐变、同一条 1px 描边），
+                // 不再叠品牌紫渐变、紫描边和紫色柔光 —— 桌面端首页的运行中设备和其它设备共用一张卡面，
+                // 靠绿色状态点和文字区分，只有品牌色留给图标和按钮
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Home.item)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(LinearGradient(colors: [Home.brand1.opacity(0.18), Home.brand3.opacity(0.10)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(LinearGradient(colors: [Home.brand1.opacity(0.85), Home.brand3.opacity(0.55)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing),
-                                  lineWidth: 1.2)
+                    .strokeBorder(Home.edge, lineWidth: 1)
             }
-            .shadow(color: Home.brand1.opacity(0.26), radius: 14, y: 4)
         }
         .buttonStyle(.plain)
     }

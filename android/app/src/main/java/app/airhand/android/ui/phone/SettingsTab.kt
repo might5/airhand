@@ -147,7 +147,7 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
             CategoryRow(
                 Icons.Outlined.Tune,
                 stringResource(R.string.cat_video),
-                "${presetName(Preset.of(s.preset))} · ${stringResource(R.string.auto_rotate)} ${if (s.autoRotate) onText else offText}",
+                "${presetName(Preset.of(s.preset))} · ${stringResource(R.string.adaptive_res)} ${if (s.adaptiveRes) onText else offText}",
             ) { category = SettingsCategory.VIDEO }
             CategoryRow(
                 Icons.AutoMirrored.Outlined.VolumeUp,
@@ -220,9 +220,6 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     }
                     Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
                         app.updateSettings { it.copy(showStats = v) }
-                    }
-                    Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
-                        app.updateSettings { it.copy(autoRotate = v) }
                     }
                 }
                 SettingsCategory.AUDIO -> {

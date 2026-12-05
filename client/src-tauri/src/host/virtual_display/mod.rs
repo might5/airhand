@@ -77,8 +77,10 @@ const SIZE_SETTLE: Duration = Duration::from_millis(800);
 /// 免得建出一块系统放不下、或者小到没法用的屏）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) const SIZE_MIN_SHORT: u32 = 720;
+/// 长边上限：要装得下手机横屏的整屏像素（iPhone Air 横屏 2622 点宽、3x 上报就是 2622 像素，原来 2560 会
+/// 被等比收下来、横屏桌面凭空小一号），再留一点余量给未来的大屏手机
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) const SIZE_MAX: u32 = 2560;
+pub(super) const SIZE_MAX: u32 = 2880;
 
 /// 一个显示模式：虚拟显示器用和本机主显示器一样的（控制端看到的画面大小不变）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

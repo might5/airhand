@@ -113,9 +113,9 @@ struct AppSettings: Codable, Equatable {
     /// 打开时本机横竖屏一转就重报一次可用画面尺寸（对方那块虚拟屏跟着换宽高比）；关掉就只在手动点
     /// 「适配当前画面」时重报。
     var adaptiveRes: Bool = true
-    /// 自动旋转：打开时远程画面跟着手机怎么拿走（竖着拿竖屏、横着拿横屏）；关掉就锁在当前方向，
-    /// 只能用菜单里的旋转按钮切。安卓端同名设置（`Settings.autoRotate`）语义一致
-    var autoRotate: Bool = true
+
+    /// 横竖屏：不再有「自动旋转」开关，一律跟着系统那把锁（控制中心里的旋转锁定）走 ——
+    /// 自己的判断和系统的锁同时生效只会互相打架（旧的 `autoRotate` 键留在存档里，读了也不再使用）
     /// 连上后自动锁定鼠标（工具条上的「锁定鼠标」开关搬到了设置页）
     var mouseLock: Bool = false
     /// 连上后自动开启防窥模式（对方支持时）：工具条上的「防窥模式」开关搬到了设置页
@@ -144,7 +144,6 @@ struct AppSettings: Codable, Equatable {
         avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
-        autoRotate = (try? c.decode(Bool.self, forKey: .autoRotate)) ?? d.autoRotate
         mouseLock = (try? c.decode(Bool.self, forKey: .mouseLock)) ?? d.mouseLock
         privacyOn = (try? c.decode(Bool.self, forKey: .privacyOn)) ?? d.privacyOn
         hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips

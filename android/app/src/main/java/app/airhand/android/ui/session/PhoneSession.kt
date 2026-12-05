@@ -749,9 +749,12 @@ private fun StatsHud(session: RemoteSession) {
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        FlowRow(
+        // 一行横排、超宽横滑，不折行：和 Web / iOS 状态条同一策略。
+        // 以前用 FlowRow，手机上九项必然折成两三行，把画面顶部压掉一大块。
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             HudItem(stringResource(R.string.hud_connection), link)
             HudItem(stringResource(R.string.hud_codec), codec)
@@ -1204,7 +1207,7 @@ private fun Quality(session: RemoteSession) {
     }
 }
 
-/** 分类 1：视频与画面（状态浮窗、自动旋转、适应屏幕、画质/编码、多屏切换、防窥模式） */
+/** 分类 1：视频与画面（状态浮窗、适应当前画面、画质/编码、多屏切换、防窥模式） */
 @Composable
 private fun VideoCategoryPage(
     session: RemoteSession,
@@ -1222,13 +1225,9 @@ private fun VideoCategoryPage(
         desc = stringResource(R.string.show_stats_desc),
         checked = settings.showStats,
     ) { v -> onUpdate { it.copy(showStats = v) } }
-    ToggleRow(
-        title = stringResource(R.string.auto_rotate),
-        desc = stringResource(R.string.auto_rotate_desc),
-        checked = settings.autoRotate,
-    ) { v -> onUpdate { it.copy(autoRotate = v) } }
-    // 自适应分辨率开着但关掉了自动旋转时，手动转完屏用它按新方向重报一次尺寸
-    if (settings.adaptiveRes && !settings.autoRotate) {
+    // 横竖屏跟着系统那把锁（系统的自动旋转 / 旋转锁定）走，App 不再自己判断，所以这里没有「自动旋转」开关。
+    // 自适应分辨率开着时，手动转完屏（或者觉得画面尺寸不对）用它按当前方向重报一次尺寸
+    if (settings.adaptiveRes) {
         MenuRow(stringResource(R.string.fit_now), stringResource(R.string.fit_now_desc)) {
             session.fitViewport()
             onClose()

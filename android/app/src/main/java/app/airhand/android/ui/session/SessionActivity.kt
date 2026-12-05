@@ -80,9 +80,6 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
     private lateinit var view: RemoteView
     private val keyboardOpen = mutableStateOf(false)
     private val landscape = mutableStateOf(true)
-    private var autoRotate = true
-    /** 手动点过旋转按钮之后的方向（null = 没点过，自动旋转开着时跟着设备走） */
-    private var manualLandscape: Boolean? = null
     /** 重报分辨率的延时任务：转屏动画里会连着来几次配置变化，收成一次 */
     private var viewportWork: Job? = null
 
@@ -119,23 +116,13 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
                 showCursor = false
             }
         }
-        // 横竖屏：设置里的「自动旋转」开着就跟着手机怎么拿（SENSOR），关掉方向锁住、用菜单里的旋转按钮手动切；
-        // 电视保持横屏
+        // 横竖屏完全交给系统（系统的自动旋转 / 旋转锁定那个开关）：App 自己再判断一次只会和它打架，
+        // 所以「自动旋转」设置项删掉了。菜单里的旋转按钮仍可主动切一次；电视保持横屏
         if (AirhandApp.isTv(this)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
-            autoRotate = app.settings.value.autoRotate
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            applyOrientation()
-            lifecycleScope.launch {
-                app.settings.flow.collect { st ->
-                    if (autoRotate != st.autoRotate) {
-                        autoRotate = st.autoRotate
-                        manualLandscape = null
-                        applyOrientation()
-                    }
-                }
-            }
         }
         // 对方复制了文本：已经写进本机剪贴板，提示一下
         lifecycleScope.launch {
@@ -152,42 +139,31 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
         }
     }
 
-    private fun applyOrientation() {
-        val manual = manualLandscape
-        // 自动旋转开着又没手动锁方向：跟着手机怎么拿（SENSOR）
-        if (autoRotate && manual == null) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
-            landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            return
-        }
-        // 其余情况方向锁住：手动点过旋转就用那个方向，没点过就保持现在这个方向
-        // （以前这里跟对方画面的宽高走，对方是横着用的电脑，这边就永远是横屏）
-        val wantLandscape = manual ?: landscape.value
-        landscape.value = wantLandscape
-        requestedOrientation = if (wantLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    /** 放开方向、交回系统：之后手机怎么拿（以及系统的旋转锁定）说了算 */
+    private fun releaseOrientation() {
+        if (requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (AirhandApp.isTv(this)) return
-        val land = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        landscape.value = land
-        // 自动旋转开着时用户自己转手机：解除手动锁定，重新跟着设备走
-        if (autoRotate && manualLandscape != null && manualLandscape != land) {
-            manualLandscape = null
-            applyOrientation()
-        }
+        landscape.value = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        // 手动转过的那一次已经生效：立刻放开方向，之后仍旧跟着系统走
+        releaseOrientation()
         viewportChangedSoon()
     }
 
-    /** 菜单里的“切到竖屏 / 切到横屏”：切到另一个方向并锁住，不管自动旋转开没开 */
+    /** 菜单里的“切到竖屏 / 切到横屏”：请系统转到另一个方向（系统的旋转锁定开着时会被忽略） */
     private fun rotate() {
-        manualLandscape = !landscape.value
-        applyOrientation()
+        val wantLandscape = !landscape.value
+        landscape.value = wantLandscape
+        requestedOrientation = if (wantLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        }
         viewportChangedSoon()
     }
 

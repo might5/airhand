@@ -185,9 +185,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var lockSuspended = false
     private var mice: [GCMouse] = []
     private var mouseButtonDown: String?
-    private var orientationPortrait: Bool?
-    /// 设备方向的监听器（自动旋转开着时靠它决定横竖屏）
-    private var deviceOrientationObserver: NSObjectProtocol?
     /// 上次 layout 时的画面尺寸：方向变了 / 键盘收起时用它判断要不要重报分辨率
     private var lastLayoutSize: CGSize = .zero
     /// 重报分辨率的延时任务：转屏动画期间会连着来好几次 layout，收成一次
@@ -216,8 +213,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     override var canBecomeFirstResponder: Bool { true }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        guard UIDevice.current.userInterfaceIdiom == .phone, let p = orientationPortrait else { return .all }
-        return p ? .portrait : .landscape
+        // 横竖屏完全交给系统：控制中心里锁定竖屏就锁着，关掉就跟手机怎么拿转过来。
+        // 以前这里自己再压一个方向（「自动旋转」开关 + 跟着对方画面宽高转），和系统那把锁是两套
+        // 互相打架的判断，同一个姿势两边给出不同结论 —— 所以那个开关删掉了，只认系统的锁。
+        return .all
     }
 
     /// 被控端的光标隐藏了（游戏里转视角）或者锁定了鼠标：发相对移动
@@ -334,7 +333,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         observe { [weak self] in self?.sessionChanged() }
         observe { [weak self] in self?.gameChanged() }
-        // 设置里改了「自动旋转」：立刻按新开关决定跟不跟设备方向，不用等下一次会话变化
+        // 设置改了（操作方式、本机光标…）：当前这次连线立刻按新的来
         observe { [weak self] in self?.settingsChanged() }
         cursorChanged(session.cursor)
     }
@@ -343,8 +342,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewDidAppear(animated)
         session.decoder.setLayer(video.displayLayer)
         becomeFirstResponder()
-        // 自动旋转：从现在起跟着手机怎么拿
-        watchDeviceOrientation()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "AirhandNoTips") { app.settings.tipsShown = true }
         if UserDefaults.standard.bool(forKey: "AirhandSelfTest") { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.selfTest() } }
@@ -425,7 +422,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.mouseLock
         _ = session.hello
         updateMode()
-        updateOrientation()
         updateOverlay()
         view.setNeedsLayout()
         if session.phase != .live {
@@ -490,7 +486,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if view.bounds.size == lastLayoutSize { viewportChanged() }
     }
 
-    /// 画面能用的区域：避开灵动岛 / 刘海（横屏时是左右两侧）、再去掉键盘
+    /// 竖屏时左右各要让开多宽：横屏时左右是灵动岛 / 刘海那一侧，安全区已经把 R 角躲开了；
+    /// 竖屏时安全区左右是 0，画面直接顶到屏幕边缘，四个 R 角会把画面切掉四角。
+    /// 按屏宽 3% 让（iPhone Air 420pt 宽约 12pt），最多 12pt —— iPad 上圆角小，几乎不用让。
+    private var cornerBleed: CGFloat {
+        min(12, view.bounds.width * 0.03)
+    }
+
+    /// 画面能用的区域：避开灵动岛 / 刘海（横屏时是左右两侧）、竖屏时躲开 R 角，再去掉键盘
     ///
     /// 这块矩形就是报给被控端的分辨率来源（见 `RemoteSession.viewportSource`）：报的区域和画面真正
     /// 摆的区域必须是同一块，否则桌面的最上沿会落到灵动岛底下（iPhone Air 的灵动岛更靠下，
@@ -499,8 +502,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func availableRect() -> CGRect {
         let insets = view.safeAreaInsets
         var r = view.bounds
-        r.origin.x += insets.left
-        r.size.width -= insets.left + insets.right
+        var left = insets.left
+        var right = insets.right
+        if r.height > r.width {
+            let pad = cornerBleed
+            left = max(left, pad)
+            right = max(right, pad)
+        }
+        r.origin.x += left
+        r.size.width -= left + right
         r.origin.y += insets.top
         r.size.height -= insets.top
         r.size.height -= keyboardHeight
@@ -551,85 +561,32 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────
 
-    /// 手机上：自动旋转开着就跟着手机怎么拿走（竖着拿竖屏、横着拿横屏）；关着就锁在当前方向，
-    /// 只能用菜单里的旋转按钮切。
-    ///
-    /// 以前这里跟着对方画面的宽高转：对方是横着用的电脑，这边就永远是横屏，手机竖着拿也不转
-    /// ——「屏幕方向默认横屏」就是这么来的。
-    private func updateOrientation() {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        guard app.settings.autoRotate else {
-            // 关着：方向锁死，只能用菜单里的旋转按钮切。第一次进来先按当前姿势定一下，
-            // 别把 `supportedInterfaceOrientations` 留在 .all 上让系统跟着设备乱转
-            if orientationPortrait == nil {
-                let b = view.bounds
-                if b.width > 0, b.height > 0 { apply(b.height >= b.width) }
-            }
-            return
-        }
-        guard let portrait = devicePortrait() else { return }
-        apply(portrait)
-    }
-
-    /// 设置里的「自动旋转」变了（自动旋转关掉时不再监听设备方向，开着时立刻按当前姿势摆正）
+    /// 设置变了：操作方式 / 本机光标原来在控制栏上各有一颗按钮，现在只在设置页里改，
+    /// 改完当前这次连线要立刻按新的来（拖动窗口时露不露本地光标也是同一批设置）
     private func settingsChanged() {
-        let auto = app.settings.autoRotate
-        if auto { watchDeviceOrientation() }
-        updateOrientation()
-        // 操作方式 / 本机光标原来在控制栏上各有一颗按钮，现在只在设置页里改：
-        // 改完当前这次连线要立刻按新的来（拖动窗口时露不露本地光标也是同一批设置）
         _ = app.settings.touchMode
         _ = app.settings.localCursor
         updateMode()
         updateCursorLayer()
     }
 
-    /// 手机现在是竖着拿还是横着拿；平放在桌上 / 取不到方向时返回 nil，保持当前方向不动
-    private func devicePortrait() -> Bool? {
-        switch UIDevice.current.orientation {
-        case .portrait, .portraitUpsideDown: return true
-        case .landscapeLeft, .landscapeRight: return false
-        default: return nil
-        }
-    }
-
-    /// 盯着手机怎么拿：自动旋转开着才有意义（关掉时退订，免得白收通知）
-    private func watchDeviceOrientation() {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
-        guard app.settings.autoRotate else {
-            stopWatchingDeviceOrientation()
-            return
-        }
-        guard deviceOrientationObserver == nil else { return }
-        // 通知的开关是进程级的，`PortraitRestore` 也在用：这里只挂自己的监听，不去 end（会把别人的也停掉）
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        deviceOrientationObserver = NotificationCenter.default.addObserver(
-            forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            self?.updateOrientation()
-        }
-    }
-
-    private func stopWatchingDeviceOrientation() {
-        if let observer = deviceOrientationObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        deviceOrientationObserver = nil
-    }
-
-    private func apply(_ portrait: Bool) {
-        if orientationPortrait == portrait { return }
-        orientationPortrait = portrait
-        AppDelegate.orientationLock = portrait ? .portrait : .landscape
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-        view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: portrait ? .portrait : .landscape)) { _ in }
-        // 转完屏布局会跟着变，viewDidLayoutSubviews 里按新的可用尺寸重报一次分辨率
-        DispatchQueue.main.async { [weak self] in self?.viewportChanged() }
-    }
-
-    /// 菜单里的「旋转画面」：切到另一个方向。自动旋转关着时这是唯一的转向方式
+    /// 菜单里的「旋转画面」：请系统把界面转到另一个方向。
+    ///
+    /// 横竖屏平时完全交给系统那把锁（见 `supportedInterfaceOrientations`）；这里只是想主动转一次，
+    /// 所以临时把方向收窄成目标方向、转完立刻放回 `.all` —— 否则用户之后再怎么拿手机都转不动了
+    /// （系统锁只管没被限定方向时的自动旋转）。系统锁着的时候这次请求会被系统忽略，界面不动。
     func rotate() {
-        apply(!(orientationPortrait ?? (view.bounds.height > view.bounds.width)))
+        let portrait = !(view.bounds.height > view.bounds.width)
+        let mask: UIInterfaceOrientationMask = portrait ? .portrait : .landscape
+        AppDelegate.orientationLock = mask
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        // 转完屏布局会跟着变，viewDidLayoutSubviews 里按新的可用尺寸重报一次分辨率
+        DispatchQueue.main.async { [weak self] in
+            AppDelegate.orientationLock = .all
+            self?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            self?.viewportChanged()
+        }
     }
 
     /// 可用画面尺寸变了（横竖屏切换、键盘收起 / 弹出）：把新尺寸报给被控端

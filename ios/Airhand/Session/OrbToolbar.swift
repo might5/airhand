@@ -67,12 +67,16 @@ struct OrbToolbar: View {
         .animation(.snappy(duration: 0.26, extraBounce: 0.06), value: expanded)
     }
 
-    // 状态条最宽 560、两侧留 8：再宽的屏也是居中一条，不会拉成一条横贯全屏的长条
-    private let barMax: CGFloat = 560
+    // 状态条最宽 900、两侧留 8：宽屏（iPad / 横屏 / 大窗口）时条本身要够宽，
+    // 才可能把"信息 + 按钮"并成一行；窄屏上条宽就是屏宽减两侧，这个上限不起作用。
+    private let barMax: CGFloat = 900
     private let gap: CGFloat = 8
     private let margin: CGFloat = 8
     private let infoHeight: CGFloat = 40
     private let buttonsHeight: CGFloat = 46
+    /// 一行版（信息与按钮并排）的高度：比两行矮一半，按钮用只带图标的紧凑样式
+    /// 一行版的高度 = 信息行高度：圆角 20 正好是半高，仍是一颗规规矩矩的胶囊
+    private let singleLineHeight: CGFloat = 40
     /// 面板标题行固定占掉的高度：算面板内容预算（`OrbFitScroll.overhead`）时先扣掉它
     private var panelHeaderHeight: CGFloat { panelTitleTop + panelTitleHeight }
     private let panelTitleTop: CGFloat = 5
@@ -121,69 +125,121 @@ struct OrbToolbar: View {
     // ── 状态条 ──
 
     /// 和桌面控制台专注模式同一条：左边是这台机器的状态，右边一排按钮。
-    /// 液态玻璃 + 悬浮胶囊：整条是浮在画面上的一块玻璃，收起时是一颗胶囊，展开时多出按钮行。
+    /// 液态玻璃 + 悬浮胶囊：收起时只是一颗胶囊；展开时**先试着并成一行**（iPad / 横屏 / 宽窗口），
+    /// 一行真装不下才把按钮挪到第二行 —— 屏幕左右本来就有富余，没必要为一条按钮行白占一行高度。
     private func statusBar(width: CGFloat) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(stateColor)
-                    .frame(width: 8, height: 8)
-                    .shadow(color: .black.opacity(0.4), radius: 1, y: 0.5)
-                Text(displayName)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    // 设备名按内容自适应：短名只占自己的宽度，统计区紧随其后；
-                    // 只有长名才在 `nameWidth` 给的上限处截断，把空间让给 fps / 延迟 / 码率 / 编码软硬标识。
-                    // 以前是固定 max(72, width*0.46)，名字再短也撑满近半行，统计被推到最右、
-                    // 窄屏直接被裁掉（编码软硬标识就是这么丢的）
-                    // 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧；整条仍封顶
-                    .frame(width: nameWidth(width), alignment: .leading)
-                    .layoutPriority(1)
-                    .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
-
-                // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: isNarrow(width) ? 7 : 9) { info(narrow: isNarrow(width)) }
-                        .padding(.horizontal, 1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button {
-                    withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { expanded.toggle() }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(ink)
-                        .rotationEffect(.degrees(expanded ? 0 : -90))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Rectangle())
-                        .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? L.t("bar_collapse") : L.t("bar_expand"))
-            }
-            .padding(.horizontal, 12)
-            .frame(height: infoHeight)
-
             if expanded {
-                Rectangle()
-                    .fill(strong ? Color.white.opacity(0.30) : Color.white.opacity(0.08))
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-                // 按钮多了就横着滑，滑不过去看不到也能滑回来；不给它撑宽状态条的机会
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 2) { buttons }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
+                // 三条候选按"宽 → 窄"排：ViewThatFits 逐条量固有宽度，第一条装得下就用它。
+                // 量的是各项文字与图标的固有宽度之和（内部一律 fixedSize + Spacer），
+                // 所以"装不下"判得准，不会出现半截被裁掉还以为放得下。
+                ViewThatFits(in: .horizontal) {
+                    // ① 一行全放：状态点 + 设备名 + 全部统计项 + 图标按钮 + 展开箭头
+                    singleLine(width: width, compactInfo: false)
+                    // ② 还差一点：先收起分辨率、直连/中转这两项次要信息，按钮仍是图标
+                    singleLine(width: width, compactInfo: true)
+                    // ③ 一行实在放不下（手机竖屏）：回到两行，信息行与按钮行各自横滑，绝不顶出屏幕
+                    stackedTwoLine(width: width)
                 }
-                .frame(height: buttonsHeight)
+            } else {
+                infoLine(width: width)
             }
         }
         // 一行时圆角 = 高度一半（胶囊）；两行时收成圆角矩形，还是同一块玻璃
         .frame(width: width)
         .orbGlassMorph(RoundedRectangle(cornerRadius: expanded ? 20 : 21, style: .continuous), id: "bar", namespace: glassNS)
+    }
+
+    /// 收起态 / 两行态的首行：状态点 + 设备名 + 统计（可横滑）+ 展开箭头
+    private func infoLine(width: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            stateDot
+            nameLabel(width: width, cap: 0.40)
+            // 装不下就横着滑：物理条件这类信息宁可滑动也不许把状态条顶出屏幕
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: isNarrow(width) ? 7 : 9) { info(narrow: isNarrow(width), compact: false) }
+                    .padding(.horizontal, 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            expandButton
+        }
+        .padding(.horizontal, 12)
+        .frame(height: infoHeight)
+    }
+
+    /// 一行版（宽屏常态）：状态点 + 设备名 + 统计 + 一排图标按钮 + 展开箭头，全部在同一条里。
+    /// `Spacer(minLength:)` 只吃掉剩余空间、固有宽度按 8 算，所以整条的理想宽度就是内容的真实宽度，
+    /// `ViewThatFits` 能准确判断这一行到底放不放得下。
+    private func singleLine(width: CGFloat, compactInfo: Bool) -> some View {
+        HStack(spacing: 8) {
+            stateDot
+            nameLabel(width: width, cap: 0.30)
+            // fixedSize：统计项按固有宽度整体测量，宁可让 ViewThatFits 判"放不下"切下一条候选，
+            // 也不许把数字压成半截省略号
+            HStack(spacing: isNarrow(width) ? 7 : 9) { info(narrow: isNarrow(width), compact: compactInfo) }
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) { buttons(compact: true) }
+            expandButton
+        }
+        .padding(.horizontal, 10)
+        .frame(height: singleLineHeight)
+    }
+
+    /// 两行版（手机竖屏）：第一行信息、第二行按钮，两行各自横滑
+    private func stackedTwoLine(width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            infoLine(width: width)
+            Rectangle()
+                .fill(strong ? Color.white.opacity(0.30) : Color.white.opacity(0.08))
+                .frame(height: 1)
+                .padding(.horizontal, 10)
+            // 按钮多了就横着滑，滑不过去看不到也能滑回来；不给它撑宽状态条的机会
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) { buttons(compact: false) }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+            }
+            .frame(height: buttonsHeight)
+        }
+    }
+
+    /// 连接状态点
+    private var stateDot: some View {
+        Circle()
+            .fill(stateColor)
+            .frame(width: 8, height: 8)
+            .shadow(color: .black.opacity(0.4), radius: 1, y: 0.5)
+    }
+
+    /// 设备名：按内容自适应，只有超长才在 `cap`（占状态条宽的比例）处截断。
+    /// `cap` 由排布决定：一行版里按钮也在同一行，名字让得更多；两行版可以多占一点。
+    private func nameLabel(width: CGFloat, cap: CGFloat) -> some View {
+        Text(displayName)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(ink)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(width: nameWidth(width, cap: cap), alignment: .leading)
+            .layoutPriority(1)
+            .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+    }
+
+    /// 展开 / 收起箭头
+    private var expandButton: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.26, extraBounce: 0.06)) { expanded.toggle() }
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(ink)
+                .rotationEffect(.degrees(expanded ? 0 : -90))
+                .frame(width: 30, height: 30)
+                .contentShape(Rectangle())
+                .shadow(color: .black.opacity(0.38), radius: 1.2, y: 0.5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded ? L.t("bar_collapse") : L.t("bar_expand"))
     }
 
     /// 状态条上显示的名字：没有主机名就退回控制码
@@ -192,26 +248,27 @@ struct OrbToolbar: View {
     }
 
     /// 设备名要占的宽度：按内容自适应，只有超长才截断。
-    /// 上限取状态条宽的四成（且不小于 64pt），保证 fps / 延迟 / 码率 / 编码软硬标识始终有地方放。
-    private func nameWidth(_ width: CGFloat) -> CGFloat {
+    /// 上限是状态条宽乘以 `cap`（且不小于 64pt）：一行版里按钮也挤在同一行，名字让得更多。
+    private func nameWidth(_ width: CGFloat, cap: CGFloat) -> CGFloat {
         let font = UIFont.systemFont(ofSize: 13.5, weight: .semibold)
         let natural = (displayName as NSString).size(withAttributes: [.font: font]).width
-        return min((natural + 2).rounded(.up), max(64, width * 0.40))
+        return min((natural + 2).rounded(.up), max(64, width * cap))
     }
 
     /// 状态条上的物理条件，按重要度排序：
     /// ① fps ② 延迟 ms ③ 码率 ④ 编码软硬标识（H265 H/W 橙色、H264 S/W 次要色）这四项必须留；
-    /// ⑤ 分辨率 ⑥ 直连/中转 只在不挤的时候出现——窄屏先牺牲这两项，仍不够就让统计区横滑，绝不换行、不顶出状态条。
+    /// ⑤ 分辨率 ⑥ 直连/中转 只在不挤的时候出现——窄屏或一行版挤不下时先牺牲这两项，
+    /// 仍不够就让统计区横滑 / 退回两行，绝不换行、不顶出状态条。
     /// 不显示控制码（安全码 / 六位数字码）。
     @ViewBuilder
-    private func info(narrow: Bool) -> some View {
+    private func info(narrow: Bool, compact: Bool) -> some View {
         if let st = session.stats {
             infoText(Text("\(Int(st.fps.rounded())) fps"), narrow: narrow)
             if let r = st.rttMs {
                 infoText(Text("\(Int(r.rounded())) ms"), narrow: narrow)
             }
             infoText(Text(st.kbps >= 1000 ? String(format: "%.1f Mbps", st.kbps / 1000) : "\(Int(st.kbps.rounded())) kbps"), narrow: narrow)
-            if !narrow {
+            if !narrow, !compact {
                 infoText(Text(st.direct ? L.t("bar_direct") : L.t("bar_via")), narrow: narrow)
                 if st.width > 0, st.height > 0 {
                     infoText(Text("\(st.width)×\(st.height) px"), narrow: narrow)
@@ -256,51 +313,60 @@ struct OrbToolbar: View {
 
     // ── 按钮行 ──
 
+    /// `compact` = 一行版里的图标按钮：只留图标（文字靠 `accessibilityLabel` 与长按提示），横向省一大半宽
     @ViewBuilder
-    private var buttons: some View {
+    private func buttons(compact: Bool) -> some View {
         if !session.viewOnly {
-            chip("keyboard", L.t("menu_keyboard")) { actions.keyboard() }
+            chip("keyboard", L.t("menu_keyboard"), compact: compact) { actions.keyboard() }
         }
         // 声音、麦克风、画质合成一颗「声音与画质」按钮：图标用画质原来那颗 sparkles.tv
         // （桌面端工具栏的同一颗按钮也用这个图标）
-        chip("sparkles.tv", L.t("menu_av"), on: page == .audio) { select(.audio) }
+        chip("sparkles.tv", L.t("menu_av"), on: page == .audio, compact: compact) { select(.audio) }
         if !session.viewOnly {
-            chip("command", L.t("menu_shortcuts"), on: page == .shortcuts) { select(.shortcuts) }
+            chip("command", L.t("menu_shortcuts"), on: page == .shortcuts, compact: compact) { select(.shortcuts) }
         }
         if session.displays.count > 1 {
-            chip("display.2", L.t("menu_displays"), on: page == .displays) { select(.displays) }
+            chip("display.2", L.t("menu_displays"), on: page == .displays, compact: compact) { select(.displays) }
         }
         if let r = actions.rotate {
             chip(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
-                 landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"), action: r)
+                 landscape ? L.t("menu_to_portrait") : L.t("menu_to_landscape"), compact: compact, action: r)
         }
-        moreButtons
+        moreButtons(compact: compact)
         // 断开用的是「离开这台机器」（矩形+向右箭头），和网页端电源菜单里的 IconLogout 同一语义；
         // 电源符号会被当成「关掉这台机器」
-        chip("rectangle.portrait.and.arrow.right", L.t("disconnect"), danger: true) { actions.disconnect() }
+        chip("rectangle.portrait.and.arrow.right", L.t("disconnect"), danger: true, compact: compact) { actions.disconnect() }
     }
 
-    /// 状态条上的一个按钮：竖排图标 + 小字，选中时底下垫一层淡淡的玻璃。
+    /// 状态条上的一个按钮：竖排图标 + 小字（紧凑时只留图标），选中时底下垫一层淡淡的玻璃。
     /// 图标下的小字固定 9.5pt 且只留一行：按钮高度统一，按钮行不会被文字撑高。
     private func chip(_ icon: String, _ title: String, on: Bool = false, danger: Bool = false,
-                      action: @escaping () -> Void) -> some View {
+                      compact: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             action()
         } label: {
-            VStack(spacing: 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .regular))
-                    .frame(height: 19)
-                Text(title)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            Group {
+                if compact {
+                    Image(systemName: icon)
+                        .font(.system(size: 16.5, weight: .regular))
+                        .frame(width: 30, height: 30)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: icon)
+                            .font(.system(size: 17, weight: .regular))
+                            .frame(height: 19)
+                        Text(title)
+                            .font(.system(size: 9.5, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(minWidth: 46)
+                    .padding(.horizontal, 6)
+                    .frame(height: 38)
+                }
             }
             .foregroundStyle(danger ? Theme.bad : ink)
-            .frame(minWidth: 46)
-            .padding(.horizontal, 6)
-            .frame(height: 38)
             .background {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(on ? Color.white.opacity(strong ? 0.24 : 0.15) : Color.clear)
@@ -405,13 +471,8 @@ struct OrbToolbar: View {
                 app.settings.adaptiveRes.toggle()
                 session.pushAdaptive()
             }
-            // 手机上才有方向可转：自动旋转开着就横竖自动适配，关掉方向锁住，靠菜单里的「旋转画面」手动切
+            // 手机上才有方向可转：横竖屏交给系统那把锁（控制中心里的旋转锁定），这里只留手动重报尺寸
             if UIDevice.current.userInterfaceIdiom == .phone {
-                row(L.t("auto_rotate"), L.t("auto_rotate_desc"), check: app.settings.autoRotate) {
-                    app.settings.autoRotate.toggle()
-                    // 打开后立刻按手机现在怎么拿摆正，并把可用画面尺寸重报给被控端
-                    if app.settings.autoRotate { session.fitViewport() }
-                }
                 row(L.t("fit_now"), L.t("fit_now_desc")) {
                     session.fitViewport()
                 }
@@ -566,9 +627,9 @@ struct OrbToolbar: View {
     /// 麦克风已并入「声音与画质」面板；锁定鼠标 / 防窥模式 / 游戏按键 / 清除解锁密码
     /// 这些低频开关搬到了设置页（见 SettingsView 的「远程控制」段）
     @ViewBuilder
-    private var moreButtons: some View {
+    private func moreButtons(compact: Bool) -> some View {
         if computer, app.settings.chipShown("restart") {
-            chip("arrow.clockwise", L.t("menu_restart_capture")) {
+            chip("arrow.clockwise", L.t("menu_restart_capture"), compact: compact) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 session.system(.restartCapture)
             }
@@ -576,20 +637,20 @@ struct OrbToolbar: View {
         // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。
         // 对方没开「允许远程解锁本机屏幕」或者版本旧的时候不显示这个按钮
         if session.unlockable, !session.viewOnly, app.settings.chipShown("unlock") {
-            chip("lock.open", L.t("unlock_menu")) { session.askUnlock(nil) }
+            chip("lock.open", L.t("unlock_menu"), compact: compact) { session.askUnlock(nil) }
         }
         if !session.viewOnly, app.settings.chipShown("files") {
-            chip("doc.badge.arrow.up", L.t("menu_files")) { actions.files() }
+            chip("doc.badge.arrow.up", L.t("menu_files"), compact: compact) { actions.files() }
         }
         if app.settings.chipShown("fit") {
-            chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit")) { actions.fit() }
+            chip("arrow.down.right.and.arrow.up.left", L.t("menu_fit"), compact: compact) { actions.fit() }
         }
         if app.settings.chipShown("tips") {
-            chip("hand.raised", L.t("menu_help")) { actions.tips() }
+            chip("hand.raised", L.t("menu_help"), compact: compact) { actions.tips() }
         }
         // 「回到首页」用 house：回首页是回家，断开是离开这台机器（矩形+向右箭头），两者不混
         if app.settings.chipShown("minimize") {
-            chip("house", L.t("menu_minimize")) { actions.minimize() }
+            chip("house", L.t("menu_minimize"), compact: compact) { actions.minimize() }
         }
     }
 
