@@ -167,6 +167,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var pillBeforeMenu = false
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
+    /// 转屏过场（见 `playTurn`）：盖在画面上的那颗轨道球，方向翻了才露出来
+    private var turnHost: UIHostingController<TurnOverlay>!
+    private let turnUI = TurnState()
+    private var turnWork: DispatchWorkItem?
+    /// 上一次布局时的方向（宽 > 高 即横屏）：真翻过来才播过场，键盘收起 / 弹出这种只改尺寸的不算
+    private var lastLandscape: Bool?
     private var accessory: UIHostingController<KeyBar>!
     /// 等画面看门狗：连上了却一直没帧时主动要关键帧
     private var waitTimer: Timer?
@@ -291,6 +297,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         addChild(overlayHost)
         view.addSubview(overlayHost.view)
         overlayHost.didMove(toParent: self)
+
+        turnHost = UIHostingController(rootView: TurnOverlay(state: turnUI))
+        turnHost.view.backgroundColor = .clear
+        turnHost.view.isUserInteractionEnabled = false
+        addChild(turnHost)
+        view.addSubview(turnHost.view)
+        turnHost.didMove(toParent: self)
 
         gestures.out = self
         session.decoder.onFirstFrame = { [weak self] in DispatchQueue.main.async { self?.ui.hasVideo = true; self?.updateOverlay() } }
@@ -462,6 +475,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             if !first { viewportChanged() }
         }
         overlayHost.view.frame = b
+        turnHost.view.frame = b
         game.frame = availableRect()
         game.setNeedsLayout()
         // 球的可用区：左右按手机物理屏幕边缘算（只留 3pt），上下仍避开状态栏与底部手势条
@@ -477,6 +491,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let w = min(b.width - 32, max(bannerSize.width, 10))
         bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: view.safeAreaInsets.top + 8, width: w, height: max(bannerSize.height, 0))
         layoutVideo()
+        // 方向真的翻过来了（不是键盘、不只是尺寸变了）才播一遍过场
+        turnIfNeeded(b.width > b.height)
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -559,6 +575,54 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         video.frame = contentRect.integral
         CATransaction.commit()
         updateCursorLayer()
+    }
+
+    // ───────────────────────────── 转屏过场 ─────────────────────────────
+
+    /// 方向翻了就把过场播一遍（见 `playTurn`）。首次布局只记住方向，不播
+    private func turnIfNeeded(_ landscape: Bool) {
+        let previous = lastLandscape
+        lastLandscape = landscape
+        guard let previous, previous != landscape, session.phase == .live else { return }
+        playTurn(landscape)
+    }
+
+    /// 横竖屏切换的过场：画面压暗到 0.08、缩到 0.972 再回来，中央那颗轨道球亮 0.42 秒。
+    ///
+    /// 时长和曲线照 Android 端来（`PhoneSession.kt` 的 turnFade / turnScale：1→0.08 90ms、再回 1 260ms，
+    /// 过场 420ms、期间铺一层挡住误触），两个平台转屏看到的是同一套东西。
+    /// 画面本来就没来（没连上 / 断线）时不播，省得多一层闪。
+    private func playTurn(_ landscape: Bool) {
+        turnWork?.cancel()
+        turnUI.landscape = landscape
+        turnUI.visible = true
+        turnHost.view.isUserInteractionEnabled = true
+        let videoAlpha = video.alpha
+        let gameAlpha = game.alpha
+        UIView.animate(withDuration: 0.09, delay: 0, options: [.curveEaseInOut]) {
+            self.video.alpha = videoAlpha * 0.08
+            self.game.alpha = gameAlpha * 0.08
+            self.video.transform = CGAffineTransform(scaleX: 0.972, y: 0.972)
+            self.game.transform = CGAffineTransform(scaleX: 0.972, y: 0.972)
+        } completion: { _ in
+            UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut]) {
+                self.video.alpha = videoAlpha
+                self.game.alpha = gameAlpha
+                self.video.transform = .identity
+                self.game.transform = .identity
+            }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.turnUI.visible = false
+            self.turnHost.view.isUserInteractionEnabled = false
+            self.video.alpha = videoAlpha
+            self.game.alpha = gameAlpha
+            self.video.transform = .identity
+            self.game.transform = .identity
+        }
+        turnWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: work)
     }
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────

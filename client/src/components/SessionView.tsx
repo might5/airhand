@@ -1148,7 +1148,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
       </header>
 
       <div
-        className={`stage ${dropping ? "dropping" : ""}`}
+        className={`stage ${dropping ? "dropping" : ""} ${s.resizing && s.state === "live" ? "turning" : ""}`}
         // 拖到画面上的文件（文件夹也行）：放进对方的剪贴板，在对方那里粘贴（见 files.ts）。桌面版的窗口里拖放由 Tauri 接管
         onDragOver={(e) => {
           if (api.kind !== "web" || !live || !e.dataTransfer.types.includes("Files")) return;
@@ -1170,14 +1170,22 @@ export function SessionView({ s }: { s: RemoteSession }) {
         <CanvasHost s={s} interactive={s.state === "live"} />
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
 
-        {/* 正在按新尺寸重排远端画面（手动点「适配当前窗口」、或自动模式下窗口变了）：给个说法，别让人以为卡住了 */}
+        {/* 正在按新尺寸重排远端画面（手动点「适配当前窗口」、或自动模式下窗口变了）：
+            画面压暗微缩一下，正中一颗轨道球 + 「适配中」——和 iOS / Android 的转屏过场是同一套观感，
+            三个平台看到的是同一个东西（见 styles.css 的 .turn-orb 与 ios 的 TurnOrb、Android 的 TurnOrb） */}
         {s.resizing && s.state === "live" && (
-          <div className="resize-hint" role="status">
-            <span className="spinner tiny" />
-            <div>
-              <div>{t("session.resizing")}</div>
-              <div className="muted small">{t("session.resizingHint")}</div>
+          <div className="turn-orb" role="status" aria-live="polite" title={t("session.resizingHint")}>
+            <div className="turn-rings">
+              <span className="turn-ring outer" />
+              <span className="turn-ring inner" />
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {s.resizingLandscape
+                  ? <rect x="2.5" y="6.5" width="19" height="11" rx="2.6" />
+                  : <rect x="6.5" y="2.5" width="11" height="19" rx="2.6" />}
+              </svg>
             </div>
+            <div className="turn-label">{t("session.turnFitting")}</div>
           </div>
         )}
 
@@ -1244,12 +1252,16 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
         )}
 
-        {s.notice && (
-          <div className="notice" onClick={() => s.dismissNotice()}>
-            <IconWarn size={16} />
-            <span>{noticeText(s.notice)}</span>
-          </div>
-        )}
+        {/* 画面顶部那一列提示：解锁摆在最上面（要用户动手的那两种带按钮），其余通知排在下面 */}
+        <div className="top-stack">
+          <UnlockStatus s={s} onAsk={(reason) => s.askUnlock(reason)} />
+          {s.notice && (
+            <div className="notice" onClick={() => s.dismissNotice()}>
+              <IconWarn size={16} />
+              <span>{noticeText(s.notice)}</span>
+            </div>
+          )}
+        </div>
         {live && s.gamePaused && <div className="lock-hint">{t("session.clickToLock")}</div>}
         {s.remoteFiles && (
           <div className="files-bar">
@@ -1276,8 +1288,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
         )}
         {toast && <div className="toast">{toast}</div>}
-        {/* 解锁屏幕：正在投递、解开了、上次失败（见 unlock.ts 与 UnlockDialog） */}
-        <UnlockStatus s={s} onAsk={(reason) => s.askUnlock(reason)} />
       </div>
 
       <UnlockDialog s={s} />

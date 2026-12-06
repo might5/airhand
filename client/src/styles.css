@@ -2337,26 +2337,69 @@ kbd {
   pointer-events: none;
   z-index: 2;
 }
-/* 正在调整远端分辨率：画面正中偏上的小卡片，不挡操作 */
-.resize-hint {
+/* 换远端分辨率时的转场：画面先压暗微缩一下（和 iOS 的 playTurn、Android 的 turnFade/turnScale 同一套曲线） */
+.stage.turning .canvas-host {
+  animation: turn-fade 420ms ease-out;
+}
+@keyframes turn-fade {
+  0% { opacity: 1; transform: scale(1); }
+  12% { opacity: 0.08; transform: scale(0.972); }
+  100% { opacity: 1; transform: scale(1); }
+}
+/* 正中那颗轨道球：外圈品牌紫顺时针、内圈青色逆时针，中心是目标方向的图标，下面「适配中」。
+   弧度都是只画一小段、圆头，转起来像轨道而不是进度圈（不代表进度，和两端手机版一样） */
+.turn-orb {
   position: absolute;
   left: 50%;
-  top: 18%;
-  transform: translateX(-50%);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
   display: flex;
-  gap: 10px;
+  flex-direction: column;
   align-items: center;
-  padding: 10px 16px;
-  border-radius: 12px;
+  gap: 10px;
+  padding: 16px 22px 14px;
+  border-radius: 20px;
   background: var(--pop);
   border: 1px solid var(--edge-2);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
-  font-size: 13px;
-  z-index: 4;
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
   pointer-events: none;
-  max-width: min(80%, 420px);
+  animation: turn-orb-in 180ms ease-out;
 }
-
+.turn-rings {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+}
+.turn-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 3px solid transparent;
+}
+.turn-ring.outer {
+  inset: 0;
+  border-top-color: #7b5cff;
+  animation: turn-spin 1.05s linear infinite;
+}
+.turn-ring.inner {
+  inset: 10px;
+  border-bottom-color: #12d3ee;
+  animation: turn-spin 1.45s linear infinite reverse;
+}
+.turn-label {
+  font-size: 12px;
+  color: var(--sub, #a2a19c);
+}
+@keyframes turn-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes turn-orb-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
 .drop-hint {
   position: absolute;
   left: 50%;
@@ -2380,17 +2423,37 @@ kbd {
 }
 /* ───────── 远程解锁屏幕（见 components/UnlockDialog.tsx） ───────── */
 /* 画面下方一条状态：正在把密码输进对方的锁屏界面 / 解开了 / 上次失败 */
-.unlock-bar {
+/* 画面顶部那一列提示：解锁条在上、其余通知在下（见 SessionView 的 .top-stack）。
+   两条都是常态文档流，谁在谁上面由 DOM 顺序决定，不再各自算 top，省得重叠 */
+.top-stack {
   position: absolute;
+  top: 14px;
   left: 50%;
-  bottom: 58px;
   transform: translateX(-50%);
+  width: min(720px, calc(100% - 40px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 3;
+  pointer-events: none;
+}
+.top-stack > * {
+  pointer-events: auto;
+  max-width: 100%;
+}
+.top-stack .notice {
+  position: static;
+  transform: none;
+  max-width: 100%;
+}
+/* 解锁：对方的屏幕锁着 / 正在投递 / 解开了 / 没解开。要用户动手的那两种后面直接跟一颗按钮 */
+.unlock-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: min(520px, calc(100% - 40px));
-  padding: 8px 14px;
-  border-radius: 10px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 12px;
   font-size: 13px;
   line-height: 1.5;
   color: var(--text-2);
@@ -2399,19 +2462,43 @@ kbd {
   box-shadow: var(--shadow);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  z-index: 3;
   animation: rise 0.2s ease-out;
+}
+.unlock-bar > svg {
+  flex-shrink: 0;
+}
+.unlock-bar > span {
+  min-width: 0;
 }
 .unlock-bar.ok {
   color: #7ee0a8;
   border-color: rgba(77, 200, 130, 0.35);
 }
 .unlock-bar.bad {
-  color: #ff9aa4;
+  color: #ffb1b8;
   border-color: rgba(229, 72, 77, 0.35);
 }
-.unlock-bar .ghost-btn {
-  margin-left: 4px;
+.unlock-bar .primary-btn.small {
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+/* 每条右边那个 ✕：关掉之后这次连接里不再出现 */
+.unlock-close {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sub, #a2a19c);
+  font-size: 12px;
+  cursor: pointer;
+}
+.unlock-close:hover {
+  background: var(--edge);
+  color: var(--text);
 }
 /* 输密码的弹窗：比一般的确认框窄一点，说明多，留出呼吸 */
 .unlock-modal {

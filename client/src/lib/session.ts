@@ -297,6 +297,8 @@ export class RemoteSession {
 
   /** 正在等被控端换分辨率（提示界面用，见 showResizeHint） */
   resizing = false;
+  /** 这一次换尺寸是往横屏还是竖屏走：过场球中心那张图标按它指方向（和 iOS / Android 的转屏过场一致） */
+  resizingLandscape = false;
   private resizeHintTimer: number | undefined;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
@@ -1652,15 +1654,16 @@ export class RemoteSession {
       return;
     this.sentViewport = size;
     this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h, scale: size.scale });
-    if (hint) this.showResizeHint();
+    if (hint) this.showResizeHint(size);
   }
 
   /**
    * "正在调整远端分辨率"的提示：手动点按钮、或者自动模式下窗口尺寸变了报了新尺寸时挂上，
    * 被控端换好（它会在 `encoder` 事件里给出新的画面尺寸）或者 4 秒还没换好就收掉
    */
-  private showResizeHint() {
+  private showResizeHint(target: { w: number; h: number }) {
     this.resizing = true;
+    this.resizingLandscape = target.w > target.h;
     clearTimeout(this.resizeHintTimer);
     this.resizeHintTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_HINT_TIMEOUT);
     this.emit();

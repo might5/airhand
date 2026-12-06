@@ -28,7 +28,13 @@ import {
 } from "../lib/unlock";
 import { IconLock, IconWarn } from "./Icons";
 
-/** 会话视图里的一小块：状态条（成功 / 正在投递）和失败时的浮层 */
+/**
+ * 会话视图顶部那条解锁提示：对方的锁着屏、正在投递、解开了、没解开都在这里，
+ * 需要用户动手的那两种（锁着 / 没解开）后面直接跟一颗按钮，不用翻工具栏菜单。
+ *
+ * 位置和样式跟画面的其他提示同一条竖列（见 SessionView 的 `.top-stack`），
+ * 每条右边都有个 ✕：关掉之后这次连接里不再出现（同一条失败原因也只在关掉前出现）。
+ */
 export function UnlockStatus({
   s,
   onAsk,
@@ -38,7 +44,29 @@ export function UnlockStatus({
 }) {
   const t = useT();
   useSession(s);
+  /** 用户亲手关掉的条目：锁屏那条记 `locked`，失败那条按原因记，换了原因就再出来一次 */
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const hide = (key: string) => setHidden((prev) => new Set(prev).add(key));
+  const closeBtn = (key: string) => (
+    <button className="unlock-close" title={t("unlock.dismiss")} onClick={() => hide(key)}>
+      ✕
+    </button>
+  );
   const st = s.unlockState;
+  if (st.kind === "idle") {
+    // 对方的屏幕锁着、这台被控端又允许远程解锁：先把「解锁」摆出来
+    if (!s.unlockable || s.locked !== true || hidden.has("locked")) return null;
+    return (
+      <div className="unlock-bar">
+        <IconLock size={16} />
+        <span>{t("unlock.locked")}</span>
+        <button className="primary-btn small" onClick={() => onAsk(null)}>
+          {t("unlock.send")}
+        </button>
+        {closeBtn("locked")}
+      </div>
+    );
+  }
   if (st.kind === "sending") {
     return (
       <div className="unlock-bar">
@@ -56,15 +84,18 @@ export function UnlockStatus({
     );
   }
   if (st.kind !== "failed") return null;
+  const key = `failed:${st.reason}`;
+  if (hidden.has(key)) return null;
   return (
     <div className="unlock-bar bad">
       <IconWarn size={16} />
       <span>{failureText(st.reason)}</span>
       {retriable(st.reason) && (
-        <button className="ghost-btn small" onClick={() => onAsk(st.reason)}>
+        <button className="primary-btn small" onClick={() => onAsk(st.reason)}>
           {t("unlock.retry")}
         </button>
       )}
+      {closeBtn(key)}
     </div>
   );
 }

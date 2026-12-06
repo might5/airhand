@@ -148,8 +148,8 @@ export default {
   "quality.fitWindow": "适配当前窗口",
   "quality.fitWindowHint": "按当前窗口大小重排对方的虚拟屏，点一下才生效（手动模式）",
   "quality.fitWindowSending": "正在调整远端分辨率…",
-  "session.resizing": "正在调整远端分辨率…",
   "session.resizingHint": "对方正在按新尺寸重排画面，稍等一下",
+  "session.turnFitting": "适配中",
   "quality.encoder": "当前编码器：{name}（{kind}） · {size}",
   "quality.hardware": "硬件",
   "quality.software": "软件",
@@ -372,6 +372,8 @@ export default {
   "unlock.clearSaved": "清除本机已存的密码",
   "unlock.cleared": "已清除本机存的密码",
   "unlock.menu": "解锁屏幕",
+  "unlock.locked": "对方的屏幕锁着",
+  "unlock.dismiss": "关掉这条提示",
   // 对方是 Mac：显示器调黑、盖上黑窗口，不换虚拟显示器（见 client/src-tauri/src/host/virtual_display/curtain.rs）
   "privacy.offMac": "打开后，对方 Mac 的显示器全部黑屏、键盘鼠标和触控板不起作用，只有你看得到、操作得了。断开连接后自动恢复",
   "privacy.startingMac": "正在打开",

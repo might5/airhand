@@ -140,8 +140,8 @@ const en: Record<MsgKey, Msg> = {
   "quality.fitWindow": "Fit current window",
   "quality.fitWindowHint": "Rebuild the remote virtual display at this window's size; press to apply (Manual mode)",
   "quality.fitWindowSending": "Adjusting remote resolution…",
-  "session.resizing": "Adjusting remote resolution…",
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
+  "session.turnFitting": "Adjusting",
   "quality.encoder": "Encoder: {name} ({kind}) · {size}",
   "quality.hardware": "hardware",
   "quality.software": "software",
@@ -373,6 +373,8 @@ const en: Record<MsgKey, Msg> = {
   "unlock.clearSaved": "Forget the saved password on this computer",
   "unlock.cleared": "Saved password cleared",
   "unlock.menu": "Unlock screen",
+  "unlock.locked": "The other side's screen is locked",
+  "unlock.dismiss": "Dismiss this",
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
   "privacy.offMac": "Blanks all of the remote Mac's displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect",
   "privacy.startingMac": "Turning on",

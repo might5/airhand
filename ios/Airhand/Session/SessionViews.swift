@@ -82,16 +82,30 @@ struct SessionBanner: View {
             if let text = Messages.notice(n, host: session.os) { out.append((k, text, Theme.warn)) }
         }
         if let e = session.audioError { out.append(("audio", L.t("audio_playback_failed", e), Theme.warn)) }
-        // 远程解锁：投递中、解开了（3 秒后自己回到 idle）、没解开的原因都摆出来。
-        // 密码本身不进这里，只有结果
-        switch session.unlockState {
-        case .sending: out.append(("unlock", L.t("unlock_sending"), Theme.sub))
-        case .done: out.append(("unlock", L.t("unlock_done"), Theme.sub))
-        case .failed(let r): out.append(("unlock", L.t("unlock_failed", r.text), Theme.warn))
-        // idle / asking：asking 有弹窗，不用再在画面上说一遍
-        default: break
-        }
         return out.filter { !hidden.contains($0.0) }
+    }
+
+    /// 顶部那条解锁提示：对方的锁着屏、正在投递、解开了、没解开都在这里。
+    /// 需要用户动手的两种（锁着 / 没解开）后面直接跟一颗按钮，不用翻悬浮菜单。
+    /// 密码本身不进这里，只有结果
+    private var unlockRow: (key: String, text: String, warn: Bool, action: String?, run: (() -> Void)?)? {
+        switch session.unlockState {
+        case .idle:
+            guard session.unlockable, session.locked == true else { return nil }
+            return ("unlockLocked", L.t("unlock_locked"), false, L.t("unlock_send"), { session.askUnlock(nil) })
+        case .sending:
+            return ("unlockSending", L.t("unlock_sending"), false, nil, nil)
+        case .done:
+            return ("unlockDone", L.t("unlock_done"), false, nil, nil)
+        case .failed(let r):
+            // 屏幕本来就没锁时不给「重试」：再点一次也还是这个结果
+            return ("unlockFailed", L.t("unlock_failed", r.text), true,
+                    r.retriable ? L.t("unlock_retry") : nil,
+                    r.retriable ? { session.askUnlock(r) } : nil)
+        // asking 有弹窗，不用再在画面上说一遍
+        case .asking:
+            return nil
+        }
     }
 
     var body: some View {
@@ -114,6 +128,29 @@ struct SessionBanner: View {
                     try? await Task.sleep(for: .seconds(t.action == nil ? 2.4 : 6))
                     if app.toast?.id == t.id { withAnimation { app.toast = nil } }
                 }
+            }
+            // 解锁排在最上面：要用户动手的那两种（锁着 / 没解开）后面直接跟一颗按钮
+            if let u = unlockRow, !hidden.contains(u.key) {
+                HStack(spacing: 8) {
+                    Image(systemName: u.warn ? "exclamationmark.triangle.fill" : "lock.fill")
+                        .foregroundStyle(u.warn ? Theme.warn : Theme.sub)
+                    Text(u.text).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    if let a = u.action, let run = u.run {
+                        Button(a) { run() }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(Capsule().fill(Theme.c1))
+                            .buttonStyle(.plain)
+                    }
+                    Button { withAnimation { _ = hidden.insert(u.key) } } label: {
+                        Image(systemName: "xmark").font(.caption2).foregroundStyle(Theme.faint)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .orbGlass(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
             ForEach(lines, id: \.0) { k, text, color in
                 Button {
@@ -260,6 +297,81 @@ struct GestureTips: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L.t("done")) { dismiss() } } }
         }
+        .preferredColorScheme(.dark)
+    }
+}
+
+// ───────────────────────────── 横竖屏切换的过场 ─────────────────────────────
+
+/// 横竖屏切换时的过场状态：会话界面在 `viewDidLayoutSubviews` 里发现方向翻了就置 `visible`，
+/// 过一会儿再收（见 `SessionController.playTurn`）。
+final class TurnState: ObservableObject {
+    @Published var visible = false
+    /// 转到哪个方向：球中心那颗图标按它换（横屏 / 竖屏）
+    @Published var landscape = false
+}
+
+/// 转屏过场：画面压暗、略微缩小，正中一颗轨道球，下面是「适配中」。
+///
+/// 和 Android 端的 `TurnOrb` 是同一套观感——Android 那边整个转屏期间中央就是这个球
+/// （见 `android/.../PhoneSession.kt`），iOS 上转屏由系统做动画，这里只补上同一颗球和同一段时间。
+struct TurnOverlay: View {
+    @ObservedObject var state: TurnState
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(state.visible ? 0.26 : 0).ignoresSafeArea()
+            if state.visible {
+                TurnOrb(landscape: state.landscape)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: state.visible)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 轨道球：外圈一段品牌紫的短弧顺时针转，内圈一段青色的短弧逆时针转，中心是方向图标。
+/// 弧度带圆头、只画一小段，转起来像轨道而不是进度圈——和 Android 那颗一样，不代表进度。
+struct TurnOrb: View {
+    let landscape: Bool
+    @State private var outer = false
+    @State private var inner = false
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 0.24)
+                    .stroke(Theme.c1, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .frame(width: 62, height: 62)
+                    .rotationEffect(.degrees(outer ? 360 : 0))
+                    .animation(.linear(duration: 1.05).repeatForever(autoreverses: false), value: outer)
+                Circle()
+                    .trim(from: 0, to: 0.18)
+                    .stroke(Theme.c3, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .frame(width: 42, height: 42)
+                    .rotationEffect(.degrees(inner ? -360 : 0))
+                    .animation(.linear(duration: 1.45).repeatForever(autoreverses: false), value: inner)
+                Image(systemName: landscape ? "rectangle.landscape" : "rectangle.portrait")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            }
+            Text(L.t("turn_fitting"))
+                .font(.footnote)
+                .foregroundStyle(Theme.sub)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 18)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Theme.cardHi.opacity(0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Theme.stroke, lineWidth: 1)
+        )
+        .onAppear { outer = true; inner = true }
         .preferredColorScheme(.dark)
     }
 }
