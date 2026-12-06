@@ -96,7 +96,7 @@ enum L {
         // 远程画面
         "session_connecting": "正在连接 %@…", "session_waiting_video": "正在等待画面…", "session_reconnecting": "连接中断，正在重连…",
         "session_waiting_video_detail": "画面一直没来：被控端可能已锁屏、退出，或者采集被系统挡了。可以重连试试，也可以先在被控端看一眼它是否还在运行。",
-        "turn_fitting": "适配中",
+        "turn_fitting": "正在调整屏幕", "turn_waiting": "还在调整，稍等…",
         "unlock_not_locked": "对方屏幕没锁，不用解锁",
         "unlock_unsupported": "对方的版本不支持远程解锁",
         "unlock_denied": "对方没接住这次解锁（密码可能不对）",
@@ -302,7 +302,7 @@ enum L {
         "encoder_info": "%@ %d×%d (%@, %@)",
         "session_connecting": "Connecting to %@…", "session_waiting_video": "Waiting for the picture…", "session_reconnecting": "Connection lost, reconnecting…",
         "session_waiting_video_detail": "The picture never arrived: the host may be locked, quit, or its capture may be blocked by the system. Try reconnecting, or check the host is still running.",
-        "turn_fitting": "Adjusting",
+        "turn_fitting": "Adjusting screen", "turn_waiting": "Still adjusting…",
         "unlock_not_locked": "The host screen is not locked",
         "unlock_unsupported": "The host version does not support remote unlock",
         "unlock_denied": "The host did not take the unlock (wrong password?)",

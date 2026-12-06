@@ -55,11 +55,14 @@ test("连接：先把 ch 绑到画面上再发 connect，回复之后告诉 Work
   const canvas = { transferControlToOffscreen: () => ({ offscreen: true }) };
   const view = h.link.view(canvas, {
     size: (stream: number, w: number, hh: number) => out.push(["size", stream, w, hh]),
+    paint: (stream: number, w: number, hh: number) => out.push(["paint", stream, w, hh]),
     cursor: () => {}, undecodable: () => {}, recovered: () => {}, stats: () => {},
   });
   assert.deepEqual(plain(h.posted.at(-1)), { t: "view", id: view.id, canvas: { offscreen: true } });
   h.fromWorker({ t: "size", id: view.id, stream: 0, w: 1920, h: 1080 });
-  assert.deepEqual(out, [["size", 0, 1920, 1080]]);
+  // 新尺寸的第一帧画上屏是另一条消息：转屏过场只认它（见 session.ts 的 onPainted）
+  h.fromWorker({ t: "paint", id: view.id, stream: 0, w: 1920, h: 1080 });
+  assert.deepEqual(out, [["size", 0, 1920, 1080], ["paint", 0, 1920, 1080]]);
   view.setLayout(0, { w: 1600, h: 900 }, "low");
   assert.deepEqual(plain(h.posted.at(-1)), { t: "layout", id: view.id, stream: 0, area: { w: 1600, h: 900 }, enhance: "low" });
   // 多屏：另一路画面的 canvas 也交给 Worker

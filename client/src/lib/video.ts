@@ -26,8 +26,13 @@ interface VideoOptions {
   requestKeyframe(): void;
   unsupported(codec: Codec): void;
   recovered(): void;
-  /** 画面的大小（像素）变了 */
+  /** 画面的大小（像素）变了（解码器报上来的尺寸；这时候还没画上去） */
   resized(w: number, h: number): void;
+  /**
+   * 新尺寸的第一帧已经画到 canvas 上了（上屏了）。
+   * 转屏 / 换分辨率时"画面什么时候可以露出来"只认这个：尺寸报上来不等于画出来了，更不能拿旧画面凑数
+   */
+  painted(w: number, h: number): void;
   /** 增强（默认用 enhance.ts 的；测试里换掉）：返回画好的 canvas，null 时照原来的方法画 */
   enhance?: (frame: VideoFrame, w: number, h: number, level: EnhanceLevel) => OffscreenCanvas | null;
 }
@@ -229,7 +234,8 @@ export class VideoPlayer {
     if (this.pending.size > 32) this.pending.clear();
     const w = frame.displayWidth;
     const h = frame.displayHeight;
-    if (w !== this.frameW || h !== this.frameH) {
+    const resized = w !== this.frameW || h !== this.frameH;
+    if (resized) {
       this.frameW = w;
       this.frameH = h;
       this.options.resized(w, h);
@@ -237,6 +243,8 @@ export class VideoPlayer {
     this.last?.close();
     this.last = frame;
     this.render(frame);
+    // 画完了才说：这一刻起画面上是新尺寸的那一帧，盖着的模糊可以开始散了
+    if (resized) this.options.painted(w, h);
   }
 
   private render(frame: VideoFrame) {

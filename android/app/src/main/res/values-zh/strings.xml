@@ -340,7 +340,8 @@
     <string name="unlock_remember">在这台手机上记住</string>
     <string name="unlock_send">解锁</string>
     <string name="unlock_retry">重试</string>
-    <string name="turn_fitting">适配中</string>
+    <string name="turn_fitting">正在调整屏幕</string>
+    <string name="turn_waiting">还在适配，稍等…</string>
 
     <!-- 游戏按键：控制电脑时叠在画面上的按钮和摇杆 -->
     <string name="game_show">在画面上显示</string>

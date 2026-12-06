@@ -1,10 +1,12 @@
 package app.airhand.android.ui.session
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -111,10 +113,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -309,30 +314,77 @@ fun PhoneSession(
     val imeInsetPx = if (imeVisible) with(density) { (imeBottom + keysBar).toPx() } else 0f
     LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
-    // 横竖切换的过渡（自己的风格，不学参考 app 那种"正在调整屏幕"的白字黑边）：
-    // 方向一变，画面先收一点、压暗到几乎看不见，中间浮出一枚轨道 orb 转两圈，
-    // 新方向的画面到了再展开、亮回来。用 TextureView 渲染，画面本身可以直接做透明度 / 缩放。
+    // 横竖切换的过场：方向一变就把远端画面**彻底糊掉**（再压一层深色玻璃），中央一枚轨道球写着
+    // 切换后的尺寸；等被控端按新方向重建了那块屏、新尺寸下的第一帧真的显示出来、尺寸再稳住，
+    // 玻璃才淡出、画面由模糊转清晰。
+    //
+    // 三条硬规矩（和 iOS `SessionController.playTurn`、桌面端 `.turn-veil` 同一套参数）：
+    // 1. 不按固定时长收场：原来这里是 `delay(420)`，420ms 里被控端那块屏常常还没重建完，收了也只是一闪；
+    // 2. 不拿旧画面凑数：只认 `framesShown` 往上涨，模糊盖着的时候旧画面本来也看不见；
+    // 3. 过场期间拦触摸、结束立刻放行：拦是下面那层透明的盾，收场同一个重组里撤掉，不留悬挂计时器。
     var turning by remember { mutableStateOf(false) }
     var turnSeen by remember { mutableStateOf(false) }
+    var turnSlow by remember { mutableStateOf(false) }
     LaunchedEffect(landscape) {
         if (!turnSeen) {
             turnSeen = true
             return@LaunchedEffect
         }
         turning = true
-        // SessionActivity 在方向一变就开始报新尺寸（viewportChangedSoon 延迟 350ms），
-        // 过渡比它稍长一点，新画面基本落地了再亮回来，中间不闪黑
-        delay(420)
+        turnSlow = false
+        // 自适应分辨率关着时对方不会重建那块屏、尺寸永远不变：那种情况本机重排完就算切换完成
+        val adaptive = settings.adaptiveRes
+        val startSize = session.videoSize.value
+        val startFrames = session.framesShown.get()
+        val until = SystemClock.elapsedRealtime() + TURN_GIVE_UP_MS
+        // 第一条：尺寸真的换了（对方重建了那块屏），并且新尺寸下的第一帧已经显示出来
+        while (SystemClock.elapsedRealtime() < until) {
+            val moved = !adaptive || session.videoSize.value != startSize
+            if (moved && session.framesShown.get() > startFrames) break
+            delay(TURN_POLL_MS)
+        }
+        // 第二条：尺寸再稳一小会儿（对方还在连续重排时接着等，别在半路上就亮回来）
+        var size = session.videoSize.value
+        while (SystemClock.elapsedRealtime() < until) {
+            delay(TURN_SETTLE_MS)
+            val next = session.videoSize.value
+            if (next == size) break
+            size = next
+        }
         turning = false
     }
-    val turnFade by animateFloatAsState(
-        targetValue = if (turning) 0.08f else 1f,
-        animationSpec = tween(if (turning) 90 else 260, easing = LinearEasing),
-        label = "turnFade",
+    // 等超过 1.6 秒还没轮到新画面：文案换成「还在适配」，别让人对着球以为卡死了
+    LaunchedEffect(turning) {
+        if (!turning) return@LaunchedEffect
+        delay(TURN_LINGER_MS)
+        if (turning) turnSlow = true
+    }
+    // 进：26dp 模糊 + 一层深色 + 微缩，0.26s 前段陡的曲线，看着像"一下就糊了"；
+    // 出：先是模糊散开、再亮起来，0.52s 收得更慢，这才叫"渐渐清晰"
+    // API 31 以下没有实时模糊（RenderEffect 是 12 才有的），这时 blur 是空操作，只能靠压得更实
+    val liveBlur = remember { canBlurLive() }
+    val turnBlur by animateDpAsState(
+        targetValue = if (turning && liveBlur) TURN_BLUR else 0.dp,
+        animationSpec = tween(
+            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+        ),
+        label = "turnBlur",
+    )
+    val turnDim by animateFloatAsState(
+        targetValue = if (turning) turnDimTarget(liveBlur) else 0f,
+        animationSpec = tween(
+            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+        ),
+        label = "turnDim",
     )
     val turnScale by animateFloatAsState(
-        targetValue = if (turning) 0.972f else 1f,
-        animationSpec = tween(if (turning) 90 else 260, easing = LinearEasing),
+        targetValue = if (turning) 0.988f else 1f,
+        animationSpec = tween(
+            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+        ),
         label = "turnScale",
     )
 
@@ -344,14 +396,34 @@ fun PhoneSession(
                 .padding(bottom = navBar)
                 // 画面区自己的尺寸（已经扣掉导航键条）报给会话：被控端按它建虚拟屏，首连才和显示区一样宽
                 .onSizeChanged { session.setViewportPx(it.width, it.height) }
+                // 过场期间整块画面做实时模糊（画面是 TextureView，在 View 层里，RenderEffect 够得着）：
+                // 不是压暗到 0.08 那种"半透明的旧画面"，切换没成功之前什么细节都不该让人看见
+                .blur(turnBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                 .graphicsLayer {
-                    alpha = turnFade
                     scaleX = turnScale
                     scaleY = turnScale
                 },
         )
 
-        // 过渡期间铺一层透明的盾：手指还按在原地时不把误触发给对方的画面
+        // 深色玻璃：压在模糊画面上的一层（顶亮底更暗，带一点反光），
+        // 老设备（API < 31 实时模糊不生效）上单靠它也保证旧画面看不清
+        if (turning || turnDim > 0.01f) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(bottom = navBar)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0xFF17171C).copy(alpha = turnDim * 0.86f),
+                            0.42f to Color(0xFF0C0C10).copy(alpha = turnDim),
+                            1f to Color(0xFF07070A).copy(alpha = turnDim * 0.96f),
+                        ),
+                    ),
+            )
+        }
+
+        // 过渡期间铺一层透明的盾：手指还按在原地时不把误触发给对方的画面。
+        // 收场时 `turning` 一变 false 它就连同玻璃一起没了，同一帧放行、不留悬挂计时器
         if (turning) {
             Box(
                 Modifier.matchParentSize().clickable(
@@ -361,14 +433,22 @@ fun PhoneSession(
             )
         }
 
-        // 转屏过渡期间中央那枚 orb：不给它拦触摸，转完自己就没了
+        // 过场中央那枚玻璃球：方向 + 切换后的尺寸 + 一句进度；不拦触摸，收场自己淡掉
         AnimatedVisibility(
             visible = turning,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(220)),
+            enter = fadeIn(tween(TURN_IN_MS, easing = TURN_IN_CURVE)),
+            exit = fadeOut(tween(TURN_OUT_MS, easing = TURN_OUT_CURVE)),
             modifier = Modifier.align(Alignment.Center),
         ) {
-            TurnOrb(landscape = landscape)
+            TurnOrb(
+                icon = if (landscape) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                // 远端还没按新方向报尺寸时先按宽高互换给出预期，报来了就换真值
+                size = video?.let { (w, h) ->
+                    val (a, b) = if ((w >= h) == landscape) w to h else h to w
+                    "$a × $b"
+                },
+                slow = turnSlow,
+            )
         }
 
         val covered = SessionStatus(session, big = false, onExit = onExit)
@@ -1980,45 +2060,79 @@ private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
 }
 
 /**
- * 横竖切换时画面中央的那枚轨道 orb：外圈一段品牌紫的短弧顺时针转，内圈一段青色的短弧逆时针转，
- * 中心是本机要转去的方向的小图标，下面一行「适配中」。
+ * 横竖切换时画面中央的那枚玻璃球：外圈一段品牌紫的短弧顺时针转、内圈一段青色的短弧逆时针转，
+ * 中心是转去的方向图标，中间一行切换后的画面尺寸，最下面一句进度（[slow] 时换成「还在适配」）。
  *
- * 风格上跟 Airhand 自己的 orb 一致：极细的线、小尺寸、深色底上只有一点点光，不铺满屏幕、不出白字。
+ * 风格和 iOS 的 `TurnOrb`、桌面端的 `.turn-orb` 对齐：深色玻璃、极细的弧、不铺满屏幕、不出白字。
+ * [size] 是切换后的画面尺寸（远端还没按新方向报上来时先按宽高互换给出预期），[slow] 为真时进度那句换成「还在适配」。
  */
 @Composable
-private fun TurnOrb(landscape: Boolean) {
+internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean) {
     val spin = rememberInfiniteTransition(label = "turn")
     val outer by spin.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1050, easing = LinearEasing), RepeatMode.Restart),
         label = "outer",
     )
     val inner by spin.animateFloat(
         initialValue = 360f,
         targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(2100, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1450, easing = LinearEasing), RepeatMode.Restart),
         label = "inner",
     )
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .widthIn(min = 148.dp)
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0.10f),
+                    0.38f to Color.White.copy(alpha = 0.04f),
+                    1f to Color.Transparent,
+                ),
+                shape = shape,
+            )
+            .background(Color(0xFF12121A).copy(alpha = 0.58f), shape = shape)
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.05f)),
+                ),
+                shape,
+            )
+            .padding(horizontal = 22.dp, vertical = 18.dp),
+    ) {
         Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
-            ArcRing(outer, Brand.c1, Modifier.size(72.dp), start = 0f, sweep = 100f, width = 2.dp)
-            ArcRing(inner, Brand.c3, Modifier.size(50.dp), start = 150f, sweep = 80f, width = 1.5.dp)
+            ArcRing(outer, Brand.c1, Modifier.size(64.dp), start = 0f, sweep = 92f, width = 2.dp)
+            ArcRing(inner, Brand.c3, Modifier.size(44.dp), start = 150f, sweep = 74f, width = 1.5.dp)
             Icon(
-                if (landscape) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                icon,
                 contentDescription = null,
                 tint = Home.text,
                 modifier = Modifier.size(20.dp),
             )
         }
+        if (size != null) {
+            Text(
+                size,
+                color = Home.text,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp,
+            )
+        }
         Text(
-            stringResource(R.string.turn_fitting),
+            stringResource(if (slow) R.string.turn_waiting else R.string.turn_fitting),
             color = Home.text2,
             style = MaterialTheme.typography.labelSmall,
             letterSpacing = 1.sp,
         )
     }
 }
+
 
 /** 一段圆弧，整个画布按 [angle] 转（[start] / [sweep] 决定弧本身在圆上占哪一段） */
 @Composable

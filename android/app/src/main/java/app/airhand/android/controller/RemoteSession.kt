@@ -48,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -112,6 +113,11 @@ class RemoteSession(
     /** 被控端的提示，按类别（capture / audio / permissions / other）各保留一条 */
     val notices = MutableStateFlow<Map<String, Notice>>(emptyMap())
     val videoSize = MutableStateFlow<Pair<Int, Int>?>(null)
+    /**
+     * 累计显示到屏幕上的帧数。转屏过场靠它判断「新尺寸下的第一帧真的到了」——
+     * 只认这个数往上涨，不拿旧画面凑数（iOS 的 `decoder.framesShown`、桌面端的 firstFrame 同理）。
+     */
+    val framesShown = AtomicLong(0)
     val cursor = MutableStateFlow(CursorState())
     val audioOn = MutableStateFlow(app.settings.value.audio)
     val avSyncOn = MutableStateFlow(app.settings.value.avSync)
@@ -207,6 +213,7 @@ class RemoteSession(
         requestKeyframe = { command { Commands.keyframe(it) } },
         onTooLarge = { c, w, h -> onTooLarge(c, w, h) },
         onStats = { decoderStats.value = it },
+        onFrame = { framesShown.incrementAndGet() },
     )
 
     /** 收到过本机解码器放不下的画面：按画面尺寸算出的短边上限（只对那种格式有效；对方换了屏幕 / 转了屏就作废） */

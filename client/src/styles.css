@@ -2337,39 +2337,104 @@ kbd {
   pointer-events: none;
   z-index: 2;
 }
-/* 换远端分辨率时的转场：画面先压暗微缩一下（和 iOS 的 playTurn、Android 的 turnFade/turnScale 同一套曲线） */
+/* 转屏 / 换分辨率过场：和 iOS 的 `SessionController.playTurn`、Android 的 `TurnTransition.kt`
+ * 是同一套参数（三端改一处对一处，别在这里单独调）：
+ *   进 260ms cubic-bezier(0.22, 0.61, 0.36, 1) / 出 520ms cubic-bezier(0.16, 1, 0.30, 1)
+ *   模糊 26px、微缩 0.988、深色玻璃压到 0.55（radial 渐变，中间透一点、四周更沉）
+ * 收场不看时长：等被控端把新尺寸的第一帧画上屏、尺寸再稳 250ms 才开始散（见 session.ts 的 onPainted）。
+ * 散的时候先化开模糊、再亮起来，两段都用出曲线，这样才叫"渐渐清晰"而不是"啪一下回来"。 */
+:root {
+  --turn-in: 260ms;
+  --turn-out: 520ms;
+  --turn-in-curve: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --turn-out-curve: cubic-bezier(0.16, 1, 0.3, 1);
+  --turn-blur: 26px;
+}
+.stage .canvas-host {
+  /* 平时不挂 filter / transform：挂上就会多一层合成层，1:1 显示的画面可能被插值糊掉一点点 */
+  filter: none;
+  transform: none;
+  transition:
+    filter var(--turn-out) var(--turn-out-curve),
+    transform var(--turn-out) var(--turn-out-curve);
+}
+/* 切换一开始就把远端画面整个糊掉：不是压暗到 0.08 那种"还能看见轮廓"的旧画面，
+   切换没成功之前一个像素的细节都不该让人看见 */
 .stage.turning .canvas-host {
-  animation: turn-fade 420ms ease-out;
+  filter: blur(var(--turn-blur)) saturate(0.92);
+  transform: scale(0.988);
+  transition:
+    filter var(--turn-in) var(--turn-in-curve),
+    transform var(--turn-in) var(--turn-in-curve);
 }
-@keyframes turn-fade {
-  0% { opacity: 1; transform: scale(1); }
-  12% { opacity: 0.08; transform: scale(0.972); }
-  100% { opacity: 1; transform: scale(1); }
+/* 过场层：一层克制的深色玻璃 + 正中那颗球。常驻挂载，进出都有过渡，收场时不会突然消失 */
+.turn-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
 }
-/* 正中那颗轨道球：外圈品牌紫顺时针、内圈青色逆时针，中心是目标方向的图标，下面「适配中」。
-   弧度都是只画一小段、圆头，转起来像轨道而不是进度圈（不代表进度，和两端手机版一样） */
+.turn-layer.on {
+  /* 过场期间把鼠标、触摸全拦下（收场那一刻同一帧放行，见 SessionView 的 className） */
+  pointer-events: auto;
+}
+.turn-veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: radial-gradient(
+    120% 80% at 50% 32%,
+    rgba(24, 24, 30, 0.52) 0%,
+    rgba(13, 13, 17, 0.74) 58%,
+    rgba(7, 7, 10, 0.86) 100%
+  );
+  transition: opacity var(--turn-out) var(--turn-out-curve);
+}
+.turn-layer.on .turn-veil {
+  opacity: 1;
+  transition: opacity var(--turn-in) var(--turn-in-curve);
+}
+/* 正中那颗玻璃球：外圈品牌紫顺时针、内圈青色逆时针，中心是目标方向的图标，
+   下面一行切换后的尺寸，最底下一句进度。弧都是极细的一段、圆头，转起来像轨道而不是进度圈
+   （不代表进度，和两端手机版一样） */
 .turn-orb {
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 3;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 16px 22px 14px;
-  border-radius: 20px;
-  background: var(--pop);
-  border: 1px solid var(--edge-2);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
-  pointer-events: none;
-  animation: turn-orb-in 180ms ease-out;
+  min-width: 148px;
+  padding: 18px 22px 16px;
+  border-radius: 22px;
+  color: var(--text);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.035) 38%, rgba(255, 255, 255, 0) 100%),
+    rgba(18, 18, 26, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.985);
+  transition:
+    opacity var(--turn-out) var(--turn-out-curve),
+    transform var(--turn-out) var(--turn-out-curve);
+}
+.turn-layer.on .turn-orb {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition:
+    opacity var(--turn-in) var(--turn-in-curve),
+    transform var(--turn-in) var(--turn-in-curve);
 }
 .turn-rings {
   position: relative;
-  width: 62px;
-  height: 62px;
+  width: 72px;
+  height: 72px;
   display: grid;
   place-items: center;
   color: var(--text);
@@ -2377,28 +2442,37 @@ kbd {
 .turn-ring {
   position: absolute;
   border-radius: 50%;
-  border: 3px solid transparent;
 }
+/* 一段 92° / 74° 的细弧：用 conic-gradient 挖出扇区，再用径向遮罩只留最外 2px */
 .turn-ring.outer {
   inset: 0;
-  border-top-color: #7b5cff;
+  background: conic-gradient(from 0deg, #7b5cff 0deg 92deg, rgba(123, 92, 255, 0) 92deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
   animation: turn-spin 1.05s linear infinite;
 }
 .turn-ring.inner {
-  inset: 10px;
-  border-bottom-color: #12d3ee;
+  inset: 14px;
+  background: conic-gradient(from 150deg, #12d3ee 0deg 74deg, rgba(18, 211, 238, 0) 74deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px));
   animation: turn-spin 1.45s linear infinite reverse;
+}
+.turn-size {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 .turn-label {
   font-size: 12px;
-  color: var(--sub, #a2a19c);
+  font-weight: 500;
+  letter-spacing: 1px;
+  color: var(--text-2);
 }
 @keyframes turn-spin {
   to { transform: rotate(360deg); }
-}
-@keyframes turn-orb-in {
-  from { opacity: 0; transform: translate(-50%, -50%) scale(0.92); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 .drop-hint {
   position: absolute;

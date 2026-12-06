@@ -56,6 +56,8 @@ class VideoDecoder(
     private val onError: (String) -> Unit = {},
     private val onTooLarge: (Codec, Int, Int) -> Unit = { _, _, _ -> },
     private val onStats: (DecoderStats?) -> Unit = {},
+    /** 每把一帧交给屏幕调一次（解码线程）。转屏过场靠它判断「新尺寸下的第一帧来了」 */
+    private val onFrame: () -> Unit = {},
 ) {
     private val thread = HandlerThread("airhand-decode").apply { start() }
     private val handler = Handler(thread.looper)
@@ -316,6 +318,9 @@ class VideoDecoder(
                 val render = info.size > 0 || (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0
                 if (render && sync.enabled) codec.releaseOutputBuffer(index, sync.renderTimeNs(info.presentationTimeUs, now))
                 else codec.releaseOutputBuffer(index, render)
+                // 真交给屏幕的一帧：转屏过场靠这个数判断「新尺寸下的第一帧到了没有」（见 RemoteSession.framesShown），
+                // 旧画面凑数在这里是过不去的
+                if (render) onFrame()
                 feed()
             } catch (e: Exception) {
                 Log.w(TAG, "releaseOutputBuffer: $e")

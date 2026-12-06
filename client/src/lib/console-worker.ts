@@ -59,8 +59,10 @@ export type FromWorker =
   | { t: "text"; text: string }
   /** 光标包（见 media.ts） */
   | { t: "cursor"; id: number; pkt: Uint8Array }
-  /** 第 stream 路画面的大小变了 */
+  /** 第 stream 路画面的大小变了（解码器报的尺寸，还没画上屏） */
   | { t: "size"; id: number; stream: number; w: number; h: number }
+  /** 第 stream 路新尺寸的第一帧已经画到 canvas 上了（转屏 / 换分辨率时靠它决定什么时候把模糊撤掉） */
+  | { t: "paint"; id: number; stream: number; w: number; h: number }
   | { t: "undecodable"; id: number; codec: Codec }
   | { t: "recovered"; id: number }
   /** 约每秒一次：平均解码耗时（最慢的一路）、音画同步 */
@@ -142,6 +144,7 @@ class View {
       unsupported: (codec) => post({ t: "undecodable", id, codec }),
       recovered: () => post({ t: "recovered", id }),
       resized: (w, h) => post({ t: "size", id, stream, w, h }),
+      painted: (w, h) => post({ t: "paint", id, stream, w, h }),
     });
     this.screens.set(stream, { video, keyAt: -Infinity, seen: false });
   }

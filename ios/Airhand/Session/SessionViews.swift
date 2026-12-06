@@ -113,6 +113,7 @@ struct SessionBanner: View {
             if let t = app.toast {
                 HStack(spacing: 10) {
                     Text(t.text).font(.footnote.weight(.medium)).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let a = t.action {
                         Button(a) {
                             app.toastAction?()
@@ -135,6 +136,7 @@ struct SessionBanner: View {
                     Image(systemName: u.warn ? "exclamationmark.triangle.fill" : "lock.fill")
                         .foregroundStyle(u.warn ? Theme.warn : Theme.sub)
                     Text(u.text).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let a = u.action, let run = u.run {
                         Button(a) { run() }
                             .font(.footnote.weight(.semibold))
@@ -159,6 +161,7 @@ struct SessionBanner: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: color == Theme.warn ? "exclamationmark.triangle.fill" : "eye").foregroundStyle(color)
                         Text(text).font(.footnote).foregroundStyle(.white).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Image(systemName: "xmark").font(.caption2).foregroundStyle(Theme.faint)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -167,7 +170,11 @@ struct SessionBanner: View {
                 .buttonStyle(.plain)
             }
         }
+        // 宽度分两层：外层吃满父视图给的宽度（手机竖屏就是屏幕宽扣左右余量），内层再封顶 560。
+        // 以前只有 560 这一道 —— 窄屏时内容的理想宽度比父视图大，SwiftUI 照样按理想宽度画，
+        // 那条「解锁失败：…」就横着捅出了屏幕。有了外层这道，文本才真的按窄屏换行
         .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
         .animation(.spring(duration: 0.3), value: app.toast)
         .preferredColorScheme(.dark)
     }
@@ -309,25 +316,37 @@ final class TurnState: ObservableObject {
     @Published var visible = false
     /// 转到哪个方向：球中心那颗图标按它换（横屏 / 竖屏）
     @Published var landscape = false
+    /// 切换后画面的尺寸（像素）：过场中间直接显示，等它真的换好、稳住了过场才收
+    @Published var size: CGSize?
+    /// 等得太久（对方迟迟没把新画面送过来）：文案换个说法，别让人以为卡死
+    @Published var lingering = false
 }
 
-/// 转屏过场：画面压暗、略微缩小，正中一颗轨道球，下面是「适配中」。
+/// 转屏过场：远端画面被一层深色玻璃彻底糊掉（玻璃在 UIKit 那边，见 `SessionController.turnVeil`），
+/// 正中一颗轨道球，下面是「正在调整屏幕」和切换后的尺寸。
 ///
-/// 和 Android 端的 `TurnOrb` 是同一套观感——Android 那边整个转屏期间中央就是这个球
-/// （见 `android/.../PhoneSession.kt`），iOS 上转屏由系统做动画，这里只补上同一颗球和同一段时间。
+/// 和 Android 端的 `TurnOrb`、桌面端的 `.turn-orb` 是同一套观感（三端同一组时长与曲线）。
+/// 什么时候收不再按固定时长，而是等被控端按新方向把画面重建出来、新尺寸的第一帧显示出来、
+/// 尺寸再稳住之后才收（见 `SessionController.turnTick`）。
 struct TurnOverlay: View {
     @ObservedObject var state: TurnState
 
     var body: some View {
         ZStack {
-            Color.black.opacity(state.visible ? 0.26 : 0).ignoresSafeArea()
             if state.visible {
-                TurnOrb(landscape: state.landscape)
-                    .transition(.opacity)
+                // 这层只负责压一点重量和吃掉触摸：模糊本身由 UIKit 的玻璃做，图层顺序上玻璃在画面正上方、
+                // 这层在玻璃之上，所以手指落在这里就再也到不了画布。
+                // 拦不拦由 `SessionController` 切 `turnHost.view.isUserInteractionEnabled`：过场一结束立刻放行。
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.16), value: state.visible)
-        .allowsHitTesting(false)
+        // 进：0.26 秒前段陡的曲线（和玻璃淡入同一组参数）；出：稍慢一点，跟着玻璃一起淡
+        .animation(.easeOut(duration: state.visible ? 0.26 : 0.34), value: state.visible)
     }
 }
 
@@ -335,8 +354,15 @@ struct TurnOverlay: View {
 /// 弧度带圆头、只画一小段，转起来像轨道而不是进度圈——和 Android 那颗一样，不代表进度。
 struct TurnOrb: View {
     let landscape: Bool
+    var size: CGSize? = nil
+    var lingering = false
     @State private var outer = false
     @State private var inner = false
+
+    private var sizeText: String? {
+        guard let s = size, s.width >= 2, s.height >= 2 else { return nil }
+        return "\(Int(s.width.rounded())) × \(Int(s.height.rounded()))"
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -357,20 +383,42 @@ struct TurnOrb: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.text)
             }
-            Text(L.t("turn_fitting"))
-                .font(.footnote)
+            // 切换后的画面尺寸：让人看着数字从 800 × 1542 变成 1108 × 600，知道「正在换」而不是「卡住了」
+            if let sizeText {
+                Text(sizeText)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.text)
+                    .contentTransition(.numericText())
+            }
+            Text(L.t(lingering ? "turn_waiting" : "turn_fitting"))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.sub)
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 18)
+        .padding(.horizontal, 26)
+        .padding(.vertical, 20)
+        // 深色玻璃：material 打底（自带模糊与通透），再压一层薄薄的卡片色，最后一道由亮到暗的描边，
+        // 不用纯色块——纯色块就是「廉价感」的来源
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Theme.cardHi.opacity(0.92))
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Theme.cardHi.opacity(0.55))
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Theme.stroke, lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
         )
+        .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
         .onAppear { outer = true; inner = true }
         .preferredColorScheme(.dark)
     }

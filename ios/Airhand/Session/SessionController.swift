@@ -171,6 +171,40 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var turnHost: UIHostingController<TurnOverlay>!
     private let turnUI = TurnState()
     private var turnWork: DispatchWorkItem?
+    /// 转屏过场的计时器：0.12 秒一探「新尺寸的画面来了没有」（见 `turnTick`）
+    private var turnTicker: Timer?
+    private var turnStartedAt: CFTimeInterval = 0
+    /// 过场开始那一刻的画面尺寸：被控端报来新尺寸之前，一律不算「切换成功」
+    private var turnStartSize: CGSize?
+    /// 过场开始时已经显示过多少帧：之后帧数涨了才说明「新画面来了」，不是拿旧画面凑数
+    private var turnFramesAtSize = 0
+    /// 画面尺寸最后一次变动的时刻（被控端按新方向重建那块屏的时刻），以及上次看到的尺寸
+    private var videoSizeChangedAt: CFTimeInterval = 0
+    private var lastSeenVideoSize: CGSize?
+    private var turnBaseVideoAlpha: CGFloat = 1
+    private var turnBaseGameAlpha: CGFloat = 1
+    /// 过场那层玻璃：盖在远端画面上的一块高斯模糊 + 深色着色。
+    /// 切换一开始就淡进来（画面被彻底模糊掉，旧画面不会被当成新画面看），新画面第一帧到了才淡出去（由模糊转清晰）。
+    /// 见 `playTurn` / `finishTurn`
+    private let turnVeil = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    /// 过场那两段动画（玻璃淡入 / 淡出）：又来一次转屏时先停掉旧的，免得两段alpha互相打架
+    private var turnAnimator: UIViewPropertyAnimator?
+    /// 过场曲线的统一参数（Android、桌面端用同一组数值，见 `PhoneSession.kt` 的 turnVeil 与 `styles.css` 的 `.turn-veil`）
+    private enum TurnMotion {
+        /// 进：模糊淡入。稍短一点，切换一开始画面就已经糊掉了
+        static let inDuration: TimeInterval = 0.26
+        /// 出：模糊淡出。比进慢，收尾才「渐渐」变清楚
+        static let outDuration: TimeInterval = 0.52
+        /// 进出的曲线：进用 easeOutCubic，出用 easeOutQuint（尾巴更长、观感更贵）
+        static let inCurve = (CGPoint(x: 0.22, y: 0.61), CGPoint(x: 0.36, y: 1))
+        static let outCurve = (CGPoint(x: 0.16, y: 1), CGPoint(x: 0.30, y: 1))
+        /// 画面在过场里缩这么一点：模糊 + 微缩，比单纯压暗高级
+        static let scale: CGFloat = 0.988
+        /// 等得太久（对方迟迟没把新画面送来）换成「还在适配」文案的时刻
+        static let lingerAfter: TimeInterval = 1.6
+        /// 兜底：对方一直不换（自适应分辨率关着、机器卡住）时也不能一直盖着
+        static let giveUpAfter: TimeInterval = 8
+    }
     /// 上一次布局时的方向（宽 > 高 即横屏）：真翻过来才播过场，键盘收起 / 弹出这种只改尺寸的不算
     private var lastLandscape: Bool?
     private var accessory: UIHostingController<KeyBar>!
@@ -249,6 +283,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         cursorLayer.magnificationFilter = .nearest
         view.layer.addSublayer(cursorLayer)
 
+        // 过场那层玻璃摆在画面正上方、游戏按键和 UI 的下面：只糊远端画面，不糊按键也不糊菜单
+        turnVeil.isUserInteractionEnabled = false
+        turnVeil.alpha = 0
+        // 一层克制的深色：material 本身已经压暗，这点再加一点"玻璃后面是黑的"的重量
+        turnVeil.contentView.backgroundColor = UIColor(white: 0.02, alpha: 0.45)
+        view.addSubview(turnVeil)
+
         // 设置页的「按键布局」要的是一个「请在远程画面上弹游戏按键页」的入口：会话一建好就挂上，
         // 不等打开过悬浮球菜单（否则第一次没点过菜单时设置页那一行点了没反应）
         app.openGameKeys = { [weak self] in self?.orbThen { self?.openGame() } }
@@ -287,7 +328,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
         bannerHost.view.backgroundColor = .clear
-        bannerHost.sizingOptions = [.intrinsicContentSize]
+        // 尺寸完全由下面 layoutSubviews 里算：不再让 hosting 报 intrinsicContentSize 来插一手
+        bannerHost.sizingOptions = []
+        // 兜底硬保护：万一某条提示的内容还是比框宽，宁可裁掉也不许画出屏幕
+        bannerHost.view.clipsToBounds = true
+        // 提示条自己就是「安全区里的一块」：不再让 SwiftUI 在里面再垫一层安全区，
+        // 否则那层 inset 会把内容顶下来、压出 frame 之外（点不到就是这个原因之一）
+        bannerHost.safeAreaRegions = []
         addChild(bannerHost)
         view.addSubview(bannerHost.view)
         bannerHost.didMove(toParent: self)
@@ -418,6 +465,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         waitTimer = nil
         viewportWork?.cancel()
         viewportWork = nil
+        // 过场没走完就离开会话：计时器和兜底一起撤掉，别让已经不在屏上的视图还去改画面
+        turnWork?.cancel()
+        turnWork = nil
+        turnTicker?.invalidate()
+        turnTicker = nil
+        turnAnimator?.stopAnimation(true)
+        turnAnimator = nil
         session.decoder.setLayer(nil)
     }
 
@@ -431,6 +485,17 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func sessionChanged() {
         _ = session.phase
         _ = session.videoSize
+        // 被控端换方向 / 换分辨率时，视频尺寸会跳一下：记下这一刻。
+        // 转屏过场靠它判断「新的画面尺寸到了没有、稳住了没有」（见 `turnTick`）
+        if session.videoSize != lastSeenVideoSize {
+            lastSeenVideoSize = session.videoSize
+            videoSizeChangedAt = CACurrentMediaTime()
+            if turnUI.visible {
+                // 过场中间数字直接改：800 x 1542 → 1108 x 600，看得见它在换
+                turnUI.size = session.videoSize
+                turnFramesAtSize = session.decoder.framesShown
+            }
+        }
         _ = session.mouseLock
         _ = session.hello
         updateMode()
@@ -476,6 +541,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         overlayHost.view.frame = b
         turnHost.view.frame = b
+        // 过场那层玻璃永远铺满：转屏过程中它自己跟着 frame 走，转完还是糊的
+        turnVeil.frame = b
         game.frame = availableRect()
         game.setNeedsLayout()
         // 球的可用区：左右按手机物理屏幕边缘算（只留 3pt），上下仍避开状态栏与底部手势条
@@ -487,9 +554,18 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             orb.view.frame = b
             syncOrbAnchor()
         }
-        let bannerSize = bannerHost.view.intrinsicContentSize
-        let w = min(b.width - 32, max(bannerSize.width, 10))
-        bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: view.safeAreaInsets.top + 8, width: w, height: max(bannerSize.height, 0))
+        // 提示条：位置跟着安全区，尺寸按「限宽之后」量。
+        // 以前高度取 intrinsicContentSize —— 那是内容**不限宽**时的高度。被手机宽度压窄之后文本要换行、
+        // 行数变多、真实高度比它高，下面那截落在 hosting view 的 frame 外面，UIKit 不往 frame 外传触摸：
+        // 竖屏解锁提示条上的「解锁」按钮和关闭叉就这么点不动了（横屏更宽、不用换行，所以只有竖屏犯）。
+        // 宽度按屏幕宽扣掉左右安全区算，再长也出不了屏幕。
+        let insets = view.safeAreaInsets
+        let side = max(16, max(insets.left, insets.right) + 8)
+        let maxW = max(min(b.width - side * 2, 560), 10)
+        let bannerFit = bannerHost.sizeThatFits(in: CGSize(width: maxW, height: .greatestFiniteMagnitude))
+        let w = min(maxW, max(bannerFit.width, 10))
+        let h = max(bannerFit.height, 1)
+        bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: insets.top + 8, width: w, height: h)
         layoutVideo()
         // 方向真的翻过来了（不是键盘、不只是尺寸变了）才播一遍过场
         turnIfNeeded(b.width > b.height)
@@ -537,13 +613,39 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         return r
     }
 
-    /// 画面整个按比例放进可用区域（适应屏幕）
+    /// 画面按比例放进可用区域（适应屏幕）
+    ///
+    /// 等比放进来之后如果和可用区只差一丝（被控端那块屏的宽高比和这里能摆的画面不完全一样：它按偶数取整、
+    /// 按自己那档分辨率收过、或者用户关着自适应分辨率），左右 / 上下就会各留一条黑边。差得不多时直接铺满：
+    /// 那点拉伸看不出来，黑边立刻消失。差得大（画面本来就不是这个方向的比例）仍然等比居中，不硬拉。
     private func fittedRect() -> CGRect {
         let avail = availableRect()
         guard let vs = session.videoSize, vs.width > 0, vs.height > 0 else { return avail }
-        let s = min(avail.width / vs.width, avail.height / vs.height)
-        let size = CGSize(width: vs.width * s, height: vs.height * s)
-        return CGRect(x: avail.midX - size.width / 2, y: avail.midY - size.height / 2, width: size.width, height: size.height)
+        let byWidth = avail.width / vs.width
+        let byHeight = avail.height / vs.height
+        var s = min(byWidth, byHeight)
+        var centerY = avail.midY
+        let insets = view.safeAreaInsets
+        if byHeight < byWidth {
+            // 画面比「能摆的那块」更瘦：按高度对齐必然在左右各留一条黑边（竖屏最典型 ——
+            // 可用区高是按横屏安全区反推出来的，比画面矮，于是宽度只用了九成）。
+            // 屏幕纵向还有余量就直接按宽度对齐：左右贴边、黑边消失，画面一点不裁，
+            // 只是把上下本来空着的那点留白重新匀一下
+            let need = vs.height * byWidth
+            let room = max(view.bounds.height - insets.top - keyboardHeight - 8, avail.height)
+            if need <= room {
+                s = byWidth
+                // 铺开之后比可用区高，居中要按屏幕算，再夹回安全区里
+                let half = need / 2
+                let top = insets.top + min(8, max((room - need) / 2, 0))
+                centerY = min(max(avail.midY, top + half), view.bounds.height - half - min(insets.bottom, 8))
+            }
+        }
+        var size = CGSize(width: vs.width * s, height: vs.height * s)
+        // 差一丝（被控端那块屏取过偶数、按自己那档分辨率收过）时直接铺满：那点拉伸看不出来
+        if size.width <= avail.width, avail.width - size.width <= 24 { size.width = avail.width }
+        if size.height <= avail.height, avail.height - size.height <= 24 { size.height = avail.height }
+        return CGRect(x: avail.midX - size.width / 2, y: centerY - size.height / 2, width: size.width, height: size.height)
     }
 
     /// 画面现在显示在哪里（放大、移动之后）
@@ -559,13 +661,24 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let fit = fittedRect()
         let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
         func clamp(_ o: CGFloat, _ content: CGFloat, _ space: CGFloat, _ fitMid: CGFloat, _ availMin: CGFloat) -> CGFloat {
-            if content <= space { return (availMin + space / 2) - fitMid }
+            if content <= space {
+                // 能整块放下：只要求别移出这块区域，不强行居中 —— 摆放位置已经由 fittedRect 算好
+                // （竖屏铺满宽度时画面比 avail 高，居中会把画面往下压到 Home 指示条上）
+                let top = availMin - (fitMid - content / 2)
+                let bottom = availMin + space - (fitMid + content / 2)
+                return min(max(o, top), bottom)
+            }
             let minO = availMin + space - (fitMid + content / 2)
             let maxO = availMin - (fitMid - content / 2)
             return min(max(o, minO), maxO)
         }
         offset.x = clamp(offset.x, size.width, avail.width, fit.midX, avail.minX)
-        offset.y = clamp(offset.y, size.height, avail.height, fit.midY, avail.minY)
+        // 纵向：铺满宽度时画面会比「可摆区」高一点（见 fittedRect），能平移的范围要按屏幕算，
+        // 否则 zoom 为 1 时也会被夹回 avail，白留一条边
+        let insets = view.safeAreaInsets
+        let tallMin = insets.top
+        let tallSpace = max(view.bounds.height - insets.top - min(insets.bottom, 8) - keyboardHeight, avail.height)
+        offset.y = clamp(offset.y, size.height, tallSpace, fit.midY, tallMin)
     }
 
     private func layoutVideo() {
@@ -587,42 +700,107 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         playTurn(landscape)
     }
 
-    /// 横竖屏切换的过场：画面压暗到 0.08、缩到 0.972 再回来，中央那颗轨道球亮 0.42 秒。
+    /// 横竖屏切换的过场：切换一开始就把远端画面**彻底模糊掉**（一层深色玻璃盖上去），中央一颗轨道球
+    /// 写着切换后的尺寸，等新方向的第一帧画面真的显示出来、尺寸也稳定了，玻璃才淡出、画面由模糊转清晰。
     ///
-    /// 时长和曲线照 Android 端来（`PhoneSession.kt` 的 turnFade / turnScale：1→0.08 90ms、再回 1 260ms，
-    /// 过场 420ms、期间铺一层挡住误触），两个平台转屏看到的是同一套东西。
-    /// 画面本来就没来（没连上 / 断线）时不播，省得多一层闪。
+    /// 三条硬规矩（三端一致，Android 见 `PhoneSession.kt` 的 turnVeil，桌面端见 `styles.css` 的 `.turn-veil`）：
+    /// 1. **不按固定时长收场**：收场条件是「被控端按新尺寸重建了画面 + 新尺寸下的第一帧已经显示 + 尺寸不再变」，
+    ///    没有 delay(420) 这类拍脑袋的时长；
+    /// 2. **不拿旧画面凑数**：模糊一盖上去旧画面就看不见了，清晰化只发生在新帧显示之后；
+    /// 3. **过场期间拦触摸、结束立刻放行**：拦是 `turnHost.view.isUserInteractionEnabled`，放行就在收场的同一帧。
+    /// 对方迟迟不动时 1.6 秒换「还在适配」文案、8 秒兜底收场，不会挂着一个不动的计时器。
     private func playTurn(_ landscape: Bool) {
         turnWork?.cancel()
+        turnTicker?.invalidate()
+        turnAnimator?.stopAnimation(true)
         turnUI.landscape = landscape
-        turnUI.visible = true
-        turnHost.view.isUserInteractionEnabled = true
-        let videoAlpha = video.alpha
-        let gameAlpha = game.alpha
-        UIView.animate(withDuration: 0.09, delay: 0, options: [.curveEaseInOut]) {
-            self.video.alpha = videoAlpha * 0.08
-            self.game.alpha = gameAlpha * 0.08
-            self.video.transform = CGAffineTransform(scaleX: 0.972, y: 0.972)
-            self.game.transform = CGAffineTransform(scaleX: 0.972, y: 0.972)
-        } completion: { _ in
-            UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut]) {
-                self.video.alpha = videoAlpha
-                self.game.alpha = gameAlpha
-                self.video.transform = .identity
-                self.game.transform = .identity
-            }
+        // 球上的数字先按「转过去之后该是多大」显示（宽高互换），等被控端真报来新尺寸再换成真值
+        if let s = session.videoSize, (s.width > s.height) != landscape {
+            turnUI.size = CGSize(width: s.height, height: s.width)
+        } else {
+            turnUI.size = session.videoSize
         }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.turnUI.visible = false
-            self.turnHost.view.isUserInteractionEnabled = false
-            self.video.alpha = videoAlpha
-            self.game.alpha = gameAlpha
+        turnUI.lingering = false
+        turnUI.visible = true
+        // 先拦触摸：从这一刻起手指落下的是旧画面坐标，放过去就是点错地方
+        turnHost.view.isUserInteractionEnabled = true
+        turnBaseVideoAlpha = video.alpha
+        turnBaseGameAlpha = game.alpha
+        // 玻璃淡进来（模糊由浅到满）+ 画面微缩：0.26 秒，前段陡的 easeOutCubic，看着像"一下就糊了"
+        let animator = UIViewPropertyAnimator(
+            duration: TurnMotion.inDuration,
+            controlPoint1: TurnMotion.inCurve.0,
+            controlPoint2: TurnMotion.inCurve.1
+        ) {
+            self.turnVeil.alpha = 1
+            self.video.transform = CGAffineTransform(scaleX: TurnMotion.scale, y: TurnMotion.scale)
+            self.game.transform = CGAffineTransform(scaleX: TurnMotion.scale, y: TurnMotion.scale)
+        }
+        turnAnimator = animator
+        animator.startAnimation()
+        // 起点：这一刻的尺寸 / 帧数。之后尺寸一变就重记，靠这两笔判断「新的画面到了没有」
+        turnStartedAt = CACurrentMediaTime()
+        turnStartSize = session.videoSize
+        turnFramesAtSize = session.decoder.framesShown
+        if videoSizeChangedAt < turnStartedAt { videoSizeChangedAt = turnStartedAt }
+        // 0.12 秒一探：尺寸变了没有、新尺寸下的帧来了没有。用 Timer 而不是等系统回调，
+        // 因为「帧数涨了」这种事不发通知，等不到。收场就把这个 Timer 掐掉，不留悬挂计时器
+        let ticker = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in self?.turnTick() }
+        RunLoop.main.add(ticker, forMode: .common)
+        turnTicker = ticker
+        // 兜底：对方一直不重建（自适应分辨率关着、机器卡住、或者本来就不换方向）时不能一直盖着
+        let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
+        turnWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + TurnMotion.giveUpAfter, execute: work)
+    }
+
+    /// 过场该不该收了：新尺寸的画面来了、第一帧显示了、尺寸也稳住了才算「切换成功」
+    private func turnTick() {
+        if !turnUI.visible {
+            turnTicker?.invalidate()
+            turnTicker = nil
+            return
+        }
+        let now = CACurrentMediaTime()
+        let elapsed = now - turnStartedAt
+        // 自适应分辨率关着的时候对方本来就不会重建那块屏，尺寸永远不变：这时本机重排完就算切换完成
+        let sizeMoved = !app.settings.adaptiveRes || session.videoSize != turnStartSize
+        // 新尺寸下的第一帧已经画出来了（帧数比过场开始时多），不是拿旧画面充数
+        let frames = session.decoder.framesShown > turnFramesAtSize
+        // 尺寸稳定：最后一次尺寸变动之后又过了 0.25 秒没有新的变动（连续改尺寸时继续等）
+        let settled = now - videoSizeChangedAt >= 0.25
+        // 等太久：文案换成「还在适配」，别让人对着球以为卡死
+        if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
+        // 前一条不是固定时长收场：模糊还没铺满（进动画没走完）时不许开始清晰化，否则会出现"糊一下又清楚"
+        if elapsed >= TurnMotion.inDuration, sizeMoved, frames, settled { finishTurn() }
+    }
+
+    private func finishTurn() {
+        turnWork?.cancel()
+        turnWork = nil
+        turnTicker?.invalidate()
+        turnTicker = nil
+        guard turnUI.visible else { return }
+        turnUI.visible = false
+        turnUI.lingering = false
+        // 放行就在这一帧：过场结束立刻能点
+        turnHost.view.isUserInteractionEnabled = false
+        // 由模糊转清晰：玻璃 0.52 秒淡出（easeOutQuint，尾巴长），画面从 0.988 缩回原大小
+        turnAnimator?.stopAnimation(true)
+        let animator = UIViewPropertyAnimator(
+            duration: TurnMotion.outDuration,
+            controlPoint1: TurnMotion.outCurve.0,
+            controlPoint2: TurnMotion.outCurve.1
+        ) {
+            self.turnVeil.alpha = 0
             self.video.transform = .identity
             self.game.transform = .identity
         }
-        turnWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: work)
+        turnAnimator = animator
+        animator.startAnimation()
+        // 正常路径上 alpha / transform 会自己回到原值；万一被别的路径打断（又来一次转屏、视图要消失），这里补齐
+        if video.alpha != turnBaseVideoAlpha { video.alpha = turnBaseVideoAlpha }
+        if game.alpha != turnBaseGameAlpha { game.alpha = turnBaseGameAlpha }
     }
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────

@@ -99,8 +99,21 @@ const MADE_CURSORS = 4;
 const VIEW_LIMIT_DELAY_MS = 400;
 /** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
 const VIEWPORT_STEP = 8;
-/** "正在调整远端分辨率"的提示最多挂多久（被控端换完会提前收，见 endResizeHint） */
-const RESIZE_HINT_TIMEOUT = 4000;
+/**
+ * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
+ * * 等超过 [RESIZE_SLOW_MS] 还没轮到新画面，提示换成"还在适配"，别让人以为卡死了；
+ * * 新尺寸的第一帧真的画上屏（见 `painted`）之后再等 [RESIZE_SETTLE_MS] 尺寸没再变，才开始散开模糊——
+ *   被控端跟着窗口拖动时会连着换好几回，稳住了才算切换完成；
+ * * [RESIZE_GIVE_UP_MS] 是兜底（对方关了自适应分辨率、根本没打算换）：不按固定时长收场，但也不能一直盖着。
+ */
+const RESIZE_SLOW_MS = 1600;
+const RESIZE_SETTLE_MS = 250;
+const RESIZE_GIVE_UP_MS = 8000;
+/**
+ * 自适应分辨率关着时，对方根本不会按本机窗口重建那块屏：没有"新尺寸的画面"可等，
+ * 进场动画走完（和 `--turn-in` 同样的 260ms）就把画面放出来，别糊着空等 8 秒
+ */
+const RESIZE_LOCAL_MS = 260;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -295,11 +308,20 @@ export class RemoteSession {
   /** 最近一次告诉对方的窗口尺寸（见 pushViewport）：尺寸变了才重报，重连时清空 */
   private sentViewport: { w: number; h: number; scale: number } | null = null;
 
-  /** 正在等被控端换分辨率（提示界面用，见 showResizeHint） */
+  /** 正在等被控端按新尺寸重排画面（过场界面用，见 showResizeHint）：这期间画面是糊的 */
   resizing = false;
   /** 这一次换尺寸是往横屏还是竖屏走：过场球中心那张图标按它指方向（和 iOS / Android 的转屏过场一致） */
   resizingLandscape = false;
-  private resizeHintTimer: number | undefined;
+  /** 等太久还没轮到新画面时的第二句文案（和 iOS 的 `turn_waiting`、Android 的 `turn_waiting` 一致） */
+  resizingSlow = false;
+  /** 过场球里那行尺寸：目标尺寸，新尺寸的第一帧画上来之后换成真值 */
+  resizeSize = "";
+  /** 开始切的时候画面是多大（用来认出"还是旧尺寸的帧"） */
+  private resizeFrom: { w: number; h: number } | null = null;
+  private resizeSlowTimer: number | undefined;
+  private resizeSettleTimer: number | undefined;
+  private resizeGiveUpTimer: number | undefined;
+  private resizeLocalTimer: number | undefined;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
   private viewAt = -Infinity;
@@ -360,6 +382,7 @@ export class RemoteSession {
         this.frames[stream] = { w, h };
         this.layout();
       },
+      paint: (_stream, w, h) => this.onPainted(w, h),
       cursor: (pkt) => this.onCursor(pkt),
       undecodable: (codec) => this.onUndecodable(codec),
       recovered: () => {
@@ -737,8 +760,8 @@ export class RemoteSession {
         // 工具栏、画质面板显示的是第 0 路画面的编码器（各路的画质设置一样）
         if ((ev.stream ?? 0) !== 0) return;
         this.encoder = { codec: ev.codec, name: ev.name, hardware: ev.hardware, width: ev.width, height: ev.height };
-        // 新尺寸已经用上了：收掉"正在调整分辨率"的提示
-        this.endResizeHint();
+        // 这里只更新编码器信息：编码器换了新尺寸不等于新画面已经画出来，
+        // 过场的收场只认 Worker 报的"新尺寸第一帧上屏"（见 onPainted），拿旧画面凑数会闪一下旧的
         // 被控端报上来的格式和这里请求的不一样：它那台机器出不了请求的格式（回退到别的了，
         // 见被控端 host/pipeline.rs 的 degrade_codec）。跟着改成实际在用的，
         // 否则每次改画质都会重新请求一遍它出不了的格式、白黑一次
@@ -1658,21 +1681,60 @@ export class RemoteSession {
   }
 
   /**
-   * "正在调整远端分辨率"的提示：手动点按钮、或者自动模式下窗口尺寸变了报了新尺寸时挂上，
-   * 被控端换好（它会在 `encoder` 事件里给出新的画面尺寸）或者 4 秒还没换好就收掉
+   * 转屏 / 换分辨率的过场：手动点按钮、或者自动模式下窗口尺寸变了报了新尺寸时挂上——
+   * 画面立刻整个糊掉（见 SessionView 的 `turning`），中央一枚玻璃球写着切换后的尺寸。
+   *
+   * 收场不按固定时长：只认"新尺寸的第一帧真的画上屏了 + 尺寸稳住"（见 onPainted）；
+   * [RESIZE_GIVE_UP_MS] 只是兜底。挂上之后再报一次尺寸（尺寸没变时 pushViewport 会跳过）也要重新计时。
    */
   private showResizeHint(target: { w: number; h: number }) {
     this.resizing = true;
     this.resizingLandscape = target.w > target.h;
-    clearTimeout(this.resizeHintTimer);
-    this.resizeHintTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_HINT_TIMEOUT);
+    this.resizeSize = `${target.w} × ${target.h}`;
+    this.resizingSlow = false;
+    this.resizeFrom = this.frameSize(0);
+    clearTimeout(this.resizeSlowTimer);
+    clearTimeout(this.resizeSettleTimer);
+    clearTimeout(this.resizeGiveUpTimer);
+    this.resizeSlowTimer = window.setTimeout(() => {
+      if (!this.resizing) return;
+      this.resizingSlow = true;
+      this.emit();
+    }, RESIZE_SLOW_MS);
+    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
+    clearTimeout(this.resizeLocalTimer);
+    if (!store.get().adaptiveRes) {
+      // 自适应分辨率关着：对方不重建那块屏，本机只是把同一幅画面缩放到新窗口里，
+      // 没有"新尺寸的画面"可以等（和 iOS `sizeMoved = !adaptiveRes || …` 一个道理）
+      this.resizeLocalTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_LOCAL_MS);
+    }
+    this.emit();
+  }
+
+  /**
+   * Worker 报了某一路"新尺寸的第一帧已经画到 canvas 上了"。
+   * 这时候模糊还不能立刻散：被控端跟着窗口拖动时会连着换好几回尺寸，等它稳一小会儿才是真的切换完成。
+   * 旧尺寸的帧（尺寸压根没换，比如对方没开自适应分辨率）不算，不拿它凑数。
+   */
+  private onPainted(w: number, h: number) {
+    if (!this.resizing) return;
+    const from = this.resizeFrom;
+    if (from && from.w === w && from.h === h) return;
+    this.resizeSize = `${w} × ${h}`;
+    clearTimeout(this.resizeSettleTimer);
+    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_SETTLE_MS);
     this.emit();
   }
 
   private endResizeHint() {
-    clearTimeout(this.resizeHintTimer);
+    clearTimeout(this.resizeSlowTimer);
+    clearTimeout(this.resizeSettleTimer);
+    clearTimeout(this.resizeGiveUpTimer);
+    clearTimeout(this.resizeLocalTimer);
     if (!this.resizing) return;
     this.resizing = false;
+    this.resizingSlow = false;
+    this.resizeFrom = null;
     this.emit();
   }
 

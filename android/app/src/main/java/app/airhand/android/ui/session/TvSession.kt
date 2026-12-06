@@ -1,8 +1,13 @@
 package app.airhand.android.ui.session
 
+import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -55,10 +60,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
@@ -114,6 +122,61 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
     var toast by remember { mutableStateOf<String?>(null) }
     val root = remember { FocusRequester() }
 
+    // 换对方那块屏的过场：和手机转屏同一套——先把画面糊掉，等新那块屏按新尺寸出的第一帧显示了再清晰
+    var turning by remember { mutableStateOf(false) }
+    var turnSlow by remember { mutableStateOf(false) }
+    var turnSeq by remember { mutableStateOf(0) }
+    var turnStartSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var turnStartFrames by remember { mutableStateOf(0L) }
+    // API 31 以下没有实时模糊（RenderEffect 是 12 才有的），这时 blur 是空操作，只能靠压得更实
+    val liveBlur = remember { canBlurLive() }
+    val turnBlur by animateDpAsState(
+        targetValue = if (turning && liveBlur) TURN_BLUR else 0.dp,
+        animationSpec = tween(
+            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+        ),
+        label = "turnBlur",
+    )
+    val turnDim by animateFloatAsState(
+        targetValue = if (turning) turnDimTarget(liveBlur) else 0f,
+        animationSpec = tween(
+            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+        ),
+        label = "turnDim",
+    )
+
+    // 收场不看时间：新尺寸的帧到了、且尺寸稳住了才放手；等太久就亮出「还在适配」，再久点兜底放行
+    LaunchedEffect(turnSeq) {
+        if (turnSeq == 0) return@LaunchedEffect
+        val startFrames = turnStartFrames
+        val until = SystemClock.elapsedRealtime() + TURN_GIVE_UP_MS
+        // 一、等新那块屏的画面真的出来（帧数比过场开始时多）才算有东西可露。
+        // 换的是另一块屏，尺寸很可能和原来一模一样，所以这里不能拿「尺寸变了」当条件
+        while (SystemClock.elapsedRealtime() < until) {
+            if (session.framesShown.get() > startFrames) break
+            delay(TURN_POLL_MS)
+        }
+        // 二、再等画面稳一小会儿：刚切过去时对方还在重排，第一帧不代表已经就绪
+        var stable = session.videoSize.value
+        while (SystemClock.elapsedRealtime() < until) {
+            delay(TURN_SETTLE_MS)
+            val now = session.videoSize.value
+            if (now == stable && session.framesShown.get() > startFrames) break
+            stable = now
+        }
+        turning = false
+    }
+    LaunchedEffect(turning) {
+        if (!turning) {
+            turnSlow = false
+            return@LaunchedEffect
+        }
+        delay(TURN_LINGER_MS)
+        if (turning) turnSlow = true
+    }
+
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(settings.tvScale) { view.scaleMode = settings.tvScale }
     LaunchedEffect(phase, video) {
@@ -134,6 +197,12 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
     fun switchDisplay(step: Int) {
         if (displays.size < 2) return
         val i = (displays.indexOfFirst { it.index == current }.coerceAtLeast(0) + step + displays.size) % displays.size
+        // 先糊住再发命令：从这一刻到对面那块屏的第一帧出来，中间不许露出原来的画面
+        turnStartSize = session.videoSize.value
+        turnStartFrames = session.framesShown.get()
+        turnSlow = false
+        turning = true
+        turnSeq++
         session.selectDisplay(displays[i].index)
         toast = ctx.getString(R.string.display_n, displays[i].index + 1)
     }
@@ -173,7 +242,41 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
                 }
             },
     ) {
-        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        AndroidView(
+            factory = { view },
+            modifier = Modifier
+                .fillMaxSize()
+                .blur(turnBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded),
+        )
+
+        // 深色玻璃：压在模糊画面上，老电视（API < 31 实时模糊不生效）上也能保证旧画面看不清
+        if (turning || turnDim > 0.01f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0xFF17171C).copy(alpha = turnDim * 0.86f),
+                            0.42f to Color(0xFF0C0C10).copy(alpha = turnDim),
+                            1f to Color(0xFF07070A).copy(alpha = turnDim * 0.96f),
+                        ),
+                    ),
+            )
+        }
+
+        // 换屏过场中央的玻璃球：方向是「换了一块屏」、中间写新屏的尺寸，下面一句进度
+        AnimatedVisibility(
+            visible = turning,
+            enter = fadeIn(tween(TURN_IN_MS, easing = TURN_IN_CURVE)),
+            exit = fadeOut(tween(TURN_OUT_MS, easing = TURN_OUT_CURVE)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            TurnOrb(
+                icon = Icons.Outlined.Monitor,
+                size = video?.let { "${it.first} × ${it.second}" },
+                slow = turnSlow,
+            )
+        }
 
         SessionStatus(session, big = true, onExit = onExit)
 

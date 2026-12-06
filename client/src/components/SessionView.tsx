@@ -1171,23 +1171,36 @@ export function SessionView({ s }: { s: RemoteSession }) {
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
 
         {/* 正在按新尺寸重排远端画面（手动点「适配当前窗口」、或自动模式下窗口变了）：
-            画面压暗微缩一下，正中一颗轨道球 + 「适配中」——和 iOS / Android 的转屏过场是同一套观感，
-            三个平台看到的是同一个东西（见 styles.css 的 .turn-orb 与 ios 的 TurnOrb、Android 的 TurnOrb） */}
-        {s.resizing && s.state === "live" && (
-          <div className="turn-orb" role="status" aria-live="polite" title={t("session.resizingHint")}>
+            画面整个糊掉 + 一层深色玻璃，正中一颗玻璃球写着切换后的尺寸。
+            这一层常驻挂载（进出都有过渡，收场时不会突然消失），`.on` 的时候才拦触摸。
+            和 iOS 的 TurnOrb、Android 的 TurnOrb 是同一套观感与参数（见 styles.css 的 --turn-*） */}
+        <div
+          className={`turn-layer ${s.resizing && s.state === "live" ? "on" : ""}`}
+          aria-hidden={!(s.resizing && s.state === "live")}
+        >
+          <div className="turn-veil" />
+          <div
+            className="turn-orb"
+            role="status"
+            aria-live="polite"
+            title={t("session.resizingHint")}
+          >
             <div className="turn-rings">
               <span className="turn-ring outer" />
               <span className="turn-ring inner" />
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
                    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 {s.resizingLandscape
                   ? <rect x="2.5" y="6.5" width="19" height="11" rx="2.6" />
                   : <rect x="6.5" y="2.5" width="11" height="19" rx="2.6" />}
               </svg>
             </div>
-            <div className="turn-label">{t("session.turnFitting")}</div>
+            {s.resizeSize && <div className="turn-size">{s.resizeSize}</div>}
+            <div className="turn-label">
+              {s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting")}
+            </div>
           </div>
-        )}
+        </div>
 
         {s.state !== "live" && (
           <div className="stage-overlay">

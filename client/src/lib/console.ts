@@ -33,8 +33,10 @@ import ConsoleWorker from "./console-worker?worker";
 
 /** 会话的画面在 Worker 里，它告诉主线程的 */
 export interface ViewOutput {
-  /** 第 stream 路画面的大小（像素）变了 */
+  /** 第 stream 路画面的大小（像素）变了（解码器报的，还没画上屏） */
   size(stream: number, w: number, h: number): void;
+  /** 第 stream 路新尺寸的第一帧已经画到 canvas 上了：盖着的模糊可以开始散了 */
+  paint(stream: number, w: number, h: number): void;
   /** 光标包（见 media.ts） */
   cursor(pkt: Uint8Array): void;
   /** 本机实际解不了这种格式 */
@@ -249,6 +251,9 @@ export class ConsoleLink {
         return;
       case "size":
         this.views.get(m.id)?.size(m.stream, m.w, m.h);
+        return;
+      case "paint":
+        this.views.get(m.id)?.paint(m.stream, m.w, m.h);
         return;
       case "undecodable":
         this.views.get(m.id)?.undecodable(m.codec);
