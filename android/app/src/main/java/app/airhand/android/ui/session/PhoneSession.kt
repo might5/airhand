@@ -3,14 +3,22 @@ package app.airhand.android.ui.session
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +66,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Mouse
@@ -104,9 +113,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -118,6 +134,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -148,8 +165,12 @@ import app.airhand.android.ui.phone.wheelModeName
 import app.airhand.android.ui.snapPercent
 import app.airhand.android.ui.theme.Brand
 import app.airhand.android.ui.theme.Home
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** "对方的屏幕锁着 + 解锁"这条提示在 dismissed 里的 key（关掉后本次会话不再提） */
+private const val UNLOCK_NOTICE = "unlock"
 
 /** 手机上看到的操作方式：触控板 / 触屏（控制手机时"触屏"就是直通） */
 private enum class UiMode { TRACKPAD, TOUCH }
@@ -203,6 +224,10 @@ fun PhoneSession(
     val hostOs by session.hostOs.collectAsState()
     val name by session.hostName.collectAsState()
     val notices by session.notices.collectAsState()
+    // 解锁的进度（画面上那条"对方的屏幕锁着 + 解锁"，以及输密码的框都看它）
+    val unlockNow by session.unlockState.collectAsState()
+    val unlockable by session.unlockable.collectAsState()
+    val locked by session.locked.collectAsState()
     val audioError by session.audioError.collectAsState()
     val privacy by session.privacyState.collectAsState()
     val privacyDetail by session.privacyDetail.collectAsState()
@@ -227,6 +252,8 @@ fun PhoneSession(
     var dismissed by remember { mutableStateOf(setOf<String>()) }
     // 防窥模式没能打开：菜单关着时也要让用户知道（关掉提示之后再失败一次时重新显示）
     LaunchedEffect(privacy) { if (privacy != PrivacyState.FAILED) dismissed = dismissed - PRIVACY_NOTICE }
+    // 对方解开了就把它算"已处理"，下次再锁屏照常提醒
+    LaunchedEffect(locked) { if (locked == false) dismissed = dismissed - UNLOCK_NOTICE }
     val gm = gestureMode(mode, os, touch)
     val tipKey = gm.name.lowercase()
     val showTips = phase == RemoteSession.Phase.Live && video != null && tipKey !in settings.tipsSeen
@@ -282,13 +309,67 @@ fun PhoneSession(
     val imeInsetPx = if (imeVisible) with(density) { (imeBottom + keysBar).toPx() } else 0f
     LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
+    // 横竖切换的过渡（自己的风格，不学参考 app 那种"正在调整屏幕"的白字黑边）：
+    // 方向一变，画面先收一点、压暗到几乎看不见，中间浮出一枚轨道 orb 转两圈，
+    // 新方向的画面到了再展开、亮回来。用 TextureView 渲染，画面本身可以直接做透明度 / 缩放。
+    var turning by remember { mutableStateOf(false) }
+    var turnSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(landscape) {
+        if (!turnSeen) {
+            turnSeen = true
+            return@LaunchedEffect
+        }
+        turning = true
+        // SessionActivity 在方向一变就开始报新尺寸（viewportChangedSoon 延迟 350ms），
+        // 过渡比它稍长一点，新画面基本落地了再亮回来，中间不闪黑
+        delay(420)
+        turning = false
+    }
+    val turnFade by animateFloatAsState(
+        targetValue = if (turning) 0.08f else 1f,
+        animationSpec = tween(if (turning) 90 else 260, easing = LinearEasing),
+        label = "turnFade",
+    )
+    val turnScale by animateFloatAsState(
+        targetValue = if (turning) 0.972f else 1f,
+        animationSpec = tween(if (turning) 90 else 260, easing = LinearEasing),
+        label = "turnScale",
+    )
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { view },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = navBar),
+                .padding(bottom = navBar)
+                // 画面区自己的尺寸（已经扣掉导航键条）报给会话：被控端按它建虚拟屏，首连才和显示区一样宽
+                .onSizeChanged { session.setViewportPx(it.width, it.height) }
+                .graphicsLayer {
+                    alpha = turnFade
+                    scaleX = turnScale
+                    scaleY = turnScale
+                },
         )
+
+        // 过渡期间铺一层透明的盾：手指还按在原地时不把误触发给对方的画面
+        if (turning) {
+            Box(
+                Modifier.matchParentSize().clickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                ) {},
+            )
+        }
+
+        // 转屏过渡期间中央那枚 orb：不给它拦触摸，转完自己就没了
+        AnimatedVisibility(
+            visible = turning,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            TurnOrb(landscape = landscape)
+        }
 
         val covered = SessionStatus(session, big = false, onExit = onExit)
 
@@ -304,11 +385,16 @@ fun PhoneSession(
                 (PRIVACY_NOTICE to ctx.getString(R.string.privacy_failed, privacyDetail ?: "—")).takeIf { privacy == PrivacyState.FAILED },
             ).filter { it.first !in dismissed }
         if (editor == null) {
+            // 这一列最多占屏幕六成高、放不下就在列里滚：状态信息多排 + 长文案提示时，原来是直接
+            // 一路往下顶，最后一条就给顶到屏幕外面去了（横屏尤其明显）
+            val noticeMax = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
             Column(
                 Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 6.dp, start = 12.dp, end = 12.dp),
+                    .padding(top = 6.dp, start = 12.dp, end = 12.dp)
+                    .heightIn(max = noticeMax)
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -317,6 +403,30 @@ fun PhoneSession(
                 messages.forEach { (key, text) ->
                     Box(Modifier.padding(horizontal = 44.dp)) {
                         NoticePill(text) { dismissed = dismissed + key }
+                    }
+                }
+                // 对方锁着、还没在解：提示后面直接跟一颗「解锁」（和桌面端一样，不用翻悬浮菜单）
+                if (unlockable && locked == true && unlockNow is UnlockState.Idle && UNLOCK_NOTICE !in dismissed) {
+                    Box(Modifier.padding(horizontal = 44.dp)) {
+                        NoticePill(
+                            text = ctx.getString(R.string.unlock_locked),
+                            action = ctx.getString(R.string.unlock_send) to { session.askUnlock(null) },
+                            onDismiss = { dismissed = dismissed + UNLOCK_NOTICE },
+                            icon = Icons.Outlined.Lock,
+                            accent = Brand.c2,
+                            solidAction = true,
+                        )
+                    }
+                }
+                // 没能解锁：提示后面直接跟一颗「重试」，点了就弹输密码的框（密码已存在时直接再发一次）
+                (unlockNow as? UnlockState.Failed)?.let { failed ->
+                    Box(Modifier.padding(horizontal = 44.dp)) {
+                        NoticePill(
+                            text = UnlockText.reason(ctx, failed.reason),
+                            action = ctx.getString(R.string.unlock_retry) to { session.askUnlock(failed.reason) },
+                            onDismiss = { session.dismissUnlockFailure() },
+                            solidAction = true,
+                        )
                     }
                 }
             }
@@ -573,9 +683,8 @@ fun PhoneSession(
         }
     }
 
-    // 该输解锁密码了（自动流程发现没存密码、或者用户点了菜单、或者上次失败了重试）
-    val unlockAsking by session.unlockState.collectAsState()
-    (unlockAsking as? UnlockState.Asking)?.let { UnlockDialog(session, it.reason) }
+    // 该输解锁密码了（自动流程发现没存密码、或者用户点了菜单、或者点了画面上那条提示的「重试」）
+    (unlockNow as? UnlockState.Asking)?.let { UnlockDialog(session, it.reason) }
 
     if (confirmExit) {
         ConfirmDialog(
@@ -1870,14 +1979,104 @@ private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * 横竖切换时画面中央的那枚轨道 orb：外圈一段品牌紫的短弧顺时针转，内圈一段青色的短弧逆时针转，
+ * 中心是本机要转去的方向的小图标，下面一行「适配中」。
+ *
+ * 风格上跟 Airhand 自己的 orb 一致：极细的线、小尺寸、深色底上只有一点点光，不铺满屏幕、不出白字。
+ */
 @Composable
-private fun NoticePill(text: String, onDismiss: () -> Unit) {
+private fun TurnOrb(landscape: Boolean) {
+    val spin = rememberInfiniteTransition(label = "turn")
+    val outer by spin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        label = "outer",
+    )
+    val inner by spin.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(tween(2100, easing = LinearEasing), RepeatMode.Restart),
+        label = "inner",
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+            ArcRing(outer, Brand.c1, Modifier.size(72.dp), start = 0f, sweep = 100f, width = 2.dp)
+            ArcRing(inner, Brand.c3, Modifier.size(50.dp), start = 150f, sweep = 80f, width = 1.5.dp)
+            Icon(
+                if (landscape) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                contentDescription = null,
+                tint = Home.text,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            stringResource(R.string.turn_fitting),
+            color = Home.text2,
+            style = MaterialTheme.typography.labelSmall,
+            letterSpacing = 1.sp,
+        )
+    }
+}
+
+/** 一段圆弧，整个画布按 [angle] 转（[start] / [sweep] 决定弧本身在圆上占哪一段） */
+@Composable
+private fun ArcRing(angle: Float, color: Color, modifier: Modifier, start: Float, sweep: Float, width: Dp) {
+    Canvas(modifier.rotate(angle)) {
+        val stroke = width.toPx()
+        val w = this.size.width - stroke
+        val h = this.size.height - stroke
+        drawArc(
+            color = color,
+            startAngle = start,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = Offset(stroke / 2, stroke / 2),
+            size = Size(w, h),
+            style = Stroke(width = stroke, cap = StrokeCap.Round),
+        )
+    }
+}
+
+@Composable
+private fun NoticePill(
+    text: String,
+    action: Pair<String, () -> Unit>? = null,
+    onDismiss: () -> Unit,
+    icon: ImageVector = Icons.Outlined.WarningAmber,
+    accent: Color = Brand.warn,
+    solidAction: Boolean = false,
+) {
     AnimatedVisibility(true, enter = fadeIn(), exit = fadeOut()) {
         Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE6261E10)) {
             Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.WarningAmber, null, tint = Brand.warn, modifier = Modifier.size(18.dp))
+                Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(text, color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
+                // 有的提示后面跟一颗按钮（比如"对方锁着"后面的「解锁」、"没能解锁"后面的「重试」）：
+                // 点了就地把事情办掉，不用翻悬浮菜单。solidAction 时按钮是实心胶囊，和参考 app 那颗一样醒目
+                action?.let { (label, onClick) ->
+                    Spacer(Modifier.width(6.dp))
+                    if (solidAction) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accent,
+                            modifier = Modifier.clickable(onClick = onClick),
+                        ) {
+                            Text(
+                                label,
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                    } else {
+                        TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                            Text(label, color = accent, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Outlined.Close, stringResource(R.string.close), tint = Color.White, modifier = Modifier.size(16.dp))
                 }

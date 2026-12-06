@@ -346,6 +346,8 @@
     <string name="unlock_field">Password</string>
     <string name="unlock_remember">Remember it on this phone</string>
     <string name="unlock_send">Unlock</string>
+    <string name="unlock_retry">Retry</string>
+    <string name="turn_fitting">Adjusting</string>
 
     <!-- Game keys: buttons and a joystick over the picture when controlling a computer -->
     <string name="game_show">Show on the screen</string>

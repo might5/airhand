@@ -690,6 +690,26 @@ class RemoteSession(
     }
 
     /**
+     * 画面区（[app.airhand.android.ui.session.RemoteView]）现在的实际像素尺寸，布局变了由界面侧告诉这里。
+     *
+     * 它比"整屏 + 系统栏 insets"准：导航键条、刘海这些在界面上是真的从画面里抠掉的，
+     * 报出去的宽高和最后显示的那块一致，被控端建出来的虚拟屏才正好铺满。
+     */
+    @Volatile
+    private var viewportPx: Pair<Int, Int>? = null
+
+    /** 界面侧报告画面区尺寸（主线程，[RemoteView] 每次尺寸变化都会来） */
+    fun setViewportPx(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val next = w to h
+        if (viewportPx == next) return
+        viewportPx = next
+        Log.i(TAG, "screen box changed to ${w}x$h")
+        // 已经报过一次的：按新尺寸再报一次（首连那次可能报在布局稳定之前，就是首连不满屏的原因）
+        if (sentViewport) viewportChanged()
+    }
+
+    /**
      * 把本机**可用画面的**物理像素尺寸报给对方，跟着当前横竖报（竖着拿报"窄高"，横着拿报"宽窄"）
      *
      * 报的是扣掉系统栏与挖孔之后的尺寸：远程画面整屏铺满，状态栏 / 导航条 / 前摄挖孔
@@ -699,8 +719,12 @@ class RemoteSession(
     private fun reportViewport(force: Boolean = false) {
         val m = app.resources.displayMetrics
         val insets = usableInsets()
-        val w = max(1, m.widthPixels - insets.first)
-        val h = max(1, m.heightPixels - insets.second)
+        // 有画面区自己的尺寸时以它为准：它扣掉了导航键条、刘海等一切实际压住画面的东西，
+        // 报它才和被控端最后显示出来的那块一模一样（按整屏扣系统栏会多算一条导航键条，
+        // 建出来的虚拟屏比画面窄，首连时左右各留一条黑边）
+        val box = viewportPx
+        val w = box?.first?.takeIf { it > 0 } ?: max(1, m.widthPixels - insets.first)
+        val h = box?.second?.takeIf { it > 0 } ?: max(1, m.heightPixels - insets.second)
         // 本机屏幕的缩放比例（百分之一）：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
         val scale = (m.density * 100).roundToInt().coerceIn(1, 65535)
         if (!force && lastViewport?.let { it.first == w && it.second == h && it.third == scale } == true) return
@@ -889,6 +913,11 @@ class RemoteSession(
     /** 用户不输了 */
     fun cancelUnlock() {
         if (unlockState.value is UnlockState.Asking) unlockState.value = UnlockState.Idle
+    }
+
+    /** 用户把画面上那条"没能解锁"的提示关掉了（提示条右侧的叉），下次锁屏变化再重新提示 */
+    fun dismissUnlockFailure() {
+        if (unlockState.value is UnlockState.Failed) unlockState.value = UnlockState.Idle
     }
 
     /**
