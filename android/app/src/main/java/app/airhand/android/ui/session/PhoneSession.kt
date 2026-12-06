@@ -402,7 +402,7 @@ fun PhoneSession(
                 if (settings.showStats && !covered && !(imeVisible && landscape)) StatsHud(session)
                 messages.forEach { (key, text) ->
                     Box(Modifier.padding(horizontal = 44.dp)) {
-                        NoticePill(text) { dismissed = dismissed + key }
+                        NoticePill(text = text, onDismiss = { dismissed = dismissed + key })
                     }
                 }
                 // 对方锁着、还没在解：提示后面直接跟一颗「解锁」（和桌面端一样，不用翻悬浮菜单）
