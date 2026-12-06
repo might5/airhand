@@ -69,10 +69,19 @@ struct SessionOverlay: View {
     }
 }
 
+/// 提示条自身的高度（见 SessionBanner 的 onHeight）
+private struct BannerHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 /// 画面顶上的提示：被控端的问题（缺权限、采集失败）、只能看、剪贴板来了这类短提示
 struct SessionBanner: View {
     let session: RemoteSession
     let app: AppModel
+    /// 提示条真正占多高：条数是浮动的（toast、解锁、被控端问题各自来各自走），
+    /// 外层 hosting view 的 frame 由 SessionController 摆，得知道内容长到多高了才裁不到
+    var onHeight: (CGFloat) -> Void = { _ in }
     @State private var hidden: Set<String> = []
 
     private var lines: [(String, String, Color)] {
@@ -109,6 +118,28 @@ struct SessionBanner: View {
     }
 
     var body: some View {
+        // 同屏相邻的几块玻璃必须进同一个 GlassGroup：iOS 26 的玻璃是「一批一起采样」的，
+        // 各条各自 `.orbGlass` 又同时出现时（提示条 + 解锁条 + 被控端问题），系统把它们当互相独立的玻璃层合成，
+        // 会出现边缘互相吞、模糊里透出另一条影子这类错乱 —— 只在多条一起冒出来时犯，单条看不出来
+        GlassGroup(spacing: 8) { hintStack }
+        // 宽度分两层：外层吃满父视图给的宽度（手机竖屏就是屏幕宽扣左右余量），内层再封顶 560。
+        // 以前只有 560 这一道 —— 窄屏时内容的理想宽度比父视图大，SwiftUI 照样按理想宽度画，
+        // 那条「解锁失败：…」就横着捅出了屏幕。有了外层这道，文本才真的按窄屏换行
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        // 量出真正占多高再报给外面：多条提示一起冒出来时，外面那个 hosting view 的高度必须跟着长，
+        // 不然新的那条落在 frame 外面，被 clipsToBounds 裁掉半截
+        .background(GeometryReader { g in
+            Color.clear.preference(key: BannerHeightKey.self, value: g.size.height)
+        })
+        .onPreferenceChange(BannerHeightKey.self) { onHeight($0) }
+        .animation(.spring(duration: 0.3), value: app.toast)
+        .preferredColorScheme(.dark)
+    }
+
+    /// 一条条往上摞的提示：toast、解锁、被控端问题。每条的玻璃材质在各自的 `.orbGlass` 里，
+    /// 相邻玻璃的统一采样交给 body 的 `GlassGroup`，不要在这里再加一层容器
+    private var hintStack: some View {
         VStack(spacing: 8) {
             if let t = app.toast {
                 HStack(spacing: 10) {
@@ -170,13 +201,6 @@ struct SessionBanner: View {
                 .buttonStyle(.plain)
             }
         }
-        // 宽度分两层：外层吃满父视图给的宽度（手机竖屏就是屏幕宽扣左右余量），内层再封顶 560。
-        // 以前只有 560 这一道 —— 窄屏时内容的理想宽度比父视图大，SwiftUI 照样按理想宽度画，
-        // 那条「解锁失败：…」就横着捅出了屏幕。有了外层这道，文本才真的按窄屏换行
-        .frame(maxWidth: 560)
-        .frame(maxWidth: .infinity)
-        .animation(.spring(duration: 0.3), value: app.toast)
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -320,6 +344,8 @@ final class TurnState: ObservableObject {
     @Published var size: CGSize?
     /// 等得太久（对方迟迟没把新画面送过来）：文案换个说法，别让人以为卡死
     @Published var lingering = false
+    /// 这次盖的是「重建画面」而不是转屏：尺寸不变、不显示数字，文案也换成重建
+    @Published var rebuild = false
 }
 
 /// 转屏过场：远端画面被一层深色玻璃彻底糊掉（玻璃在 UIKit 那边，见 `SessionController.turnVeil`），
@@ -341,7 +367,7 @@ struct TurnOverlay: View {
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {}
-                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering)
+                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering, rebuild: state.rebuild)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
         }
@@ -356,6 +382,8 @@ struct TurnOrb: View {
     let landscape: Bool
     var size: CGSize? = nil
     var lingering = false
+    /// 重建画面：尺寸没变，不显示数字；文案换成「正在重建画面」
+    var rebuild = false
     @State private var outer = false
     @State private var inner = false
 
@@ -391,7 +419,8 @@ struct TurnOrb: View {
                     .foregroundStyle(Theme.text)
                     .contentTransition(.numericText())
             }
-            Text(L.t(lingering ? "turn_waiting" : "turn_fitting"))
+            Text(L.t(rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
+                             : (lingering ? "turn_waiting" : "turn_fitting")))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.sub)
         }

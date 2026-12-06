@@ -565,7 +565,7 @@ struct OrbToolbar: View {
         if computer, app.settings.chipShown("restart") {
             chip("arrow.clockwise", L.t("menu_restart_capture")) {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                session.system(.restartCapture)
+                actions.rebuildCapture()
             }
         }
         // 对方的屏幕锁着但本机没记着密码、自动弹窗被划掉了：这里手动再要一次。

@@ -151,6 +151,8 @@ export default {
   "session.resizingHint": "对方正在按新尺寸重排画面，稍等一下",
   "session.turnFitting": "正在调整屏幕",
   "session.turnWaiting": "还在适配，稍等…",
+  "session.rebuildFitting": "正在重建画面",
+  "session.rebuildWaiting": "还在重建，稍等…",
   "quality.encoder": "当前编码器：{name}（{kind}） · {size}",
   "quality.hardware": "硬件",
   "quality.software": "软件",

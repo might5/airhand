@@ -143,6 +143,8 @@ const en: Record<MsgKey, Msg> = {
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
   "session.turnFitting": "Adjusting screen",
   "session.turnWaiting": "Still adjusting…",
+  "session.rebuildFitting": "Rebuilding screen",
+  "session.rebuildWaiting": "Still rebuilding…",
   "quality.encoder": "Encoder: {name} ({kind}) · {size}",
   "quality.hardware": "hardware",
   "quality.software": "software",

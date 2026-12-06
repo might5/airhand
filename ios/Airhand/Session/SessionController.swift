@@ -167,6 +167,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var pillBeforeMenu = false
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
+    /// 提示条内容真正占的高度，以及量出这个高度时的宽度（SessionBanner 报上来的，见 `bannerHeightChanged`）
+    private var bannerContentHeight: CGFloat = 0
+    private var bannerContentWidth: CGFloat = 0
     /// 转屏过场（见 `playTurn`）：盖在画面上的那颗轨道球，方向翻了才露出来
     private var turnHost: UIHostingController<TurnOverlay>!
     private let turnUI = TurnState()
@@ -202,6 +205,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         static let scale: CGFloat = 0.988
         /// 等得太久（对方迟迟没把新画面送来）换成「还在适配」文案的时刻
         static let lingerAfter: TimeInterval = 1.6
+        /// 「重建画面」最短展示：旧流还在出帧，收场条件会提早满足，给球一点转起来的时间
+        static let rebuildMinShow: TimeInterval = 0.7
         /// 兜底：对方一直不换（自适应分辨率关着、机器卡住）时也不能一直盖着
         static let giveUpAfter: TimeInterval = 8
     }
@@ -326,7 +331,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 球的玻璃底（和悬浮菜单卡片同一套）：需要父控制器接管 UIHostingController
         menuButton.installGlass(in: self)
 
-        bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
+        bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app, onHeight: { [weak self] h in
+            self?.bannerHeightChanged(h)
+        }))
         bannerHost.view.backgroundColor = .clear
         // 尺寸完全由下面 layoutSubviews 里算：不再让 hosting 报 intrinsicContentSize 来插一手
         bannerHost.sizingOptions = []
@@ -482,6 +489,19 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
     }
 
+    /// 提示条的条数变了（多一条 / 少一条）：内容高度报上来了，重新摆一次 hosting view。
+    /// 以前只在 viewDidLayoutSubviews 里按 sizeThatFits 量高度，而条数变化本身不会触发一次布局，
+    /// 所以「解锁失败 + 剪贴板来了」这种两条一起出现时，后来的那条落在 frame 外面被裁掉
+    private func bannerHeightChanged(_ h: CGFloat) {
+        // frame 还没摆过（宽度是 0）时量出来的高度是「每字一行」的假值，不认
+        let w = bannerHost.view.frame.width
+        guard w > 1, h > 0 else { return }
+        guard abs(h - bannerContentHeight) > 0.5 || abs(w - bannerContentWidth) > 0.5 else { return }
+        bannerContentHeight = h
+        bannerContentWidth = w
+        view.setNeedsLayout()
+    }
+
     private func sessionChanged() {
         _ = session.phase
         _ = session.videoSize
@@ -564,7 +584,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let maxW = max(min(b.width - side * 2, 560), 10)
         let bannerFit = bannerHost.sizeThatFits(in: CGSize(width: maxW, height: .greatestFiniteMagnitude))
         let w = min(maxW, max(bannerFit.width, 10))
-        let h = max(bannerFit.height, 1)
+        // 高度优先用提示条自己量出来的那份（见 bannerHeightChanged）：
+        // sizeThatFits 是「按当前 content 量」的，条数刚变的那一轮它量到的还是旧的，
+        // 两条提示同时挂在屏幕上时高度只够一条，下面那条就被 clipsToBounds 裁掉半截。
+        // 只有在同一个宽度下量出来的高度才作数：转屏换了宽度，旧的那份是另一个换行结果
+        let measured = abs(bannerContentWidth - w) <= 0.5 ? bannerContentHeight : 0
+        let h = max(measured > 0 ? measured : bannerFit.height, 1)
         bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: insets.top + 8, width: w, height: h)
         layoutVideo()
         // 方向真的翻过来了（不是键盘、不只是尺寸变了）才播一遍过场
@@ -710,16 +735,35 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 3. **过场期间拦触摸、结束立刻放行**：拦是 `turnHost.view.isUserInteractionEnabled`，放行就在收场的同一帧。
     /// 对方迟迟不动时 1.6 秒换「还在适配」文案、8 秒兜底收场，不会挂着一个不动的计时器。
     private func playTurn(_ landscape: Bool) {
+        // 球上的数字先按「转过去之后该是多大」显示（宽高互换），等被控端真报来新尺寸再换成真值
+        let expected: CGSize?
+        if let s = session.videoSize, (s.width > s.height) != landscape {
+            expected = CGSize(width: s.height, height: s.width)
+        } else {
+            expected = session.videoSize
+        }
+        beginTransition(landscape: landscape, size: expected, rebuild: false)
+    }
+
+    /// 菜单里的「重建画面」：发的就是那条 `restartCapture`，被控端重启采集的这段时间画面本来就是断的。
+    /// 与其黑一下再猛地回来，不如把同一套过场盖上去 —— 玻璃糊掉旧画面、轨道球转起来，
+    /// 等被控端重建出来的第一帧到了再淡开。尺寸没变，所以球上不写数字（写出来就是原地重复当前值）；
+    /// 方向图标沿用当前方向，不假装要转屏
+    func rebuildCapture() {
+        session.system(.restartCapture)
+        // 还连不上 / 已经断了的时候没有画面可盖，也就没有过场可言
+        guard session.phase == .live else { return }
+        beginTransition(landscape: view.bounds.width > view.bounds.height, size: nil, rebuild: true)
+    }
+
+    /// 转屏与「重建画面」共用的过场：先把旧画面彻底糊掉，再等新画面第一帧到了才淡开
+    private func beginTransition(landscape: Bool, size: CGSize?, rebuild: Bool) {
         turnWork?.cancel()
         turnTicker?.invalidate()
         turnAnimator?.stopAnimation(true)
         turnUI.landscape = landscape
-        // 球上的数字先按「转过去之后该是多大」显示（宽高互换），等被控端真报来新尺寸再换成真值
-        if let s = session.videoSize, (s.width > s.height) != landscape {
-            turnUI.size = CGSize(width: s.height, height: s.width)
-        } else {
-            turnUI.size = session.videoSize
-        }
+        turnUI.rebuild = rebuild
+        turnUI.size = size
         turnUI.lingering = false
         turnUI.visible = true
         // 先拦触摸：从这一刻起手指落下的是旧画面坐标，放过去就是点错地方
@@ -763,16 +807,20 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         let now = CACurrentMediaTime()
         let elapsed = now - turnStartedAt
-        // 自适应分辨率关着的时候对方本来就不会重建那块屏，尺寸永远不变：这时本机重排完就算切换完成
-        let sizeMoved = !app.settings.adaptiveRes || session.videoSize != turnStartSize
+        // 自适应分辨率关着的时候对方本来就不会重建那块屏，尺寸永远不变：这时本机重排完就算切换完成。
+        // 「重建画面」本来就不改尺寸，同理不拿尺寸当条件
+        let sizeMoved = turnUI.rebuild || !app.settings.adaptiveRes || session.videoSize != turnStartSize
         // 新尺寸下的第一帧已经画出来了（帧数比过场开始时多），不是拿旧画面充数
         let frames = session.decoder.framesShown > turnFramesAtSize
         // 尺寸稳定：最后一次尺寸变动之后又过了 0.25 秒没有新的变动（连续改尺寸时继续等）
         let settled = now - videoSizeChangedAt >= 0.25
         // 等太久：文案换成「还在适配」，别让人对着球以为卡死
         if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
-        // 前一条不是固定时长收场：模糊还没铺满（进动画没走完）时不许开始清晰化，否则会出现"糊一下又清楚"
-        if elapsed >= TurnMotion.inDuration, sizeMoved, frames, settled { finishTurn() }
+        // 前一条不是固定时长收场：模糊还没铺满（进动画没走完）时不许开始清晰化，否则会出现"糊一下又清楚"。
+        // 重建画面时旧流其实还在出帧，条件会比转屏更早满足 —— 那颗球还没转起来就收掉等于没有过场，
+        // 所以这里给一档更长的最短展示
+        let gate = turnUI.rebuild ? TurnMotion.rebuildMinShow : TurnMotion.inDuration
+        if elapsed >= gate, sizeMoved, frames, settled { finishTurn() }
     }
 
     private func finishTurn() {
@@ -783,6 +831,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         guard turnUI.visible else { return }
         turnUI.visible = false
         turnUI.lingering = false
+        turnUI.rebuild = false
         // 放行就在这一帧：过场结束立刻能点
         turnHost.view.isUserInteractionEnabled = false
         // 由模糊转清晰：玻璃 0.52 秒淡出（easeOutQuint，尾巴长），画面从 0.988 缩回原大小
@@ -1291,6 +1340,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             tips: { [weak self] in self?.orbThen { self?.showTips() } },
             disconnect: { [weak self] in self?.orbThen { self?.disconnect(confirm: true) } },
             minimize: { [weak self] in self?.orbThen { self?.app.showingSession = false } },
+            rebuildCapture: { [weak self] in self?.orbThen { self?.rebuildCapture() } },
             close: { [weak self] in self?.closeOrb() }
         )
         let host = UIHostingController(rootView: OrbToolbar(app: app, session: session, anchor: orbAnchor, actions: actions))

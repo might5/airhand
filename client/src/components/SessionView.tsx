@@ -1078,6 +1078,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                         className="dd-item"
                         onClick={() => {
                           s.sendSystem("restartCapture");
+                          // 过场跟着这条命令一起挂上：被控端重启采集这段时间画面本来就是断的
+                          s.rebuildCaptureHint();
                           closeMenu();
                           setToast(t("session.restartCaptureSent"));
                           s.focus();
@@ -1197,7 +1199,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
             </div>
             {s.resizeSize && <div className="turn-size">{s.resizeSize}</div>}
             <div className="turn-label">
-              {s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting")}
+              {s.rebuilding
+                ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
+                : (s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting"))}
             </div>
           </div>
         </div>

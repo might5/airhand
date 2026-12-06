@@ -10,6 +10,9 @@ struct SessionMenuActions {
     var tips: () -> Void
     var disconnect: () -> Void
     var minimize: () -> Void
+    /// 「重建画面」：让被控端重启采集。要把发命令和过场一起做，所以交给会话控制器，
+    /// 不在视图里直接 `session.system(.restartCapture)`
+    var rebuildCapture: () -> Void
     /// 只关掉浮层、回到远程画面
     var close: () -> Void
 }

@@ -114,6 +114,11 @@ const RESIZE_GIVE_UP_MS = 8000;
  * 进场动画走完（和 `--turn-in` 同样的 260ms）就把画面放出来，别糊着空等 8 秒
  */
 const RESIZE_LOCAL_MS = 260;
+/**
+ * 「重建画面」过场的最短展示（见 `rebuildCaptureHint`）：重建时尺寸没变，旧帧还在往上报，
+ * 收场条件会立刻满足，不给一档时间那颗球根本转不起来（iOS 那边是 `TurnMotion.rebuildMinShow`）
+ */
+const REBUILD_MIN_MS = 700;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -316,8 +321,12 @@ export class RemoteSession {
   resizingSlow = false;
   /** 过场球里那行尺寸：目标尺寸，新尺寸的第一帧画上来之后换成真值 */
   resizeSize = "";
+  /** 这次过场是「重建画面」而不是换尺寸（见 rebuildCaptureHint）：尺寸没变、不写数字，文案也换成重建 */
+  rebuilding = false;
   /** 开始切的时候画面是多大（用来认出"还是旧尺寸的帧"） */
   private resizeFrom: { w: number; h: number } | null = null;
+  /** 「重建画面」过场的起点时刻：旧帧还在往上报，收场条件会提早满足，靠它保证球转够时间 */
+  private rebuildStartedAt = 0;
   private resizeSlowTimer: number | undefined;
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
@@ -1689,6 +1698,7 @@ export class RemoteSession {
    */
   private showResizeHint(target: { w: number; h: number }) {
     this.resizing = true;
+    this.rebuilding = false;
     this.resizingLandscape = target.w > target.h;
     this.resizeSize = `${target.w} × ${target.h}`;
     this.resizingSlow = false;
@@ -1712,6 +1722,44 @@ export class RemoteSession {
   }
 
   /**
+   * 菜单里「重建画面」的过场：发的就是那条 `restartCapture`，被控端重启采集的这段时间画面本来就是断的，
+   * 与其黑一下再猛地回来，不如把换尺寸那套过场盖上去——玻璃糊掉旧画面、球转起来，等新画面重新上屏再散开。
+   *
+   * 和 [showResizeHint] 的差别只有两处：尺寸没变（球里不写数字，也不拿尺寸当收场条件），
+   * 以及旧帧还在往上报，容易一挂上就收，所以给一档最短展示（[REBUILD_MIN_MS]）。
+   */
+  rebuildCaptureHint() {
+    this.resizing = true;
+    this.rebuilding = true;
+    this.rebuildStartedAt = performance.now();
+    this.resizingLandscape = this.lastFrameLandscape();
+    this.resizeSize = "";
+    this.resizingSlow = false;
+    // 尺寸压根不换，没有"新尺寸"可以认：任何一帧重新画上屏都算重建成功
+    this.resizeFrom = null;
+    clearTimeout(this.resizeSlowTimer);
+    clearTimeout(this.resizeSettleTimer);
+    clearTimeout(this.resizeGiveUpTimer);
+    clearTimeout(this.resizeLocalTimer);
+    this.resizeSlowTimer = window.setTimeout(() => {
+      if (!this.resizing) return;
+      this.resizingSlow = true;
+      this.emit();
+    }, RESIZE_SLOW_MS);
+    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
+    // 最短展示：球先转起来，别让过场一闪而过
+    this.resizeLocalTimer = window.setTimeout(() => this.endResizeHint(), REBUILD_MIN_MS);
+    this.emit();
+  }
+
+  /** 当前画面是横是竖：重建画面的过场沿用当前方向，不假装要转屏 */
+  private lastFrameLandscape(): boolean {
+    const v = this.frameSize(0);
+    if (v && v.w > 0 && v.h > 0) return v.w > v.h;
+    return window.innerWidth > window.innerHeight;
+  }
+
+  /**
    * Worker 报了某一路"新尺寸的第一帧已经画到 canvas 上了"。
    * 这时候模糊还不能立刻散：被控端跟着窗口拖动时会连着换好几回尺寸，等它稳一小会儿才是真的切换完成。
    * 旧尺寸的帧（尺寸压根没换，比如对方没开自适应分辨率）不算，不拿它凑数。
@@ -1720,9 +1768,14 @@ export class RemoteSession {
     if (!this.resizing) return;
     const from = this.resizeFrom;
     if (from && from.w === w && from.h === h) return;
-    this.resizeSize = `${w} × ${h}`;
+    // 重建画面时球里不写数字（尺寸压根没换，写出来就是原地重复当前值）
+    if (!this.rebuilding) this.resizeSize = `${w} × ${h}`;
     clearTimeout(this.resizeSettleTimer);
-    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_SETTLE_MS);
+    // 重建还要把「最短展示」剩下的那截等完，不然球刚亮就灭了
+    const wait = this.rebuilding
+      ? Math.max(RESIZE_SETTLE_MS, REBUILD_MIN_MS - (performance.now() - this.rebuildStartedAt))
+      : RESIZE_SETTLE_MS;
+    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), wait);
     this.emit();
   }
 
@@ -1734,6 +1787,7 @@ export class RemoteSession {
     if (!this.resizing) return;
     this.resizing = false;
     this.resizingSlow = false;
+    this.rebuilding = false;
     this.resizeFrom = null;
     this.emit();
   }
