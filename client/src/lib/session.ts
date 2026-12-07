@@ -1660,7 +1660,7 @@ export class RemoteSession {
     if (this.sid === null) return;
     this.pushAdaptive();
     this.sentViewport = null;
-    this.pushViewport(true);
+    this.pushViewport(true, true, true);
   }
 
   /** 画面区域的大小（设备像素）；还没挂到页面上、或者还没显示出来时为 null */
@@ -1721,7 +1721,7 @@ export class RemoteSession {
    * 报出去之后挂上"正在调整"的提示（见 `resizing`），等被控端把新尺寸用上再收掉。
    * 重连时清掉记下的大小（见 hello）
    */
-  private pushViewport(force = false, hint = true) {
+  private pushViewport(force = false, hint = true, once = false) {
     if (this.sid === null) return;
     const manual = store.get().adaptiveMode === "manual";
     // 挂载时的补报和连上之后的第一次同步要照发（不然手动模式下对方不知道我们的窗口多大），只是不出提示
@@ -1738,7 +1738,15 @@ export class RemoteSession {
     )
       return;
     this.sentViewport = size;
-    this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h, scale: size.scale });
+    // `once`：手点「适配当前窗口」那一下。自适应关着时被控端也按这一报重建，之后窗口怎么变都不跟
+    this.command({
+      cmd: "viewport",
+      sid: this.sid,
+      w: size.w,
+      h: size.h,
+      scale: size.scale,
+      ...(once ? { once: true } : {}),
+    });
     if (hint) this.showResizeHint(size);
   }
 

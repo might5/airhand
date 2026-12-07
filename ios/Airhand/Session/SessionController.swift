@@ -186,6 +186,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var lastSeenVideoSize: CGSize?
     private var turnBaseVideoAlpha: CGFloat = 1
     private var turnBaseGameAlpha: CGFloat = 1
+    /// 这一次连接里「首次连接」的过场是不是已经盖过了（见 `trackConnectTurn`）。
+    /// 会话在进入这个页面前就连上了的时候没有 connecting 那一帧，得在 live 分支补一次；
+    /// 补过就不再补，免得兜底收场之后又盖起来
+    private var connectTurnCovered = false
     /// 过场那层玻璃：盖在远端画面上的一块高斯模糊 + 深色着色。
     /// 切换一开始就淡进来（画面被彻底模糊掉，旧画面不会被当成新画面看），新画面第一帧到了才淡出去（由模糊转清晰）。
     /// 见 `playTurn` / `finishTurn`
@@ -289,6 +293,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 过场那层玻璃摆在画面正上方、游戏按键和 UI 的下面：只糊远端画面，不糊按键也不糊菜单
         turnVeil.isUserInteractionEnabled = false
         turnVeil.alpha = 0
+        // 不在过场时彻底藏掉这块全屏模糊：UIVisualEffectView 就算 alpha 是 0 也还挂在视图树上，
+        // 长会话里一直跟着合成（白白吃 GPU，机器会热）。只在过场那几百毫秒里露出来
+        turnVeil.isHidden = true
         // 一层克制的深色：material 本身已经压暗，这点再加一点"玻璃后面是黑的"的重量
         turnVeil.contentView.backgroundColor = UIColor(white: 0.02, alpha: 0.45)
         view.addSubview(turnVeil)
@@ -363,13 +370,16 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 每 4 秒主动要一次关键帧，等画面超时也能自己救回来
         waitTimer?.invalidate()
         waitTicks = 0
+        // 每 2 秒看一眼，live 却一帧都没有就主动要关键帧。前面每 4 秒要一次；一分钟还没画面说明对面
+        // 根本发不出来（显示器离线 / 编码器起不来），这时改成 20 秒一次 —— 不能一直 4 秒一醒，
+        // 屏幕上什么都没有还整晚反复唤醒，机器会一直温着（发热）
         waitTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self, self.session.phase == .live, !self.ui.hasVideo else { return }
             self.waitTicks += 1
-            if self.waitTicks % 2 == 0 {
-                Log.warn("session: live 但 \(self.waitTicks * 2)s 没有画面，主动要关键帧")
-                self.session.decoder.requestKey()
-            }
+            let due = self.waitTicks <= 30 ? self.waitTicks % 2 == 0 : self.waitTicks % 10 == 0
+            guard due else { return }
+            Log.warn("session: live 但 \(self.waitTicks * 2)s 没有画面，主动要关键帧")
+            self.session.decoder.requestKey()
         }
         // 复用仍在连接的会话（回设备列表 → 再进同一台设备）时，解码器早就在出帧了：
         // 直接按「已经有过画面」起步，别等一次永远不来的首帧回调，否则会一直卡在「正在等待画面…」
@@ -477,6 +487,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnTicker = nil
         turnAnimator?.stopAnimation(true)
         turnAnimator = nil
+        // 视图都走了还留着一块全屏模糊在树上，就是纯耗电（见 turnVeil 初始化）
+        turnVeil.isHidden = true
         session.decoder.setLayer(nil)
     }
 
@@ -540,6 +552,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func trackConnectTurn() {
         switch session.phase {
         case .connecting, .reconnecting:
+            connectTurnCovered = false
             guard !turnUI.visible else { return }
             beginTransition(landscape: viewIsLandscape, size: nil, rebuild: false)
             turnUI.connecting = true
@@ -548,6 +561,17 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             turnWork?.cancel()
             turnWork = nil
         case .live:
+            // 进这个页面之前会话就连上了（回设备列表再进来、直连很快）：没有 connecting 那一帧，
+            // 这里补着盖一次，同样是糊掉的画面 + 一颗球，一直转到第一帧画上屏 —— 别退化成干转圈
+            // "正在等待画面…"（桌面端的 turning、Android 的 turnVeil 都是这个行为）
+            if !ui.hasVideo, !turnUI.visible, !connectTurnCovered {
+                connectTurnCovered = true
+                beginTransition(landscape: viewIsLandscape, size: nil, rebuild: false)
+                turnUI.connecting = true
+                turnFramesAtSize = 0
+                return
+            }
+            if !ui.hasVideo, turnUI.connecting { connectTurnCovered = true }
             // 连上了却一直不出帧（对方显示器离线、编码器起不来）：别把过场永远盖着，
             // 到点撤掉，让底下的空画面自己说话
             guard turnUI.connecting, turnUI.visible, turnWork == nil else { return }
@@ -569,7 +593,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func updateOverlay() {
         let live = session.phase == .live
-        let hide = live && ui.hasVideo
+        // 首次连接的过场盖着的时候，底下那个转圈没有意义（过场里自己会说话），一起藏掉
+        let turning = turnUI.visible && turnUI.connecting
+        let hide = (live && ui.hasVideo) || turning
         overlayHost.view.isHidden = hide
         // 等画面时（live 但一帧都没来）这层只剩一个转圈，却在球的上面，会把悬浮球整块吃掉：
         // 表现为点球没反应、也开不出菜单取消连接。这层没有可点的东西，直接让触摸穿透。
@@ -804,6 +830,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnUI.visible = true
         // 先拦触摸：从这一刻起手指落下的是旧画面坐标，放过去就是点错地方
         turnHost.view.isUserInteractionEnabled = true
+        turnVeil.isHidden = false
         turnBaseVideoAlpha = video.alpha
         turnBaseGameAlpha = game.alpha
         // 玻璃淡进来（模糊由浅到满）+ 画面微缩：0.26 秒，前段陡的 easeOutCubic，看着像"一下就糊了"
@@ -891,9 +918,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         turnAnimator = animator
         animator.startAnimation()
-        // 正常路径上 alpha / transform 会自己回到原值；万一被别的路径打断（又来一次转屏、视图要消失），这里补齐
+        // 淡出完成后把这块全屏模糊彻底藏掉（见 turnVeil 初始化）：留着就是白耗 GPU
+        animator.addCompletion { [weak self] _ in
+            guard let self, self.turnAnimator === animator else { return }
+            self.turnVeil.isHidden = true
+        }
         if video.alpha != turnBaseVideoAlpha { video.alpha = turnBaseVideoAlpha }
         if game.alpha != turnBaseGameAlpha { game.alpha = turnBaseGameAlpha }
+        // 收场之后「等待画面」那层该不该露出来（有画面就藏、真没画面才让转圈说话）由它自己判断
+        updateOverlay()
     }
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────

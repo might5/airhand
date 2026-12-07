@@ -163,6 +163,8 @@ pub enum Request {
         w: u16,
         h: u16,
         scale: Option<u16>,
+        /// 用户在控制端手点了「适配屏幕」：这一报也当作"就要这个尺寸"，与自适应开关无关
+        once: bool,
     },
     /// 打开 / 关掉自适应分辨率（见 `airhand_proto::session` 的 [`ControllerMsg::Adaptive`]）
     Adaptive(bool),

@@ -144,8 +144,14 @@ object Commands {
      * 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
      * （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
      */
-    fun viewport(sid: Int, w: Int, h: Int, scale: Int): JSONObject =
-        cmd("viewport", sid).put("w", w).put("h", h).put("scale", scale)
+    /**
+     * 本机屏幕的尺寸。[once] 为 true 表示这一报是用户手点「适配屏幕」发出来的：
+     * 自适应分辨率关着时对方也按这一次的尺寸重建（见 Rust 的 `ControllerMsg::Viewport`）
+     */
+    fun viewport(sid: Int, w: Int, h: Int, scale: Int, once: Boolean = false): JSONObject =
+        cmd("viewport", sid).put("w", w).put("h", h).put("scale", scale).also {
+            if (once) it.put("once", true)
+        }
 
     /** 打开 / 关掉对方的自适应分辨率（开着时本机报的屏幕尺寸才决定对方补屏那块虚拟显示器的大小） */
     fun adaptive(sid: Int, on: Boolean): JSONObject = cmd("adaptive", sid).put("on", on)

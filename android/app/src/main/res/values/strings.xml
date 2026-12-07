@@ -349,6 +349,7 @@
     <string name="unlock_send">Unlock</string>
     <string name="unlock_retry">Retry</string>
     <string name="turn_fitting">Adjusting screen</string>
+    <string name="turn_connecting">Connecting…</string>
     <string name="turn_waiting">Still adjusting…</string>
 
     <!-- Game keys: buttons and a joystick over the picture when controlling a computer -->

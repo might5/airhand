@@ -342,6 +342,7 @@
     <string name="unlock_send">解锁</string>
     <string name="unlock_retry">重试</string>
     <string name="turn_fitting">正在调整屏幕</string>
+    <string name="turn_connecting">正在连接…</string>
     <string name="turn_waiting">还在适配，稍等…</string>
 
     <!-- 游戏按键：控制电脑时叠在画面上的按钮和摇杆 -->

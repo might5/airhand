@@ -92,11 +92,14 @@ enum Commands {
     /// 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
     /// （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）
     /// `scale`：本机屏幕的缩放比例（百分之一，`nativeScale` × 100）：被控端按它挑补屏那块虚拟显示器的档位
-    static func viewport(_ sid: UInt32, _ w: Int, _ h: Int, _ scale: Int) -> JSON {
+    /// `once`：用户手点了「适配屏幕」——自适应分辨率关着时对方也按这一报的尺寸重建
+    /// （见 `airhand_proto::session` 的 `ControllerMsg::Viewport` 的 `once`）
+    static func viewport(_ sid: UInt32, _ w: Int, _ h: Int, _ scale: Int, once: Bool = false) -> JSON {
         var c = cmd("viewport", sid)
         c["w"] = w
         c["h"] = h
         c["scale"] = scale
+        if once { c["once"] = true }
         return c
     }
     /// 打开 / 关掉对方的自适应分辨率（`airhand_proto::session` 的 `ControllerMsg::Adaptive`）：开着时本机报的

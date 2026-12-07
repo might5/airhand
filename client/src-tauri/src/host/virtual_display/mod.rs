@@ -149,6 +149,10 @@ struct Wanted {
     /// 在界面上开了自适应分辨率的会话（见 [`Lease::want_adaptive`]）：只有它们报的尺寸算数
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     adaptive: HashSet<u64>,
+    /// 关着自适应分辨率、但手点过「适配屏幕」的会话（见 [`Lease::want_size`] 的 `once`）：
+    /// 它们**那一次**报的尺寸也算数，之后的窗口变化不再跟着（用户关开关就是不想让窗口牵着远端走）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    manual: HashSet<u64>,
     /// 自适应分辨率：正在等的尺寸和它是从什么时候起要的（稳定 [`SIZE_SETTLE`] 之后才建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     size_pending: Option<(Size, Instant)>,
@@ -181,12 +185,13 @@ impl Wanted {
     }
 
     /// 自适应分辨率该照谁的尺寸建：第一个还连着的控制端报上来的那个（先连的还没报、或者没报得出来时，
-    /// 看下一个）。`None`：谁都没报过，照默认的 1920×1080 建
+    /// 看下一个）。开着自适应的会话、和关着开关但手点过「适配屏幕」的会话，报的尺寸都算。
+    /// `None`：谁都没报过，照默认的 1920×1080 建
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn size_target(&self) -> Option<Size> {
         self.order
             .iter()
-            .filter(|id| self.adaptive.contains(id))
+            .filter(|id| self.adaptive.contains(id) || self.manual.contains(id))
             .find_map(|id| self.sizes.get(id).copied())
     }
 
@@ -405,7 +410,10 @@ impl Lease {
     /// 第一个还连着的控制端的尺寸就是补屏那块虚拟显示器的大小（见 [`wanted_size`]）。报 0 表示报不出可靠的尺寸，
     /// 当作没报
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub fn want_size(&self, width: u32, height: u32, scale: Option<u16>) {
+    ///
+    /// `once`：这一报是用户手点「适配屏幕」发出来的（见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）。
+    /// 自适应分辨率关着时它就只算这一次，马上按它建，不等 [`SIZE_SETTLE`]；开关开着时和普通的一报没区别
+    pub fn want_size(&self, width: u32, height: u32, scale: Option<u16>, once: bool) {
         let mut w = HUB.wants.lock().unwrap();
         // 已经走了的会话：不算数（尺寸自然的轮到下一个）
         if !w.sessions.contains(&self.session_id) {
@@ -422,9 +430,16 @@ impl Lease {
                     "the controller reported its viewport size"
                 );
                 w.sizes.insert(self.session_id, (size.0, size.1, scale));
+                if once {
+                    // 手点的那一下：这个会话算"手动适配过"，并且马上按它建（用户就在等这一下）
+                    w.manual.insert(self.session_id);
+                    w.size_pending = None;
+                    w.size_applied = w.size_target();
+                }
             }
             None => {
                 w.sizes.remove(&self.session_id);
+                w.manual.remove(&self.session_id);
             }
         }
         w.poke();
@@ -441,6 +456,9 @@ impl Lease {
         let changed = if on {
             w.adaptive.insert(self.session_id)
         } else {
+            // 关掉开关就是"别让远端跟着我走了"：连之前手点「适配屏幕」留下的那一次也一起清掉，回到默认尺寸。
+            // 之后用户再点「适配屏幕」时按新的那一下重建（见 `want_size`）
+            w.manual.remove(&self.session_id);
             w.adaptive.remove(&self.session_id)
         };
         if !changed {
@@ -467,6 +485,7 @@ impl Drop for Lease {
         w.order.retain(|&id| id != self.session_id);
         w.sizes.remove(&self.session_id);
         w.adaptive.remove(&self.session_id);
+        w.manual.remove(&self.session_id);
         if w.holders.remove(&self.session_id) && w.holders.is_empty() {
             // 打开防窥的都走了：接着开着，远程控制结束了才关（先锁屏，或者给断线的重连的时间，见 host::ending）
             w.linger = Some(now + PRIVACY_HOLD_MAX);

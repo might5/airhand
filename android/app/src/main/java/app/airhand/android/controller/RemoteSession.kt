@@ -745,7 +745,7 @@ class RemoteSession(
      * 会压住画面的上下边缘，按整屏尺寸建虚拟屏，桌面最上沿和最下沿正好被这几处挡住。
      * 用 [WindowInsets] 取到这些遮挡的高度并让出去，被控端建出来的宽高比就等于真正能看见的那块。
      */
-    private fun reportViewport(force: Boolean = false) {
+    private fun reportViewport(force: Boolean = false, once: Boolean = false) {
         val m = app.resources.displayMetrics
         val insets = usableInsets()
         // 有画面区自己的尺寸时以它为准：它扣掉了导航键条、刘海等一切实际压住画面的东西，
@@ -762,7 +762,7 @@ class RemoteSession(
             TAG,
             "reporting this screen's usable size ${w}x$h @${scale}% to the host (insets ${insets.first}x${insets.second})"
         )
-        command { Commands.viewport(it, w, h, scale) }
+        command { Commands.viewport(it, w, h, scale, once) }
     }
 
     /**
@@ -777,9 +777,14 @@ class RemoteSession(
         pushAdaptive()
     }
 
-    /** 手动「适配当前画面」：不管自适应开关，按现在的方向重报一次尺寸 */
+    /**
+     * 手动「适配当前画面」：不管自适应开关，按现在的方向重报一次尺寸
+     *
+     * 开关关着的时候这一报也带 `once`：对方只按这一次建，窗口后面怎么变都不再跟着
+     * （不然关了开关点它，对方那边根本没动静——它只认开着自适应的会话报的尺寸）
+     */
     fun fitViewport() {
-        reportViewport(force = true)
+        reportViewport(force = true, once = true)
         pushAdaptive()
     }
 

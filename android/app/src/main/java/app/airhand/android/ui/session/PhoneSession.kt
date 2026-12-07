@@ -325,6 +325,30 @@ fun PhoneSession(
     var turning by remember { mutableStateOf(false) }
     var turnSeen by remember { mutableStateOf(false) }
     var turnSlow by remember { mutableStateOf(false) }
+    // 首次连接（断线重连也一样）：一进来就把同一层过场盖上，一直转到被控端第一帧真的上屏。
+    // 会话在进这个页面之前就连上了的时候（回列表再进来、直连很快）也没有"连接中"那一帧，同样按这个来 ——
+    // iOS 见 `SessionController.trackConnectTurn`、桌面端见 `.turn-veil` 的 turning，三端一个行为
+    var connecting by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // 会话复用时解码器已经在出帧了：没有过场可言，别糊一下
+        if (session.framesShown.get() > 0) return@LaunchedEffect
+        connecting = true
+        turnSlow = false
+        val until = SystemClock.elapsedRealtime() + TURN_GIVE_UP_MS
+        while (SystemClock.elapsedRealtime() < until) {
+            val p = session.phase.value
+            if (session.framesShown.get() > 0) break
+            if (p == RemoteSession.Phase.Failed || p == RemoteSession.Phase.Ended) break
+            delay(TURN_POLL_MS)
+        }
+        if (session.framesShown.get() > 0) {
+            // 第一帧到了再稳一小会儿，别"亮一下就糊回去"
+            delay(TURN_SETTLE_MS)
+        }
+        connecting = false
+    }
+    // 转屏 / 重建 / 首次连接共用同一层玻璃：谁在等就盖着谁（见下面的 turnBlur、turnDim、盾、轨道球）
+    val veil = turning || connecting
     LaunchedEffect(landscape) {
         if (!turnSeen) {
             turnSeen = true
@@ -354,36 +378,36 @@ fun PhoneSession(
         turning = false
     }
     // 等超过 1.6 秒还没轮到新画面：文案换成「还在适配」，别让人对着球以为卡死了
-    LaunchedEffect(turning) {
-        if (!turning) return@LaunchedEffect
+    LaunchedEffect(veil) {
+        if (!veil) return@LaunchedEffect
         delay(TURN_LINGER_MS)
-        if (turning) turnSlow = true
+        if (veil) turnSlow = true
     }
     // 进：26dp 模糊 + 一层深色 + 微缩，0.26s 前段陡的曲线，看着像"一下就糊了"；
     // 出：先是模糊散开、再亮起来，0.52s 收得更慢，这才叫"渐渐清晰"
     // API 31 以下没有实时模糊（RenderEffect 是 12 才有的），这时 blur 是空操作，只能靠压得更实
     val liveBlur = remember { canBlurLive() }
     val turnBlur by animateDpAsState(
-        targetValue = if (turning && liveBlur) TURN_BLUR else 0.dp,
+        targetValue = if (veil && liveBlur) TURN_BLUR else 0.dp,
         animationSpec = tween(
-            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
-            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+            durationMillis = if (veil) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (veil) TURN_IN_CURVE else TURN_OUT_CURVE,
         ),
         label = "turnBlur",
     )
     val turnDim by animateFloatAsState(
-        targetValue = if (turning) turnDimTarget(liveBlur) else 0f,
+        targetValue = if (veil) turnDimTarget(liveBlur) else 0f,
         animationSpec = tween(
-            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
-            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+            durationMillis = if (veil) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (veil) TURN_IN_CURVE else TURN_OUT_CURVE,
         ),
         label = "turnDim",
     )
     val turnScale by animateFloatAsState(
-        targetValue = if (turning) 0.988f else 1f,
+        targetValue = if (veil) 0.988f else 1f,
         animationSpec = tween(
-            durationMillis = if (turning) TURN_IN_MS else TURN_OUT_MS,
-            easing = if (turning) TURN_IN_CURVE else TURN_OUT_CURVE,
+            durationMillis = if (veil) TURN_IN_MS else TURN_OUT_MS,
+            easing = if (veil) TURN_IN_CURVE else TURN_OUT_CURVE,
         ),
         label = "turnScale",
     )
@@ -407,7 +431,7 @@ fun PhoneSession(
 
         // 深色玻璃：压在模糊画面上的一层（顶亮底更暗，带一点反光），
         // 老设备（API < 31 实时模糊不生效）上单靠它也保证旧画面看不清
-        if (turning || turnDim > 0.01f) {
+        if (veil || turnDim > 0.01f) {
             Box(
                 Modifier
                     .matchParentSize()
@@ -424,7 +448,7 @@ fun PhoneSession(
 
         // 过渡期间铺一层透明的盾：手指还按在原地时不把误触发给对方的画面。
         // 收场时 `turning` 一变 false 它就连同玻璃一起没了，同一帧放行、不留悬挂计时器
-        if (turning) {
+        if (veil) {
             Box(
                 Modifier.matchParentSize().clickable(
                     indication = null,
@@ -435,19 +459,25 @@ fun PhoneSession(
 
         // 过场中央那枚玻璃球：方向 + 切换后的尺寸 + 一句进度；不拦触摸，收场自己淡掉
         AnimatedVisibility(
-            visible = turning,
+            visible = veil,
             enter = fadeIn(tween(TURN_IN_MS, easing = TURN_IN_CURVE)),
             exit = fadeOut(tween(TURN_OUT_MS, easing = TURN_OUT_CURVE)),
             modifier = Modifier.align(Alignment.Center),
         ) {
             TurnOrb(
                 icon = if (landscape) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
-                // 远端还没按新方向报尺寸时先按宽高互换给出预期，报来了就换真值
-                size = video?.let { (w, h) ->
-                    val (a, b) = if ((w >= h) == landscape) w to h else h to w
-                    "$a × $b"
+                // 远端还没按新方向报尺寸时先按宽高互换给出预期，报来了就换真值；
+                // 首次连接没有"切换后的尺寸"这回事，球上不写数字
+                size = if (connecting) {
+                    null
+                } else {
+                    video?.let { (w, h) ->
+                        val (a, b) = if ((w >= h) == landscape) w to h else h to w
+                        "$a × $b"
+                    }
                 },
                 slow = turnSlow,
+                connecting = connecting,
             )
         }
 
@@ -2067,7 +2097,7 @@ private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
  * [size] 是切换后的画面尺寸（远端还没按新方向报上来时先按宽高互换给出预期），[slow] 为真时进度那句换成「还在适配」。
  */
 @Composable
-internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean) {
+internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean, connecting: Boolean = false) {
     val spin = rememberInfiniteTransition(label = "turn")
     val outer by spin.animateFloat(
         initialValue = 0f,
@@ -2125,7 +2155,14 @@ internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean) {
             )
         }
         Text(
-            stringResource(if (slow) R.string.turn_waiting else R.string.turn_fitting),
+            stringResource(
+                when {
+                    // 首次连接不是"在适配屏幕"，而是还在等对面第一帧
+                    connecting -> R.string.turn_connecting
+                    slow -> R.string.turn_waiting
+                    else -> R.string.turn_fitting
+                },
+            ),
             color = Home.text2,
             style = MaterialTheme.typography.labelSmall,
             letterSpacing = 1.sp,

@@ -591,7 +591,7 @@ final class RemoteSession {
     /// 灵动岛就压在了画面顶上（iPhone Air 的灵动岛更靠下，压得更明显）。
     ///
     /// 缩放比例按百分之一报（2 倍屏报 200）：被控端按它决定补屏建成 1 倍还是 2 倍 HiDPI。
-    private func reportViewport(force: Bool = false) {
+    private func reportViewport(force: Bool = false, once: Bool = false) {
         main {
             let usable: CGSize
             let scale: CGFloat
@@ -617,7 +617,7 @@ final class RemoteSession {
             if !force, let last = self.lastViewport, last.w == w, last.h == h, last.scale == pct { return }
             self.lastViewport = (w, h, pct)
             Log.info("reporting this screen's usable size \(w)x\(h) @\(pct)% to the host")
-            self.command { Commands.viewport($0, w, h, pct) }
+            self.command { Commands.viewport($0, w, h, pct, once: once) }
         }
     }
 
@@ -632,8 +632,11 @@ final class RemoteSession {
     }
 
     /// 手动「适配当前画面」：不管自适应开关，按现在的方向重报一次尺寸
+    ///
+    /// 开关关着的时候这一报也带 `once`：对方只按这一次建，方向后面怎么变都不再跟着
+    /// （不然关了开关点它，对方那边根本没动静——它只认开着自适应的会话报的尺寸）
     func fitViewport() {
-        reportViewport(force: true)
+        reportViewport(force: true, once: true)
         pushAdaptive()
     }
 
