@@ -338,7 +338,7 @@ fun PhoneSession(
         while (SystemClock.elapsedRealtime() < until) {
             val p = session.phase.value
             if (session.framesShown.get() > 0) break
-            if (p == RemoteSession.Phase.Failed || p == RemoteSession.Phase.Ended) break
+            if (p is RemoteSession.Phase.Failed || p is RemoteSession.Phase.Ended) break
             delay(TURN_POLL_MS)
         }
         if (session.framesShown.get() > 0) {
