@@ -68,6 +68,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
           : c.cmd === "mic" ? [c.cmd, c.sid, c.enabled]
           : c.cmd === "privacy" ? [c.cmd, c.sid, c.on]
           : c.cmd === "view" ? [c.cmd, c.sid, plain(c.streams)]
+          : c.cmd === "adaptive" ? [c.cmd, c.sid, c.on]
           : [c.cmd, c.sid],
         );
       },
@@ -705,6 +706,8 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
 test("连上之后要把窗口尺寸重报一遍：首次连接也按窗口建屏，不用手动把自适应分辨率切一下", async () => {
   const h = sessionHarness(async () => granted);
   const s = h.session;
+  // 默认：自适应分辨率开着、自动模式
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
   Object.assign(s, {
     settings: { fps: 60, bitrateKbps: 8000, maxShort: 1080, adaptive: true, codec: "h265" },
     // 窗口 1440×900、2 倍屏：报出去的应该是设备像素
@@ -714,6 +717,10 @@ test("连上之后要把窗口尺寸重报一遍：首次连接也按窗口建�
   assert.deepEqual(plain(s.sentViewport), { w: 2880, h: 1800, scale: 200 });
   const viewports = h.calls.filter((c) => Array.isArray(c) && c[0] === "viewport");
   assert.deepEqual(viewports, [["viewport", 7]], "连上之后报了一次，不多不少");
+  // 「自适应分辨率」开关也得说一次：被控端只认开了它的控制端报的尺寸，没收到就按默认 1080p 建屏。
+  // 尺寸先到（对方先记下）、开关后到（这时它按记下的尺寸建，不用等稳定那 800ms）
+  const sent = h.calls.filter((c) => Array.isArray(c) && (c[0] === "viewport" || c[0] === "adaptive"));
+  assert.deepEqual(sent, [["viewport", 7], ["adaptive", 7, true]], "首次连接画质没变也要把开关带上");
 });
 
 test("首次连接的过场一直盖到第一帧画上屏，我在外层等 `turning`", () => {

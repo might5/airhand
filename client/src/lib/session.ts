@@ -570,10 +570,14 @@ export class RemoteSession {
     // 连接过程中设置变了（例如 Hello 先到，换了编码格式，那时还没有 sid 发不出去）：重发
     if (!sameQuality(this.effectiveSettings(), sent)) this.pushSettings();
     // 窗口尺寸连上之后必须重报一次（上面刚把记下的清了）：被控端是连上之后才建采集/补屏的，
-    // 挂在页面上时补报的那一次往往在连接建立之前就发出去了、到不了对方——
-    // 结果首次连接时它一直用默认尺寸，得把「自适应分辨率」切一下（`applyAdaptiveMode` 里会再报）
-    // 才按窗口对齐。这里 force：手动模式下对方同样得知道窗口多大，只是不出切换提示（过场本来盖着）
+    // 挂在页面上时补报的那一次往往在连接建立之前就发出去了、到不了对方。
+    // 这里 force：手动模式下对方同样得知道窗口多大，只是不出切换提示（过场本来盖着）
     this.pushViewport(true, false);
+    // 「自适应分辨率」开着的状态也必须说一次：被控端只认开了它的那个控制端报的尺寸（见 `pushAdaptive`），
+    // 没收到就一直按默认的 1080p 建屏。以前只在 `pushSettings` 里跟着画质一起发，首次连接画质没变、
+    // 那里不会跑，于是第一次连上总要「切手动再切回自动」（`applyAdaptiveMode` 会重发）才按窗口对齐。
+    // 顺序照 `pushSettings`：尺寸先到（对方先记下）、开关后到（这时它按记下的尺寸建，不用等稳定那 800ms）
+    this.pushAdaptive();
     // 兜底：对方一直不出画面（显示器离线、编码器起不来）时别把过场永远盖在画面区域上，
     // 到点放出来，空画面自己会说"没有画面"（见 turning）
     clearTimeout(this.firstFrameTimer);
