@@ -921,6 +921,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 淡出完成后把这块全屏模糊彻底藏掉（见 turnVeil 初始化）：留着就是白耗 GPU
         animator.addCompletion { [weak self] _ in
             guard let self, self.turnAnimator === animator else { return }
+            self.turnVeil.alpha = 0
             self.turnVeil.isHidden = true
         }
         if video.alpha != turnBaseVideoAlpha { video.alpha = turnBaseVideoAlpha }
