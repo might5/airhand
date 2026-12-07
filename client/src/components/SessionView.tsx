@@ -473,6 +473,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   const st = s.stats;
   const live = s.state === "live";
+  /** 过场还在等画面（连接中，或者刚连上但第一帧还没画上屏）：球里不摆方向和尺寸 */
+  const connecting = !live || !s.painted;
   const MouseIcon = MOUSE_ICONS[s.mouseMode];
   // 同时看着好几个显示器（多屏）
   const showingAll = s.allDisplays && s.shown.length > 1;
@@ -1150,7 +1152,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
       </header>
 
       <div
-        className={`stage ${dropping ? "dropping" : ""} ${s.resizing && s.state === "live" ? "turning" : ""}`}
+        // `turning`：换尺寸 / 重建画面时糊掉旧画面；首次连接（含重连）时也从一开始就糊上，
+        // 一直盖到第一帧画面真的画上屏（见 RemoteSession.turning）
+        className={`stage ${dropping ? "dropping" : ""} ${s.turning ? "turning" : ""}`}
         // 拖到画面上的文件（文件夹也行）：放进对方的剪贴板，在对方那里粘贴（见 files.ts）。桌面版的窗口里拖放由 Tauri 接管
         onDragOver={(e) => {
           if (api.kind !== "web" || !live || !e.dataTransfer.types.includes("Files")) return;
@@ -1172,14 +1176,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
         <CanvasHost s={s} interactive={s.state === "live"} />
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
 
-        {/* 正在按新尺寸重排远端画面（手动点「适配当前窗口」、或自动模式下窗口变了）：
-            画面整个糊掉 + 一层深色玻璃，正中一颗玻璃球写着切换后的尺寸。
+        {/* 过场层：连接中（首次连接 / 重连，一直盖到第一帧上屏）、换尺寸、重建画面都用这一套——
+            画面整个糊掉 + 一层深色玻璃，正中一颗玻璃球。
             这一层常驻挂载（进出都有过渡，收场时不会突然消失），`.on` 的时候才拦触摸。
             和 iOS 的 TurnOrb、Android 的 TurnOrb 是同一套观感与参数（见 styles.css 的 --turn-*） */}
-        <div
-          className={`turn-layer ${s.resizing && s.state === "live" ? "on" : ""}`}
-          aria-hidden={!(s.resizing && s.state === "live")}
-        >
+        <div className={`turn-layer ${s.turning ? "on" : ""}`} aria-hidden={!s.turning}>
           <div className="turn-veil" />
           <div
             className="turn-orb"
@@ -1190,23 +1191,38 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <div className="turn-rings">
               <span className="turn-ring outer" />
               <span className="turn-ring inner" />
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-                   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                {s.resizingLandscape
-                  ? <rect x="2.5" y="6.5" width="19" height="11" rx="2.6" />
-                  : <rect x="6.5" y="2.5" width="11" height="19" rx="2.6" />}
-              </svg>
+              {/* 连接中还没有"要转去哪个方向"：不摆那张横竖屏图标，只留两颗轨道 */}
+              {!connecting && (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+                     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {s.resizingLandscape
+                    ? <rect x="2.5" y="6.5" width="19" height="11" rx="2.6" />
+                    : <rect x="6.5" y="2.5" width="11" height="19" rx="2.6" />}
+                </svg>
+              )}
             </div>
-            {s.resizeSize && <div className="turn-size">{s.resizeSize}</div>}
+            {s.resizeSize && !connecting && <div className="turn-size">{s.resizeSize}</div>}
             <div className="turn-label">
-              {s.rebuilding
-                ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
-                : (s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting"))}
+              {s.state !== "live"
+                ? (s.state === "reconnecting" ? t("session.reconnecting") : t("session.connecting"))
+                : connecting
+                  ? t("session.turnFirstFrame")
+                  : s.rebuilding
+                    ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
+                    : (s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting"))}
             </div>
+            {/* 连接中把原先那张浮层卡片里的两条小字（上次断开的原因、第几次重试）挪到球下面 */}
+            {connecting && s.closedReason && (
+              <div className="turn-note">{problemText(s.closedReason)}</div>
+            )}
+            {connecting && s.retries > 0 && (
+              <div className="turn-note">{t("session.attempt", { n: s.retries })}</div>
+            )}
           </div>
         </div>
 
-        {s.state !== "live" && (
+        {/* 连接中（connecting / reconnecting）不摆这张卡片：交给上面的过场层，一直盖到第一帧上屏 */}
+        {(s.state === "closed" || s.state === "waiting") && (
           <div className="stage-overlay">
             {s.state === "closed" ? (
               <div className="overlay-card">
@@ -1256,22 +1272,17 @@ export function SessionView({ s }: { s: RemoteSession }) {
                   </button>
                 </div>
               </div>
-            ) : (
-              <div className="overlay-card">
-                <span className="spinner large" />
-                <div className="overlay-title">
-                  {s.state === "reconnecting" ? t("session.reconnecting") : t("session.connecting")}
-                </div>
-                {s.closedReason && <div className="muted small">{problemText(s.closedReason)}</div>}
-                {s.retries > 0 && <div className="muted small">{t("session.attempt", { n: s.retries })}</div>}
-              </div>
-            )}
+            ) : null}
           </div>
         )}
 
         {/* 画面顶部那一列提示：解锁摆在最上面（要用户动手的那两种带按钮），其余通知排在下面 */}
         <div className="top-stack">
-          <UnlockStatus s={s} onAsk={(reason) => s.askUnlock(reason)} />
+          <UnlockStatus
+            s={s}
+            onAsk={(reason) => s.askUnlock(reason)}
+            onRetry={(reason) => void s.retryUnlock(reason)}
+          />
           {s.notice && (
             <div className="notice" onClick={() => s.dismissNotice()}>
               <IconWarn size={16} />

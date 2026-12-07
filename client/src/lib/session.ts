@@ -114,11 +114,6 @@ const RESIZE_GIVE_UP_MS = 8000;
  * 进场动画走完（和 `--turn-in` 同样的 260ms）就把画面放出来，别糊着空等 8 秒
  */
 const RESIZE_LOCAL_MS = 260;
-/**
- * 「重建画面」过场的最短展示（见 `rebuildCaptureHint`）：重建时尺寸没变，旧帧还在往上报，
- * 收场条件会立刻满足，不给一档时间那颗球根本转不起来（iOS 那边是 `TurnMotion.rebuildMinShow`）
- */
-const REBUILD_MIN_MS = 700;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -323,14 +318,19 @@ export class RemoteSession {
   resizeSize = "";
   /** 这次过场是「重建画面」而不是换尺寸（见 rebuildCaptureHint）：尺寸没变、不写数字，文案也换成重建 */
   rebuilding = false;
+  /**
+   * 这次连接有没有过一帧画面画上屏（连上之后重置，见 start）。
+   * 首次连接的过场要一直盖到第一帧出来（见 `turning`），不能只等 hello
+   */
+  painted = false;
   /** 开始切的时候画面是多大（用来认出"还是旧尺寸的帧"） */
   private resizeFrom: { w: number; h: number } | null = null;
-  /** 「重建画面」过场的起点时刻：旧帧还在往上报，收场条件会提早满足，靠它保证球转够时间 */
-  private rebuildStartedAt = 0;
   private resizeSlowTimer: number | undefined;
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
   private resizeLocalTimer: number | undefined;
+  /** 首次连接的过场不能一直盖着：对方迟迟不出画面时到点放出来（见 start） */
+  private firstFrameTimer: number | undefined;
   private viewTimer: number | undefined;
   /** 最近一次想改显示区域要的大小的时刻（与 performance.now() 同一时基） */
   private viewAt = -Infinity;
@@ -514,6 +514,8 @@ export class RemoteSession {
     this.unlockState = { kind: "idle" };
     this.unlockTries = 0;
     this.attemptAt = performance.now();
+    // 新的一次连接：第一帧还没来（首次连接的过场要一直盖到画面出来，见 turning）
+    this.painted = false;
     let info;
     // 开始时的画质、要不要声音、看哪几个显示器在端到端握手里就告诉对方：它一开始就按这个建编码器，
     // 不用先建一个默认的再重建（重连时知道对方有哪些显示器；第一次连时不知道，对方先看主显示器）
@@ -567,6 +569,19 @@ export class RemoteSession {
     this.closedReason = null;
     // 连接过程中设置变了（例如 Hello 先到，换了编码格式，那时还没有 sid 发不出去）：重发
     if (!sameQuality(this.effectiveSettings(), sent)) this.pushSettings();
+    // 窗口尺寸连上之后必须重报一次（上面刚把记下的清了）：被控端是连上之后才建采集/补屏的，
+    // 挂在页面上时补报的那一次往往在连接建立之前就发出去了、到不了对方——
+    // 结果首次连接时它一直用默认尺寸，得把「自适应分辨率」切一下（`applyAdaptiveMode` 里会再报）
+    // 才按窗口对齐。这里 force：手动模式下对方同样得知道窗口多大，只是不出切换提示（过场本来盖着）
+    this.pushViewport(true, false);
+    // 兜底：对方一直不出画面（显示器离线、编码器起不来）时别把过场永远盖在画面区域上，
+    // 到点放出来，空画面自己会说"没有画面"（见 turning）
+    clearTimeout(this.firstFrameTimer);
+    this.firstFrameTimer = window.setTimeout(() => {
+      if (this.painted || this.disposed) return;
+      this.painted = true;
+      this.emit();
+    }, RESIZE_GIVE_UP_MS);
     // 看哪几个显示器：对方按握手里的开始（空的是主显示器）。Hello 先到了的话，现在想看的可能已经不一样了
     if (view.length) this.sentView = view;
     this.updateView(true);
@@ -700,6 +715,7 @@ export class RemoteSession {
     this.disposed = true;
     this.attempt.invalidate();
     clearTimeout(this.retryTimer);
+    clearTimeout(this.firstFrameTimer);
     this.input.dispose();
     this.view.dispose();
     clearTimeout(this.viewTimer);
@@ -905,6 +921,24 @@ export class RemoteSession {
       return;
     }
     await this.sendUnlock(password, false);
+  }
+
+  /**
+   * 失败条上点「重试」：本机存着密码就直接再投一次（不再弹窗让人重输一遍同样的东西）；
+   * 没存过密码、或者这一轮已经手动重试到 [MAX_TRIES] 次了才弹窗要密码——
+   * 后者是为了让人换个密码试，而不是拿同一个密码一直打对方的锁屏
+   */
+  async retryUnlock(reason: UnlockFailure | null = null): Promise<void> {
+    if (!this.unlockable || this.disposed) return;
+    if (this.unlockTries < MAX_TRIES) {
+      const password = await loadPassword(this.hostKey);
+      if (this.disposed || this.sid === null) return;
+      if (password !== null && password !== "") {
+        await this.sendUnlock(password, false);
+        return;
+      }
+    }
+    this.askUnlock(reason);
   }
 
   /**
@@ -1147,8 +1181,11 @@ export class RemoteSession {
     const dpr = devicePixelRatio || 1;
     const size = this.measureViewport();
     if (size) this.viewport = size;
-    // 窗口尺寸变了就重报（见 pushViewport）；连上那会儿画面还没摆出来、量不到的，摆出来时在这里补
-    this.pushViewport(true, false);
+    // 窗口尺寸变了就重报（见 pushViewport）；连上那会儿画面还没摆出来、量不到的，摆出来时在这里补。
+    // 自适应分辨率开着（自动模式）时，拖边框 / 最大化就是在给对方换分辨率：这里连过场一起挂上
+    // （见 showResizeHint），新尺寸的第一帧上来之前画面一直糊着，不会先猛地跳一下再糊。
+    // 手动模式、或者对方不重建屏（自适应分辨率关着、画面只是本机缩放）时不出过场，只补报尺寸
+    this.pushViewport(true, this.resizeHintNeeded());
     // 画面的显示区域（设备像素；原始大小显示时不按窗口缩放）
     const area = this.nativeScale ? null : this.viewport;
     const enhance = this.enhanceLevel;
@@ -1166,7 +1203,7 @@ export class RemoteSession {
       box = size;
       // 1:1 显示，或者画面增强时 canvas 就是显示的大小（Worker 按同样的算法放大好了）：不能再让浏览器插值
       snap = size.exact || renderPlan(fw, fh, area, enhance).enhance;
-      this.sendLayout(m, area, enhance);
+      this.sendLayout(m, area ? { w: area.w, h: area.h } : null, enhance);
     } else if (main.length > 1) {
       const placed = layoutTiles(placeDisplays(main.map((i) => this.displays[this.shown[i]])), area);
       tiles = placed.tiles;
@@ -1659,6 +1696,18 @@ export class RemoteSession {
   }
 
   /**
+   * 窗口尺寸变了（拖边框、最大化、换到另一块屏）要重报时，过场要不要一起挂上（见 pushViewport）：
+   *
+   * 只有"自适应分辨率开着、并且是自动模式"才挂——这两样都满足时窗口尺寸变了就等于让对方重建显示器，
+   * 画面会整个换一遍尺寸，得盖着过场；手动模式只在点「适配当前窗口」时换（那次由 showResizeHint 自己挂），
+   * 自适应关着时画面只是本机缩放，都不该挂。
+   */
+  private resizeHintNeeded(): boolean {
+    const { adaptiveRes, adaptiveMode } = store.get();
+    return adaptiveRes && adaptiveMode !== "manual";
+  }
+
+  /**
    * 把窗口的大小告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
    *
    * * 自动模式：跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP`
@@ -1687,6 +1736,20 @@ export class RemoteSession {
     this.sentViewport = size;
     this.command({ cmd: "viewport", sid: this.sid, w: size.w, h: size.h, scale: size.scale });
     if (hint) this.showResizeHint(size);
+  }
+
+  /**
+   * 过场层现在该不该盖着（见 SessionView 的 `stage turning` 与 turn-layer）：
+   *
+   * * 首次连接 / 重连：从开始连就一直盖着，直到第一帧画面真的画上屏（`painted`）——
+   *   以前只看 hello，连上那一刻就撤了，中间那截"连上了但画面还没来"是空窗；
+   * * 换尺寸 / 重建画面：见 `resizing`。
+   */
+  get turning(): boolean {
+    if (this.disposed) return false;
+    if (this.state === "connecting" || this.state === "reconnecting") return true;
+    if (this.state !== "live") return false;
+    return this.resizing || !this.painted;
   }
 
   /**
@@ -1725,13 +1788,12 @@ export class RemoteSession {
    * 菜单里「重建画面」的过场：发的就是那条 `restartCapture`，被控端重启采集的这段时间画面本来就是断的，
    * 与其黑一下再猛地回来，不如把换尺寸那套过场盖上去——玻璃糊掉旧画面、球转起来，等新画面重新上屏再散开。
    *
-   * 和 [showResizeHint] 的差别只有两处：尺寸没变（球里不写数字，也不拿尺寸当收场条件），
-   * 以及旧帧还在往上报，容易一挂上就收，所以给一档最短展示（[REBUILD_MIN_MS]）。
+   * 和 [showResizeHint] 的差别只有两处：尺寸没变（球里不写数字，也不拿尺寸当收场条件）；
+   * 收场同样不看时长——新采集的第一帧画上屏、稳住 [RESIZE_SETTLE_MS] 就散（见 onPainted）。
    */
   rebuildCaptureHint() {
     this.resizing = true;
     this.rebuilding = true;
-    this.rebuildStartedAt = performance.now();
     this.resizingLandscape = this.lastFrameLandscape();
     this.resizeSize = "";
     this.resizingSlow = false;
@@ -1747,8 +1809,6 @@ export class RemoteSession {
       this.emit();
     }, RESIZE_SLOW_MS);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
-    // 最短展示：球先转起来，别让过场一闪而过
-    this.resizeLocalTimer = window.setTimeout(() => this.endResizeHint(), REBUILD_MIN_MS);
     this.emit();
   }
 
@@ -1765,17 +1825,21 @@ export class RemoteSession {
    * 旧尺寸的帧（尺寸压根没换，比如对方没开自适应分辨率）不算，不拿它凑数。
    */
   private onPainted(w: number, h: number) {
-    if (!this.resizing) return;
+    // 这一路画面真的画上屏了：首次连接的过场等到这里才算连接完成（见 turning）
+    const first = !this.painted;
+    this.painted = true;
+    clearTimeout(this.firstFrameTimer);
+    if (!this.resizing) {
+      if (first) this.emit();
+      return;
+    }
     const from = this.resizeFrom;
     if (from && from.w === w && from.h === h) return;
     // 重建画面时球里不写数字（尺寸压根没换，写出来就是原地重复当前值）
     if (!this.rebuilding) this.resizeSize = `${w} × ${h}`;
     clearTimeout(this.resizeSettleTimer);
-    // 重建还要把「最短展示」剩下的那截等完，不然球刚亮就灭了
-    const wait = this.rebuilding
-      ? Math.max(RESIZE_SETTLE_MS, REBUILD_MIN_MS - (performance.now() - this.rebuildStartedAt))
-      : RESIZE_SETTLE_MS;
-    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), wait);
+    // 不看固定时长：新画面的第一帧到了，再等它稳一小会儿就散开（重建画面也一样）
+    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_SETTLE_MS);
     this.emit();
   }
 

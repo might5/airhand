@@ -251,6 +251,7 @@
     <!-- 远程画面 -->
     <string name="session_connecting">正在连接 %1$s…</string>
     <string name="session_waiting_video">正在等待画面…</string>
+    <string name="session_connecting_video">正在连接画面…</string>
     <string name="session_reconnecting">连接中断，正在重连…</string>
     <string name="session_waiting_host">%1$s 已离线</string>
     <string name="session_waiting_host_detail">对方重新上线后会自动连接</string>

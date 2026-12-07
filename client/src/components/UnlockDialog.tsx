@@ -38,9 +38,12 @@ import { IconLock, IconWarn } from "./Icons";
 export function UnlockStatus({
   s,
   onAsk,
+  onRetry,
 }: {
   s: RemoteSession;
   onAsk: (reason: UnlockFailure | null) => void;
+  /** 失败条上的「重试」：存着密码就直接再投一次，没存着才弹窗（见 RemoteSession.retryUnlock） */
+  onRetry?: (reason: UnlockFailure | null) => void;
 }) {
   const t = useT();
   useSession(s);
@@ -91,7 +94,7 @@ export function UnlockStatus({
       <IconWarn size={16} />
       <span>{failureText(st.reason)}</span>
       {retriable(st.reason) && (
-        <button className="primary-btn small" onClick={() => onAsk(st.reason)}>
+        <button className="primary-btn small" onClick={() => (onRetry ?? onAsk)(st.reason)}>
           {t("unlock.retry")}
         </button>
       )}

@@ -40,6 +40,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -249,6 +251,20 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
     val ctx = LocalContext.current
     val phase by session.phase.collectAsState()
     val video by session.videoSize.collectAsState()
+    // 第一帧真的画上屏了没有：Live 只说明会话建好了，那一刻到第一帧出来之间画面还是空的，
+    // 这层"正在接画面"得一直盖到这会儿才撤（桌面端 / iOS 的 `painted` 同一个意思）
+    val painted by session.painted.collectAsState()
+    // 兜底：Live 之后过了给过场的那个时限还没等到第一帧（对方画面完全静止、关键帧又没回来），
+    // 别一直盖着——和转屏过场同一档放弃时间（见 TurnTransition）
+    var paintGaveUp by remember { mutableStateOf(false) }
+    LaunchedEffect(phase) {
+        paintGaveUp = false
+        if (phase is RemoteSession.Phase.Live) {
+            delay(TURN_GIVE_UP_MS)
+            paintGaveUp = true
+        }
+    }
+    val paintedNow = painted || paintGaveUp
     val name by session.hostName.collectAsState()
     val who = name.ifBlank { Code.format(session.code) }
     LaunchedEffect(phase) { if (phase is RemoteSession.Phase.Closed) onExit() }
@@ -257,7 +273,17 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
 
     val st: St? = when (val p = phase) {
         RemoteSession.Phase.Connecting -> St(true, ctx.getString(R.string.session_connecting, who), null, false, false, true)
-        RemoteSession.Phase.Live -> if (video == null) St(true, ctx.getString(R.string.session_waiting_video), null, false, false, false) else null
+        // 会话建好了但第一帧还没上屏：接着盖"正在接画面"，别让人对着黑屏不知道在等什么
+        RemoteSession.Phase.Live -> if (video != null && paintedNow) {
+            null
+        } else {
+            St(
+                true,
+                ctx.getString(if (video == null) R.string.session_waiting_video else R.string.session_connecting_video),
+                // 画面还没出来就按"盖着"算：这会儿点屏幕是点在空气上（远端照样收到），别让人误操作
+                null, false, false, true,
+            )
+        }
         is RemoteSession.Phase.Reconnecting -> St(true, ctx.getString(R.string.session_reconnecting), Messages.problem(ctx, p.reason), false, false, true)
         is RemoteSession.Phase.WaitingHost -> St(true, ctx.getString(R.string.session_waiting_host, who), ctx.getString(R.string.session_waiting_host_detail), true, false, true)
         is RemoteSession.Phase.Ended -> St(false, ctx.getString(R.string.session_ended), Messages.problem(ctx, p.reason), true, true, true)

@@ -22,7 +22,7 @@ test("decoder configure errors recover; late output is closed without drawing", 
     canvas: { width: 16, height: 16 } as any,
     ctx: { drawImage() { drawn++; } } as any,
     sync: { onVideo: (_h: number, now: number) => now } as any,
-    requestKeyframe() { keys++; }, unsupported() { unsupported++; }, recovered() {}, resized() {},
+    requestKeyframe() { keys++; }, unsupported() { unsupported++; }, recovered() {}, resized() {}, painted() {},
   });
   const key = { seq: 1, key: true, codec: "av1" as const, width: 16, height: 16, captureUs: 0 };
   const data = new Uint8Array(1);
@@ -62,6 +62,8 @@ test("画面增强：canvas 变成显示的大小、用最后一帧马上重画�
   const draws: any[][] = [];
   const ctx: any = { drawImage: (...args: any[]) => draws.push([...args, ctx.imageSmoothingQuality]) };
   const sizes: number[][] = [];
+  /** 「新尺寸的第一帧画上屏了」（session 靠它开始散开过场的模糊，见 lib/session.ts 的 onPainted） */
+  const painted: number[][] = [];
   const enhanced: any[][] = [];
   let enhanceWorks = true;
   const enhancedCanvas = { width: 0, height: 0 };
@@ -70,6 +72,7 @@ test("画面增强：canvas 变成显示的大小、用最后一帧马上重画�
     sync: { onVideo: (_h: number, now: number) => now } as any,
     requestKeyframe() {}, unsupported() {}, recovered() {},
     resized: (w, h) => sizes.push([w, h]),
+    painted: (w, h) => painted.push([w, h]),
     enhance: (frame, w, h, level) => {
       enhanced.push([frame.timestamp, w, h, level]);
       return enhanceWorks ? enhancedCanvas as any : null;

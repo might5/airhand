@@ -118,6 +118,15 @@ class RemoteSession(
      * 只认这个数往上涨，不拿旧画面凑数（iOS 的 `decoder.framesShown`、桌面端的 firstFrame 同理）。
      */
     val framesShown = AtomicLong(0)
+    /**
+     * 画面真的画到屏幕上了（第一次 [framesShown] 往上涨）：`Phase.Live` 只说明会话建好了，
+     * 这一刻到第一帧解码上屏之间画面还是空的。界面上那层"正在连接 / 正在接画面"要一直盖到这里
+     * （iOS 的 `painted`、桌面端的 `painted` 同理），重连时清空。
+     */
+    val painted = MutableStateFlow(false)
+    /** 这一轮连接从第几帧开始算上屏（[framesShown] 是累计的，重连后不归零，见 [resetPainted]） */
+    @Volatile
+    private var paintBase = 0L
     val cursor = MutableStateFlow(CursorState())
     val audioOn = MutableStateFlow(app.settings.value.audio)
     val avSyncOn = MutableStateFlow(app.settings.value.avSync)
@@ -213,7 +222,11 @@ class RemoteSession(
         requestKeyframe = { command { Commands.keyframe(it) } },
         onTooLarge = { c, w, h -> onTooLarge(c, w, h) },
         onStats = { decoderStats.value = it },
-        onFrame = { framesShown.incrementAndGet() },
+        onFrame = {
+            // 第一帧真的上屏了：界面上那层"正在接画面"到这会儿才撤（见 painted）。
+            // framesShown 是累计的，重连后不会回到 0，所以拿这一轮的基线比（见 resetPainted）
+            if (framesShown.incrementAndGet() > paintBase) painted.value = true
+        },
     )
 
     /** 收到过本机解码器放不下的画面：按画面尺寸算出的短边上限（只对那种格式有效；对方换了屏幕 / 转了屏就作废） */
@@ -392,6 +405,8 @@ class RemoteSession(
     private fun onConnected(h: Long, ok: JSONObject) {
         handle = h
         sid = ok.getInt("sid")
+        // 新的一次连接：这一次的第一帧还没来（界面上的"正在接画面"要一直盖到它出来，见 painted）
+        resetPainted()
         // 光标的槽位是被控端为一个会话分配的：新的会话从头开始
         cursorSlots.clear()
         // 防窥模式：对方在 Hello 之后重新说（要不要开着已经在握手里告诉它了）
@@ -415,6 +430,13 @@ class RemoteSession(
     private fun onHello() {
         app.devices.connected(code, grantName, grantOs, resume ?: "", hostKey)
         connectedOnce = true
+        // 会话真建起来了，按现在的窗口尺寸**无条件**重报一次（和桌面端 hello 分支一样）：
+        // 被控端是连上之后才按这个尺寸建补屏用的虚拟显示器，而首连那次上报（见 sendSettings 的
+        // 首次上报）往往发生在画面区还没量出来的时候，报的是整屏扣系统栏的近似值——只报一次的话
+        // 首连就留黑边；重连时对方可能是新起的进程，更得重新知道一次。手动模式下也照报，对方同样
+        // 得知道窗口多大，只是界面上的过场不归它管（见 fitViewport）
+        sentViewport = true
+        reportViewport(force = true)
         _phase.value = Phase.Live
     }
 
@@ -917,6 +939,30 @@ class RemoteSession(
         unlockState.value = UnlockState.Asking(reason)
     }
 
+    /**
+     * 上一次没能解锁、用户点了画面上那条提示的「重试」：存着密码就直接拿它再投一次（不弹窗），
+     * 没存着、或者这一轮已经试满 [MAX_UNLOCK_TRIES] 次了才问用户。
+     * 桌面端的 `retryUnlock`、iOS 的 `retryUnlock` 都是这个意思——重试不该先把输密码的框怼到脸上。
+     */
+    fun retryUnlock(reason: UnlockFailure? = null) {
+        if (closed || !unlockable.value) return
+        if (unlockTries >= MAX_UNLOCK_TRIES) {
+            askUnlock(reason)
+            return
+        }
+        // 读 Keystore 放到 IO：拿到的是明文，只在这一小段里用
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { UnlockStore.load(app, hostKey) }
+            if (closed || !unlockable.value) return@launch
+            // 这中间已经发出去了、或者已经弹了输密码的框：不重复发起
+            when (unlockState.value) {
+                is UnlockState.Asking, is UnlockState.Sending -> return@launch
+                else -> Unit
+            }
+            if (saved != null) sendUnlock(saved) else askUnlock(reason)
+        }
+    }
+
     /** 用户不输了 */
     fun cancelUnlock() {
         if (unlockState.value is UnlockState.Asking) unlockState.value = UnlockState.Idle
@@ -957,6 +1003,15 @@ class RemoteSession(
         unlockTries++
         unlockState.value = UnlockState.Sending
         command { Commands.unlock(it, password) }
+    }
+
+    /**
+     * 这一轮连接的第一帧还没上屏（见 [painted]）：每次连接建立时重置。
+     * [framesShown] 是累计的、重连后不归零，所以基线挪到当前的帧数。
+     */
+    private fun resetPainted() {
+        paintBase = framesShown.get()
+        painted.value = false
     }
 
     /** 新的会话、会话断了：解锁状态清空（存下来的密码留着） */

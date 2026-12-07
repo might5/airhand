@@ -205,8 +205,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         static let scale: CGFloat = 0.988
         /// 等得太久（对方迟迟没把新画面送来）换成「还在适配」文案的时刻
         static let lingerAfter: TimeInterval = 1.6
-        /// 「重建画面」最短展示：旧流还在出帧，收场条件会提早满足，给球一点转起来的时间
-        static let rebuildMinShow: TimeInterval = 0.7
         /// 兜底：对方一直不换（自适应分辨率关着、机器卡住）时也不能一直盖着
         static let giveUpAfter: TimeInterval = 8
     }
@@ -502,6 +500,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         view.setNeedsLayout()
     }
 
+    /// 界面这一会儿是横是竖：连接刚开始时 `view.bounds` 还是零，退回去看屏幕
+    private var viewIsLandscape: Bool {
+        let b = view.bounds
+        if b.width > 1, b.height > 1 { return b.width > b.height }
+        if let s = view.window?.windowScene?.screen.bounds, s.width > 1, s.height > 1 { return s.width > s.height }
+        return false
+    }
+
     private func sessionChanged() {
         _ = session.phase
         _ = session.videoSize
@@ -520,10 +526,38 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.hello
         updateMode()
         updateOverlay()
+        trackConnectTurn()
         view.setNeedsLayout()
         if session.phase != .live {
             game.releaseAll()
             releaseKeys()
+        }
+    }
+
+    /// 首次连接（断线重连也一样）从头就把过场盖上：连接中那块转圈的界面不再是"什么都没有"，
+    /// 而是糊掉的画面 + 一颗球，一直转到被控端第一帧画上屏（见 `turnTick`）。
+    /// 连不上（失败 / 结束 / 断开）时立刻撤：失败原因和重试按钮不能被过场盖着。
+    private func trackConnectTurn() {
+        switch session.phase {
+        case .connecting, .reconnecting:
+            guard !turnUI.visible else { return }
+            beginTransition(landscape: viewIsLandscape, size: nil, rebuild: false)
+            turnUI.connecting = true
+            turnFramesAtSize = 0
+            // 首次连接没有"等太久就放弃"这一说：连不上会走失败态，那时才撤（上面的 case）
+            turnWork?.cancel()
+            turnWork = nil
+        case .live:
+            // 连上了却一直不出帧（对方显示器离线、编码器起不来）：别把过场永远盖着，
+            // 到点撤掉，让底下的空画面自己说话
+            guard turnUI.connecting, turnUI.visible, turnWork == nil else { return }
+            let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
+            turnWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + TurnMotion.giveUpAfter, execute: work)
+        case .failed, .ended, .closed:
+            if turnUI.connecting, turnUI.visible { finishTurn() }
+        default:
+            break
         }
     }
 
@@ -763,6 +797,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnAnimator?.stopAnimation(true)
         turnUI.landscape = landscape
         turnUI.rebuild = rebuild
+        // 转屏 / 重建画面的过场不走"正在连接"那套文案（首次连接会在返回后自己置上）
+        turnUI.connecting = false
         turnUI.size = size
         turnUI.lingering = false
         turnUI.visible = true
@@ -807,6 +843,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         let now = CACurrentMediaTime()
         let elapsed = now - turnStartedAt
+        // 首次连接：没有尺寸可比，也没有"切换"这回事 —— 连接成功、第一帧画上屏、尺寸稳住就散。
+        // 门槛只有进动画那一档（模糊得先铺满，否则会"糊一下又清楚"），不额外等一个展示时长
+        if turnUI.connecting {
+            if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
+            let firstFrame = session.phase == .live && session.decoder.framesShown > 0
+            let steady = now - videoSizeChangedAt >= 0.25
+            if elapsed >= TurnMotion.inDuration, firstFrame, steady { finishTurn() }
+            return
+        }
         // 自适应分辨率关着的时候对方本来就不会重建那块屏，尺寸永远不变：这时本机重排完就算切换完成。
         // 「重建画面」本来就不改尺寸，同理不拿尺寸当条件
         let sizeMoved = turnUI.rebuild || !app.settings.adaptiveRes || session.videoSize != turnStartSize
@@ -816,11 +861,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let settled = now - videoSizeChangedAt >= 0.25
         // 等太久：文案换成「还在适配」，别让人对着球以为卡死
         if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
-        // 前一条不是固定时长收场：模糊还没铺满（进动画没走完）时不许开始清晰化，否则会出现"糊一下又清楚"。
-        // 重建画面时旧流其实还在出帧，条件会比转屏更早满足 —— 那颗球还没转起来就收掉等于没有过场，
-        // 所以这里给一档更长的最短展示
-        let gate = turnUI.rebuild ? TurnMotion.rebuildMinShow : TurnMotion.inDuration
-        if elapsed >= gate, sizeMoved, frames, settled { finishTurn() }
+        // 唯一的门槛是进动画走完（模糊还没铺满时不许开始清晰化，否则会"糊一下又清楚"）。
+        // 除此之外不看时长：新画面的第一帧上屏、尺寸稳住就散 —— 快就快散，慢就一直等到画面来
+        if elapsed >= TurnMotion.inDuration, sizeMoved, frames, settled { finishTurn() }
     }
 
     private func finishTurn() {
@@ -832,6 +875,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnUI.visible = false
         turnUI.lingering = false
         turnUI.rebuild = false
+        turnUI.connecting = false
         // 放行就在这一帧：过场结束立刻能点
         turnHost.view.isUserInteractionEnabled = false
         // 由模糊转清晰：玻璃 0.52 秒淡出（easeOutQuint，尾巴长），画面从 0.988 缩回原大小

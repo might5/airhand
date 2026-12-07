@@ -107,10 +107,11 @@ struct SessionBanner: View {
         case .done:
             return ("unlockDone", L.t("unlock_done"), false, nil, nil)
         case .failed(let r):
-            // 屏幕本来就没锁时不给「重试」：再点一次也还是这个结果
+            // 屏幕本来就没锁时不给「重试」：再点一次也还是这个结果。
+            // 重试先走 retryUnlock：记着密码就直接投，没有或者试满次数才弹窗要密码
             return ("unlockFailed", L.t("unlock_failed", r.text), true,
                     r.retriable ? L.t("unlock_retry") : nil,
-                    r.retriable ? { session.askUnlock(r) } : nil)
+                    r.retriable ? { session.retryUnlock(r) } : nil)
         // asking 有弹窗，不用再在画面上说一遍
         case .asking:
             return nil
@@ -346,6 +347,8 @@ final class TurnState: ObservableObject {
     @Published var lingering = false
     /// 这次盖的是「重建画面」而不是转屏：尺寸不变、不显示数字，文案也换成重建
     @Published var rebuild = false
+    /// 首次连接（含重连）的过场：这时还没有画面，也没有尺寸可说，球从开始连一直转到第一帧上屏
+    @Published var connecting = false
 }
 
 /// 转屏过场：远端画面被一层深色玻璃彻底糊掉（玻璃在 UIKit 那边，见 `SessionController.turnVeil`），
@@ -367,7 +370,8 @@ struct TurnOverlay: View {
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {}
-                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering, rebuild: state.rebuild)
+                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering,
+                        rebuild: state.rebuild, connecting: state.connecting)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
         }
@@ -384,11 +388,14 @@ struct TurnOrb: View {
     var lingering = false
     /// 重建画面：尺寸没变，不显示数字；文案换成「正在重建画面」
     var rebuild = false
+    /// 首次连接的过场：画面还没来，没有尺寸可写，文案换成「正在连接」
+    var connecting = false
     @State private var outer = false
     @State private var inner = false
 
     private var sizeText: String? {
-        guard let s = size, s.width >= 2, s.height >= 2 else { return nil }
+        // 首次连接时还没有画面尺寸：这时候写数字只会是一串 0
+        guard !connecting, let s = size, s.width >= 2, s.height >= 2 else { return nil }
         return "\(Int(s.width.rounded())) × \(Int(s.height.rounded()))"
     }
 
@@ -419,8 +426,9 @@ struct TurnOrb: View {
                     .foregroundStyle(Theme.text)
                     .contentTransition(.numericText())
             }
-            Text(L.t(rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
-                             : (lingering ? "turn_waiting" : "turn_fitting")))
+            Text(L.t(connecting ? (lingering ? "turn_connecting_waiting" : "turn_connecting")
+                                : rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
+                                : (lingering ? "turn_waiting" : "turn_fitting")))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.sub)
         }

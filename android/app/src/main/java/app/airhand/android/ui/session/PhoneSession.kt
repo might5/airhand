@@ -503,7 +503,7 @@ fun PhoneSession(
                     Box(Modifier.padding(horizontal = 44.dp)) {
                         NoticePill(
                             text = UnlockText.reason(ctx, failed.reason),
-                            action = ctx.getString(R.string.unlock_retry) to { session.askUnlock(failed.reason) },
+                            action = ctx.getString(R.string.unlock_retry) to { session.retryUnlock(failed.reason) },
                             onDismiss = { session.dismissUnlockFailure() },
                             solidAction = true,
                         )

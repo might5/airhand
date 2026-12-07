@@ -701,3 +701,96 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
 });
+
+test("连上之后要把窗口尺寸重报一遍：首次连接也按窗口建屏，不用手动把自适应分辨率切一下", async () => {
+  const h = sessionHarness(async () => granted);
+  const s = h.session;
+  Object.assign(s, {
+    settings: { fps: 60, bitrateKbps: 8000, maxShort: 1080, adaptive: true, codec: "h265" },
+    // 窗口 1440×900、2 倍屏：报出去的应该是设备像素
+    hostEl: { ownerDocument: { defaultView: { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 } } },
+  });
+  await s.start();
+  assert.deepEqual(plain(s.sentViewport), { w: 2880, h: 1800, scale: 200 });
+  const viewports = h.calls.filter((c) => Array.isArray(c) && c[0] === "viewport");
+  assert.deepEqual(viewports, [["viewport", 7]], "连上之后报了一次，不多不少");
+});
+
+test("首次连接的过场一直盖到第一帧画上屏，我在外层等 `turning`", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  s.state = "connecting";
+  assert.equal(s.turning, true, "连接中：过场从开始连就盖着");
+  s.state = "live";
+  s.painted = false;
+  assert.equal(s.turning, true, "连上了但画面还没来：继续盖着（以前这里就撤了，那截是空窗）");
+  s.painted = true;
+  assert.equal(s.turning, false, "第一帧上屏才撤");
+  s.resizing = true;
+  assert.equal(s.turning, true, "换尺寸 / 重建画面还是看 resizing");
+  s.disposed = true;
+  assert.equal(s.turning, false);
+});
+
+test("重建画面的过场不看固定时长：只挂「慢」和「放弃」两档兜底，散场等首帧上屏", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const got: string[] = [];
+  Object.assign(s, {
+    sid: 7, resizing: false, rebuilding: false, painted: false, resizeFrom: null,
+    emit() { got.push("emit"); },
+    endResizeHint() { got.push("end"); },
+  });
+  const before = h.timers.length;
+  s.rebuildCaptureHint();
+  assert.equal(h.timers.length - before, 2, "只剩「慢」和「放弃」：以前还有一档最短展示");
+  assert.equal(s.rebuilding, true);
+  // 首帧画上屏：尺寸没变也算重建成功，等它稳住就散（定时器由测试手动触发）
+  s.onPainted(16, 9);
+  assert.equal(s.painted, true);
+  h.timers.at(-1)!();
+  assert.deepEqual(got.at(-1), "end");
+});
+
+test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关掉自适应都只报尺寸", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  // 窗口大小：拖边框改的就是这几个数（h.hostEl 里引着同一个对象）
+  const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
+  Object.assign(s, { sid: 7, hostEl: { ownerDocument: { defaultView: win } } });
+  // 连上时按窗口报过一次（连上那次自己会挂过场，见 hello）
+  s.pushViewport(true, false);
+  const reports = () => h.calls.filter((c) => c[0] === "viewport").length;
+  assert.equal(reports(), 1);
+
+  // 自适应分辨率开着、自动模式：拖边框就是在给对方换分辨率，画面要盖着
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  assert.equal(s.resizeHintNeeded(), true);
+  Object.assign(win, { innerWidth: 1200, innerHeight: 760 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(reports(), 2, "尺寸变了要重报");
+  assert.equal(s.resizing, true, "顺手把过场挂上：新尺寸的第一帧上来之前画面一直糊着");
+  assert.equal(s.resizeSize, "2400 × 1520", "中央写的是报出去的新尺寸");
+
+  // 手动模式：窗口怎么动都不挂过场，但尺寸照样报（不然对方不知道窗口多大）
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "manual" });
+  s.resizing = false;
+  assert.equal(s.resizeHintNeeded(), false);
+  Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(s.resizing, false, "手动模式不挂过场");
+  assert.equal(reports(), 3, "尺寸还是要报");
+
+  // 自适应分辨率关着：画面只是本机缩放，换个大小不用重建屏，也不挂
+  Object.assign(h.store, { adaptiveRes: false, adaptiveMode: "auto" });
+  assert.equal(s.resizeHintNeeded(), false);
+  Object.assign(win, { innerWidth: 900, innerHeight: 600 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(s.resizing, false, "自适应关着不挂");
+
+  // 自适应重新开着，但只挪了两像素（不到 VIEWPORT_STEP）：不重报，过场也不挂
+  Object.assign(h.store, { adaptiveRes: true });
+  Object.assign(win, { innerWidth: 902, innerHeight: 602 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(s.resizing, false, "小于步进的重报跳过，连过场也不挂");
+});

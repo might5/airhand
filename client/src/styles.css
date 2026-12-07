@@ -1206,6 +1206,24 @@ kbd {
 .quality-panel.embed .qp-head {
   padding: 6px 11px 4px;
 }
+/* 画质那几行本来是按独立面板的 16px 内边距摆的，嵌进菜单后左右各收 5px：
+ * 和上面的行（`.dd-item` 是 8px 11px，文字起点一样）对齐，"麦克风"和"画质"的左边缘才对得上；
+ * 右边也一样，开关和分段控件都收到同一条竖线上 */
+.quality-panel.embed .qp-body {
+  padding-left: 11px;
+  padding-right: 11px;
+}
+/* 下面那条编码器信息带着一条上边线：左右各外扩同样的量，线才和上面的 `.dd-sep` 一样横贯菜单，
+ * 而里头的字还留在和各行同一条竖线上 */
+.quality-panel.embed .qp-foot {
+  margin: 0 -11px;
+  padding-left: 11px;
+  padding-right: 11px;
+}
+/* 声音与画质面板里的小标题（「麦克风」「画质」）：和下面各行的文字同一条左边缘，别比行更靠左 */
+.audio-menu .dd-title {
+  padding: 6px 11px 4px;
+}
 /* 鼠标菜单：三种模式（图标 + 名称 + 说明）、本机光标的开关、怎么放开鼠标；
  * 触摸屏会话里还有一段触摸方式（见 SessionView.tsx 的 MouseMenu），内容多，放不下就滚动 */
 .mouse-menu {
@@ -2470,6 +2488,14 @@ kbd {
   font-weight: 500;
   letter-spacing: 1px;
   color: var(--text-2);
+}
+/* 连接中球下面那两行小字（上次断开的原因、第几次重试）：原来在浮层卡片里，现在跟着过场球走 */
+.turn-note {
+  max-width: 220px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+  color: var(--text-3);
 }
 @keyframes turn-spin {
   to { transform: rotate(360deg); }

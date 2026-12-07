@@ -863,6 +863,18 @@ final class RemoteSession {
         }
     }
 
+    /// 失败条上点「重试」：记着密码就直接再投一次（不弹窗让人重输一遍同样的东西）；
+    /// 没记过密码、或者这一轮已经试到 [maxUnlockTries] 次了才弹窗要密码——
+    /// 后者是为了让人换个密码试，而不是拿同一条一直打对方的锁屏
+    func retryUnlock(_ reason: UnlockFailure? = nil) {
+        guard unlockable, !closed else { return }
+        if unlockTries < RemoteSession.maxUnlockTries, let saved = UnlockSecrets.load(hostKey), !saved.isEmpty {
+            sendUnlock(saved)
+            return
+        }
+        askUnlock(reason)
+    }
+
     /// 用户点了"解锁屏幕"（或失败后重试）：要一次密码。`reason` 是上一次失败的原因
     func askUnlock(_ reason: UnlockFailure? = nil) {
         guard unlockable else { return }

@@ -141,6 +141,7 @@ const en: Record<MsgKey, Msg> = {
   "quality.fitWindowHint": "Rebuild the remote virtual display at this window's size; press to apply (Manual mode)",
   "quality.fitWindowSending": "Adjusting remote resolution…",
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
+  "session.turnFirstFrame": "Waiting for picture…",
   "session.turnFitting": "Adjusting screen",
   "session.turnWaiting": "Still adjusting…",
   "session.rebuildFitting": "Rebuilding screen",
