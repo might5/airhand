@@ -1,7 +1,7 @@
 # 补包（只构建 Apple 平台）：给某个已存在的 tag 单独构建 macOS arm64 与 / 或 iOS，
 # 构建完成后把产物覆盖上传到对应 Release。
 #
-# 用途：正式发布 run 里某个 Apple job 因为 macos-26 runner 排队 15 分钟被取消（runner 侧问题，
+# 用途：正式发布 run 里某个 Apple job 因为 runner 排队 15 分钟被取消（runner 侧问题，
 # 与代码无关）时，不必重跑整条 Release（那会把 Windows / Android / Server / Docker 等已成功的平台
 # 全部再构建一遍），只用本 workflow 补那两个没出包的平台。
 #
@@ -24,9 +24,9 @@ on:
         type: boolean
         default: true
       runner:
-        description: "runner 标签（macos-26 arm64 排队拿不到机器时可试 macos-26-intel）"
+        description: "runner 标签（默认 Intel 池 macos-26-intel：arm64 池排队拿不到机器，秒级取消）"
         required: false
-        default: "macos-26"
+        default: "macos-26-intel"
 
 permissions:
   contents: write
@@ -74,7 +74,7 @@ jobs:
     name: macOS arm64
     needs: meta
     if: ${{ contains(github.event.inputs.targets, 'macos') }}
-    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
+    runs-on: ${{ github.event.inputs.runner || vars.AIRHAND_MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -193,7 +193,7 @@ jobs:
     name: iOS
     needs: meta
     if: ${{ contains(github.event.inputs.targets, 'ios') }}
-    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
+    runs-on: ${{ github.event.inputs.runner || vars.AIRHAND_MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.meta.outputs.version }}
