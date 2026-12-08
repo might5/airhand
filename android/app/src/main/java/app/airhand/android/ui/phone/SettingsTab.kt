@@ -218,6 +218,9 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     Toggle(Icons.Outlined.AspectRatio, stringResource(R.string.adaptive_res), stringResource(R.string.adaptive_res_desc), s.adaptiveRes) { v ->
                         app.updateSettings { it.copy(adaptiveRes = v) }
                     }
+                    Toggle(Icons.Outlined.HighQuality, stringResource(R.string.hidpi), stringResource(R.string.hidpi_desc), s.hidpi) { v ->
+                        app.updateSettings { it.copy(hidpi = v) }
+                    }
                     Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
                         app.updateSettings { it.copy(showStats = v) }
                     }

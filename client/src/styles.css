@@ -2423,7 +2423,11 @@ kbd {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  min-width: 148px;
+  /* 固定成正方形（172px，和两端手机的过场球同一个尺寸）：长宽不再跟着文案和尺寸那行的长短走 */
+  box-sizing: border-box;
+  width: 172px;
+  height: 172px;
+  justify-content: center;
   padding: 18px 22px 16px;
   border-radius: 22px;
   color: var(--text);
@@ -2478,6 +2482,7 @@ kbd {
 }
 .turn-size {
   font-size: 15px;
+  white-space: nowrap;
   font-weight: 500;
   letter-spacing: 0.5px;
   font-variant-numeric: tabular-nums;
@@ -2488,8 +2493,29 @@ kbd {
   font-weight: 500;
   letter-spacing: 1px;
   color: var(--text-2);
+  max-width: 128px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* 连接中球下面那两行小字（上次断开的原因、第几次重试）：原来在浮层卡片里，现在跟着过场球走 */
+/* 连接中球下面那两行小字（上次断开的原因、第几次重试）：原来在浮层卡片里，现在跟着过场球走。
+   摆在球**外面**（球底下 94px 起）：这样球本身能固定成正方形，字多字少都不改它的长宽 */
+.turn-notes {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 94px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--turn-out) var(--turn-out-curve);
+}
+.turn-layer.on .turn-notes {
+  opacity: 1;
+  transition: opacity var(--turn-in) var(--turn-in-curve);
+}
 .turn-note {
   max-width: 220px;
   font-size: 11.5px;

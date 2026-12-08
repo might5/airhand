@@ -99,6 +99,8 @@ class AirhandApp : Application() {
         val now = settings.value
         // 自适应分辨率的开关变了：马上告诉对方（见 Settings.adaptiveRes）
         if (old.adaptiveRes != now.adaptiveRes) _session.value?.pushAdaptive()
+        // HiDPI 开关变了：按新开关重报一次尺寸，对方的补屏跟着重建（见 Settings.hidpi）
+        if (old.hidpi != now.hidpi) _session.value?.hidpiChanged()
         val trustReset = old.trustedFp.isNotEmpty() && now.trustedFp.isEmpty()
         if (old.server != now.server || old.fingerprint != now.fingerprint || old.deviceName != now.deviceName || trustReset) {
             endSession()

@@ -393,6 +393,9 @@ struct TurnOrb: View {
     @State private var outer = false
     @State private var inner = false
 
+    /// 卡片边长（正方形，三端同一个数）：长宽比不跟文案走
+    private static let cardSide: CGFloat = 172
+
     private var sizeText: String? {
         // 首次连接时还没有画面尺寸：这时候写数字只会是一串 0
         guard !connecting, let s = size, s.width >= 2, s.height >= 2 else { return nil }
@@ -418,22 +421,31 @@ struct TurnOrb: View {
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.text)
             }
-            // 切换后的画面尺寸：让人看着数字从 800 × 1542 变成 1108 × 600，知道「正在换」而不是「卡住了」
-            if let sizeText {
-                Text(sizeText)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.text)
-                    .contentTransition(.numericText())
+            // 尺寸那行和进度那行装进一个固定高度的槽：有没有尺寸、文案换没换，卡片都不跟着改大小
+            // （以前"正在连接"是长条、"稍等"是方块，看着像换了个东西）
+            VStack(spacing: 4) {
+                // 切换后的画面尺寸：让人看着数字从 800 × 1542 变成 1108 × 600，知道「正在换」而不是「卡住了」
+                if let sizeText {
+                    Text(sizeText)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                        .contentTransition(.numericText())
+                }
+                Text(L.t(connecting ? (lingering ? "turn_connecting_waiting" : "turn_connecting")
+                                    : rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
+                                    : (lingering ? "turn_waiting" : "turn_fitting")))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.sub)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
-            Text(L.t(connecting ? (lingering ? "turn_connecting_waiting" : "turn_connecting")
-                                : rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
-                                : (lingering ? "turn_waiting" : "turn_fitting")))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.sub)
+            .frame(height: 40)
         }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 20)
+        .padding(.horizontal, 20)
+        // 卡片固定成正方形（和 Android 的 `TurnOrb`、桌面端的 `.turn-orb` 同一个尺寸）：
+        // 长宽比不再跟着文案和尺寸那行的长短走
+        .frame(width: Self.cardSide, height: Self.cardSide)
         // 深色玻璃：material 打底（自带模糊与通透），再压一层薄薄的卡片色，最后一道由亮到暗的描边，
         // 不用纯色块——纯色块就是「廉价感」的来源
         .background(

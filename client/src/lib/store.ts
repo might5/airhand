@@ -89,6 +89,12 @@ interface State {
    * 两种模式下被控端的自适应都是开着的，区别只在什么时候把窗口尺寸报给它，见 `RemoteSession.pushViewport`
    */
   adaptiveMode: AdaptiveMode;
+  /**
+   * 补屏要不要 HiDPI（默认打开，见 `RemoteSession.measureWindow`）：
+   * 打开时报窗口的物理像素，被控端把点数取一半建成 2 倍屏——字大又清楚，代价是帧缓冲是点数的平方；
+   * 关掉就报一半的像素、比例按 1 倍说，点数一样、帧缓冲只剩四分之一，画面放大后略软但省带宽与解码
+   */
+  hidpiRes: boolean;
 }
 
 /** 自适应分辨率的更新方式：自动跟窗口走 / 手动按按钮 */
@@ -103,6 +109,7 @@ const AV_SYNC_KEY = "airhand.avSync";
 const AV_BUFFER_KEY = "airhand.avBuffer";
 const ADAPTIVE_RES_KEY = "airhand.adaptiveRes";
 const ADAPTIVE_MODE_KEY = "airhand.adaptiveMode";
+const HIDPI_RES_KEY = "airhand.hidpiRes";
 
 /** 上次选的界面密度（读不到就是完整界面） */
 export function loadChrome(): Chrome {
@@ -162,6 +169,15 @@ export function loadAdaptiveMode(): AdaptiveMode {
     return loadAdaptiveRes() ? "auto" : "manual";
   } catch {
     return "auto";
+  }
+}
+
+/** 补屏要不要 HiDPI（读不到或没存过就是开：被控端建成 2 倍屏，字大又清楚） */
+export function loadHidpiRes(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(HIDPI_RES_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -230,6 +246,7 @@ let state: State = {
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
   adaptiveMode: loadAdaptiveMode(),
+  hidpiRes: loadHidpiRes(),
   touchMode: loadTouchMode(),
   localCursor: loadLocalCursor(),
 };
@@ -311,6 +328,13 @@ export const store = {
     saveLocal(ADAPTIVE_RES_KEY, adaptiveRes ? "1" : "0");
     set({ adaptiveRes });
     for (const s of state.sessions) s.pushAdaptive();
+  },
+  /** 补屏清不清楚由用户定：记下来，所有会话马上按新开关重报一次窗口尺寸（被控端跟着重建补屏） */
+  setHidpiRes: (hidpiRes: boolean) => {
+    if (hidpiRes === state.hidpiRes) return;
+    saveLocal(HIDPI_RES_KEY, hidpiRes ? "1" : "0");
+    set({ hidpiRes });
+    for (const s of state.sessions) s.applyHidpiRes();
   },
   /** 画面增强：记下来，所有会话马上按它重画 */
   setEnhance: (enhance: EnhanceLevel) => {

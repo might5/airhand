@@ -140,6 +140,9 @@ const en: Record<MsgKey, Msg> = {
   "quality.fitWindow": "Fit current window",
   "quality.fitWindowHint": "Rebuild the remote virtual display at this window's size; press to apply (Manual mode)",
   "quality.fitWindowSending": "Adjusting remote resolution…",
+  "quality.hidpiRes": "HiDPI virtual display",
+  "quality.hidpiResHint":
+    "On builds the remote display at 2x: bigger, sharper text. Turn it off for screens that cannot keep up - same point size, slightly softer, much lighter on bandwidth and decoding. Stored on this device, shared by all connections",
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
   "session.turnFirstFrame": "Waiting for picture…",
   "session.turnFitting": "Adjusting screen",

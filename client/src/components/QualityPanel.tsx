@@ -65,7 +65,9 @@ export function QualityPanel({
   const timer = useRef<number | undefined>(undefined);
   const adaptiveId = useId();
   const adaptiveResId = useId();
+  const hidpiId = useId();
   const adaptiveMode = useStore((st) => st.adaptiveMode);
+  const hidpiRes = useStore((st) => st.hidpiRes);
   const cur = s.settings;
   const preset = matchPreset(cur);
 
@@ -149,6 +151,16 @@ export function QualityPanel({
               </button>
             </>
           )}
+
+          {/* 补屏清不清楚由用户定（见 store 的 hidpiRes）：2 倍屏字大又清楚，但不是每块屏都吃得消 */}
+          <Label text={t("quality.hidpiRes")} hint={t("quality.hidpiResHint")} htmlFor={hidpiId} />
+          <input
+            id={hidpiId}
+            type="checkbox"
+            className="switch"
+            checked={hidpiRes}
+            onChange={(e) => store.setHidpiRes(e.target.checked)}
+          />
 
           <Label text={t("quality.bitrate")} hint={`0.5 ~ 100 Mbps · ${t("quality.idleHint")}`} />
           <div className="qp-bitrate">

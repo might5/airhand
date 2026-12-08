@@ -106,6 +106,13 @@ data class Settings(
      * 画面不用再缩放；关掉就固定 1920×1080。默认打开
      */
     val adaptiveRes: Boolean = true,
+    /**
+     * 补屏要不要 HiDPI（控制端的开关，默认打开，见 [app.airhand.android.ui.session.RemoteSession.reportViewport]）：
+     * 打开时报本机屏幕的物理像素，对方把点数取一半建成 2 倍屏——字大又清楚，代价是帧缓冲是点数的平方。
+     * 不是每块屏都吃得消（弱机、弱网、对方显示器配得乱）：关掉就报一半的像素、比例按 1 倍说，
+     * 对方建出来的点数一样、帧缓冲只剩四分之一，画面放大后略软，码率和解码压力都下来
+     */
+    val hidpi: Boolean = true,
     /** 外接鼠标的滚轮反过来滚（屏幕上的双指滑动不变） */
     val reverseWheel: Boolean = false,
     /** 外接鼠标滚轮的速度：百分比，[WHEEL_SPEED_MIN]..[WHEEL_SPEED_MAX] */
@@ -159,6 +166,7 @@ data class Settings(
         .put("doubleTapKeyboard", doubleTapKeyboard)
         .put("localCursor", localCursor)
         .put("adaptiveRes", adaptiveRes)
+        .put("hidpi", hidpi)
         .put("reverseWheel", reverseWheel)
         .put("wheelSpeed", wheelSpeed)
         .put("wheelMode", wheelMode.id)
@@ -202,6 +210,7 @@ data class Settings(
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
                 localCursor = o.optBoolean("localCursor", d.localCursor),
                 adaptiveRes = o.optBoolean("adaptiveRes", d.adaptiveRes),
+                hidpi = o.optBoolean("hidpi", d.hidpi),
                 reverseWheel = o.optBoolean("reverseWheel", d.reverseWheel),
                 wheelSpeed = o.optInt("wheelSpeed", d.wheelSpeed).takeIf { it in WHEEL_SPEED_MIN..WHEEL_SPEED_MAX } ?: d.wheelSpeed,
                 wheelMode = WheelMode.of(o.optStringOrNull("wheelMode")),

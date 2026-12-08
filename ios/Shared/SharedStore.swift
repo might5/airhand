@@ -113,6 +113,11 @@ struct AppSettings: Codable, Equatable {
     /// 打开时本机横竖屏一转就重报一次可用画面尺寸（对方那块虚拟屏跟着换宽高比）；关掉就只在手动点
     /// 「适配当前画面」时重报。
     var adaptiveRes: Bool = true
+    /// 补屏要不要 HiDPI（控制端的开关，默认打开，见 `RemoteSession.reportViewport`）：
+    /// 打开时报本机屏幕的物理像素，对方把点数取一半建成 2 倍屏——字大且清晰，代价是帧缓冲是点数平方。
+    /// 有些屏（弱机、弱网、对方显示器配得乱）不适合 2 倍屏：关掉就报一半的像素、比例按 1 倍说，
+    /// 对方按 1 倍建，点数一样、帧缓冲降到四分之一，画面放大后略软但码率和解码压力都下来了
+    var hidpi: Bool = true
 
     /// 横竖屏：不再有「自动旋转」开关，一律跟着系统那把锁（控制中心里的旋转锁定）走 ——
     /// 自己的判断和系统的锁同时生效只会互相打架（旧的 `autoRotate` 键留在存档里，读了也不再使用）
@@ -144,6 +149,7 @@ struct AppSettings: Codable, Equatable {
         avBufferMs = (try? c.decode(Int.self, forKey: .avBufferMs)).map(AvBuffer.clamp) ?? d.avBufferMs
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
+        hidpi = (try? c.decode(Bool.self, forKey: .hidpi)) ?? d.hidpi
         mouseLock = (try? c.decode(Bool.self, forKey: .mouseLock)) ?? d.mouseLock
         privacyOn = (try? c.decode(Bool.self, forKey: .privacyOn)) ?? d.privacyOn
         hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips

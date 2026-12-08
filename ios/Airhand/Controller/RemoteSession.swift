@@ -611,9 +611,17 @@ final class RemoteSession {
             // 跟着当前方向报：竖着拿报「窄高」，横着拿报「宽窄」。
             // 以前这里固定把长边当宽（"对方是电脑，桌面本来就是横的"），手机竖着拿时报的仍然是
             // 横屏尺寸，对方那块补屏就建成横的，画面只能缩在中间一条
-            let w = Int((usable.width * scale).rounded())
-            let h = Int((usable.height * scale).rounded())
-            let pct = min(65535, max(1, Int((scale * 100).rounded())))
+            // 补屏要不要 2 倍 HiDPI（见 `AppSettings.hidpi`）：要就报本机屏幕的物理像素，对方把点数取一半建成
+            // 2 倍屏；不要就报一半的像素、比例按 1 倍说——对方建出来的**点数一样**（画面里的东西一样大），
+            // 但帧缓冲只剩四分之一：放大后略软，码率与解码压力都下来了。
+            // 只改比例、不改像素是错的：那会让点数翻倍，对方的桌面空间凭空大一圈、字小一半
+            let hidpi = self.app?.settings.hidpi ?? true
+            let k: CGFloat = hidpi ? 1 : 0.5
+            // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见被控端 `Shape::fixed`）
+            func even(_ v: CGFloat) -> Int { max(2, Int(v.rounded())) & ~1 }
+            let w = even(usable.width * scale * k)
+            let h = even(usable.height * scale * k)
+            let pct = hidpi ? min(65535, max(1, Int((scale * 100).rounded()))) : 100
             if !force, let last = self.lastViewport, last.w == w, last.h == h, last.scale == pct { return }
             self.lastViewport = (w, h, pct)
             Log.info("reporting this screen's usable size \(w)x\(h) @\(pct)% to the host")
@@ -628,6 +636,14 @@ final class RemoteSession {
     func viewportChanged() {
         guard app?.settings.adaptiveRes ?? true else { return }
         reportViewport()
+        pushAdaptive()
+    }
+
+    /// HiDPI 开关变了（见 `AppSettings.hidpi`）：按新开关重报一次尺寸，对方那块补屏跟着重建
+    ///
+    /// 和尺寸变了一个道理，只有自适应开着的会话对方才采纳；关着的时候等用户手动点「适配当前画面」
+    func hidpiChanged() {
+        reportViewport(force: true)
         pushAdaptive()
     }
 

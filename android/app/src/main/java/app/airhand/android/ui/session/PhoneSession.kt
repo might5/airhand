@@ -2114,9 +2114,12 @@ internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean, connecting
     val shape = RoundedCornerShape(22.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        // 固定尺寸之后内容要在卡片里居中（原来高度是内容撑的，居中与否看不出来）
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
         modifier = Modifier
-            .widthIn(min = 148.dp)
+            // 卡片固定成正方形（172dp，和 iOS 的 `TurnOrb`、桌面端的 `.turn-orb` 同一个尺寸）：
+            // 长宽不再跟着文案和尺寸那行的长短走
+            .size(172.dp)
             .background(
                 Brush.verticalGradient(
                     0f to Color.White.copy(alpha = 0.10f),
@@ -2145,28 +2148,37 @@ internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean, connecting
                 modifier = Modifier.size(20.dp),
             )
         }
-        if (size != null) {
+        // 尺寸那行和进度那行装进固定高度的槽：有没有尺寸、文案换没换，卡片都不跟着改大小
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.height(40.dp),
+        ) {
+            if (size != null) {
+                Text(
+                    size,
+                    color = Home.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.5.sp,
+                    maxLines = 1,
+                )
+            }
             Text(
-                size,
-                color = Home.text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.5.sp,
+                stringResource(
+                    when {
+                        // 首次连接不是"在适配屏幕"，而是还在等对面第一帧
+                        connecting -> R.string.turn_connecting
+                        slow -> R.string.turn_waiting
+                        else -> R.string.turn_fitting
+                    },
+                ),
+                color = Home.text2,
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 1.sp,
+                maxLines = 1,
             )
         }
-        Text(
-            stringResource(
-                when {
-                    // 首次连接不是"在适配屏幕"，而是还在等对面第一帧
-                    connecting -> R.string.turn_connecting
-                    slow -> R.string.turn_waiting
-                    else -> R.string.turn_fitting
-                },
-            ),
-            color = Home.text2,
-            style = MaterialTheme.typography.labelSmall,
-            letterSpacing = 1.sp,
-        )
     }
 }
 

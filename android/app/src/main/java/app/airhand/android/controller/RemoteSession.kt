@@ -752,10 +752,18 @@ class RemoteSession(
         // 报它才和被控端最后显示出来的那块一模一样（按整屏扣系统栏会多算一条导航键条，
         // 建出来的虚拟屏比画面窄，首连时左右各留一条黑边）
         val box = viewportPx
-        val w = box?.first?.takeIf { it > 0 } ?: max(1, m.widthPixels - insets.first)
-        val h = box?.second?.takeIf { it > 0 } ?: max(1, m.heightPixels - insets.second)
+        // 补屏要不要 2 倍 HiDPI（见 [Settings.hidpi]）：要就报本机屏幕的物理像素，被控端把点数取一半建成 2 倍屏；
+        // 不要就报一半的像素、比例按 1 倍说——被控端建出来的**点数一样**（画面里的东西一样大），
+        // 但帧缓冲只剩四分之一：放大后略软，码率与解码压力都下来。
+        // 只改比例、不改像素是错的：那会让点数翻倍，对方的桌面空间凭空大一圈、字小一半
+        val hidpi = app.settings.value.hidpi
+        val k = if (hidpi) 1 else 2
+        // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见 Rust 侧 Shape::fixed）
+        val even: (Int) -> Int = { max(2, it) / 2 * 2 }
+        val w = even((box?.first?.takeIf { it > 0 } ?: max(1, m.widthPixels - insets.first)) / k)
+        val h = even((box?.second?.takeIf { it > 0 } ?: max(1, m.heightPixels - insets.second)) / k)
         // 本机屏幕的缩放比例（百分之一）：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
-        val scale = (m.density * 100).roundToInt().coerceIn(1, 65535)
+        val scale = if (hidpi) (m.density * 100).roundToInt().coerceIn(1, 65535) else 100
         if (!force && lastViewport?.let { it.first == w && it.second == h && it.third == scale } == true) return
         lastViewport = Triple(w, h, scale)
         Log.i(
@@ -785,6 +793,16 @@ class RemoteSession(
      */
     fun fitViewport() {
         reportViewport(force = true, once = true)
+        pushAdaptive()
+    }
+
+    /**
+     * HiDPI 开关变了（见 [Settings.hidpi]）：按新开关重报一次尺寸，对方的补屏跟着重建
+     *
+     * 和尺寸变了一个道理：自适应开着对方才采纳；关着的时候等用户手动点「适配当前画面」
+     */
+    fun hidpiChanged() {
+        reportViewport(force = true)
         pushAdaptive()
     }
 

@@ -405,6 +405,11 @@ struct OrbToolbar: View {
                 app.settings.adaptiveRes.toggle()
                 session.pushAdaptive()
             }
+            // 补屏清不清楚由用户定（见 AppSettings.hidpi）：2 倍屏字大又清楚，但不是每块屏都吃得消
+            row(L.t("hidpi"), L.t("hidpi_desc"), check: app.settings.hidpi) {
+                app.settings.hidpi.toggle()
+                session.hidpiChanged()
+            }
             // 手机上才有方向可转：横竖屏交给系统那把锁（控制中心里的旋转锁定），这里只留手动重报尺寸
             if UIDevice.current.userInterfaceIdiom == .phone {
                 row(L.t("fit_now"), L.t("fit_now_desc")) {

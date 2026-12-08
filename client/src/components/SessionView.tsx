@@ -1211,14 +1211,15 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
                     : (s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting"))}
             </div>
-            {/* 连接中把原先那张浮层卡片里的两条小字（上次断开的原因、第几次重试）挪到球下面 */}
-            {connecting && s.closedReason && (
-              <div className="turn-note">{problemText(s.closedReason)}</div>
-            )}
-            {connecting && s.retries > 0 && (
-              <div className="turn-note">{t("session.attempt", { n: s.retries })}</div>
-            )}
           </div>
+          {/* 连接中把原先那张浮层卡片里的两条小字（上次断开的原因、第几次重试）挪到球下面：
+              放在球**外面**，球本身固定正方形，字多字少都不改它的长宽 */}
+          {connecting && (s.closedReason || s.retries > 0) && (
+            <div className="turn-notes">
+              {s.closedReason && <div className="turn-note">{problemText(s.closedReason)}</div>}
+              {s.retries > 0 && <div className="turn-note">{t("session.attempt", { n: s.retries })}</div>}
+            </div>
+          )}
         </div>
 
         {/* 连接中（connecting / reconnecting）不摆这张卡片：交给上面的过场层，一直盖到第一帧上屏 */}

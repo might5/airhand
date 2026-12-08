@@ -1653,6 +1653,18 @@ export class RemoteSession {
   }
 
   /**
+   * HiDPI 开关变了（见 `store.setHidpiRes`）：按新开关重报一次窗口尺寸，被控端那块补屏跟着重建
+   *
+   * 和切到自动模式一个道理：自适应开着（自动模式）对方才采纳；手动模式下等用户点「适配当前窗口」
+   */
+  applyHidpiRes() {
+    if (this.sid === null) return;
+    this.pushAdaptive();
+    this.sentViewport = null;
+    this.pushViewport();
+  }
+
+  /**
    * 手动更新远端分辨率（画质面板里「适配当前窗口」点一下就走这里）：
    * 不管跟上次报的尺寸是不是一样，都重新报一遍，让被控端按现在的窗口重排虚拟屏
    */
@@ -1690,12 +1702,20 @@ export class RemoteSession {
     const h = win.innerHeight;
     if (!(w > 0) || !(h > 0)) return null;
     const dpr = win.devicePixelRatio || 1;
+    // 补屏要不要 2 倍 HiDPI（见 store 的 hidpiRes）：要就报窗口的物理像素，被控端把点数取一半建成 2 倍屏；
+    // 不要就报一半的像素、比例按 1 倍说——被控端建出来的点数一样（画面里的东西一样大），
+    // 但帧缓冲只剩四分之一：放大后略软，码率与解码压力都下来。
+    // 只改比例、不改像素是错的：那会让点数翻倍，对方的桌面空间凭空大一圈、字小一半
+    const hidpi = store.get().hidpiRes;
+    const k = hidpi ? 1 : 0.5;
+    // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见被控端 `Shape::fixed`）
+    const even = (v: number) => Math.max(2, Math.round(v)) & ~1;
     // 协议里是 u16
     return {
-      w: Math.min(65535, Math.max(1, Math.floor(w * dpr))),
-      h: Math.min(65535, Math.max(1, Math.floor(h * dpr))),
+      w: Math.min(65535, even(w * dpr * k)),
+      h: Math.min(65535, even(h * dpr * k)),
       // 缩放比例按百分之一报：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
-      scale: Math.min(65535, Math.max(1, Math.round(dpr * 100))),
+      scale: hidpi ? Math.min(65535, Math.max(1, Math.round(dpr * 100))) : 100,
     };
   }
 
