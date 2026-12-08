@@ -250,6 +250,14 @@ class RemoteSession(
     /** 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报 */
     @Volatile
     private var lastViewport: Triple<Int, Int, Int>? = null
+    /**
+     * 刚调过分辨率 / 转过屏：这之前收到的"采集失败"不当故障报（毫秒时间戳）
+     *
+     * 换尺寸本来就会让对方把采集链断一下重建起来，正是我们自己触发的操作，
+     * 这时候弹"对方屏幕采集失败"只会让人以为出故障了（桌面端同名逻辑见 client/src/lib/session.ts 的 CAPTURE_QUIET_MS）
+     */
+    @Volatile
+    private var captureQuietUntil = 0L
     /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
     private var settingsSentAt = 0L
 
@@ -588,7 +596,8 @@ class RemoteSession(
                 when (n.kind) {
                     "captureRecovered" -> m.remove("capture")
                     "audioRecovered" -> m.remove("audio")
-                    "captureFailed" -> m["capture"] = n
+                    // 刚换过分辨率 / 转过屏：这是正常操作过程中的抖动，这段时间内不当故障报
+                    "captureFailed" -> if (System.currentTimeMillis() >= captureQuietUntil) m["capture"] = n
                     "audioFailed" -> m["audio"] = n
                     "missingPermissions" -> if (!n.screen && !n.input) m.remove("permissions") else m["permissions"] = n
                     // 对方 Mac 走 Wi-Fi、AWDL 开着：插上网线、暂停了 AWDL 时撤下
@@ -769,6 +778,8 @@ class RemoteSession(
         val scale = if (hidpi) (m.density * 100).roundToInt().coerceIn(1, 65535) else 100
         if (!force && lastViewport?.let { it.first == w && it.second == h && it.third == scale } == true) return
         lastViewport = Triple(w, h, scale)
+        // 报了新尺寸，对方马上要重建补屏：接下来这一小段里"采集失败"是预期内的，别当故障提示
+        captureQuietUntil = System.currentTimeMillis() + 4000
         Log.i(
             TAG,
             "reporting this screen's usable size ${w}x$h @${scale}% to the host (insets ${insets.first}x${insets.second})"

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { BUFFER_LEVELS } from "../lib/avsync";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
@@ -410,6 +410,23 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const touchable = useTouchable();
   // 两种情况下工具栏都浮在画面上：全屏、专注模式
   const overlay = immersive || compact;
+  // 浮在画面上的工具栏到底多高：宽窗口是一行（46px），窄窗口折成两行就更高。
+  // 画面顶部的提示列按这个实测值往下让（见 styles.css 的 `--top-safe`），
+  // 写死 46px 的话窄窗口一折行，提示又被那条信息栏压住
+  const [barHeight, setBarHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    if (!overlay || !el) {
+      setBarHeight(0);
+      return;
+    }
+    // 收起态工具栏只是被平移到画面外面，高度照量（要的就是它展开后的高度）
+    const measure = () => setBarHeight(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [overlay]);
   const [barOpen, setBarOpen] = useState(false);
   const shown = overlay ? (immersive ? reveal : barOpen) : true;
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
@@ -559,7 +576,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const toolOff = (key: string) => (bar.hidden.includes(key) ? "tb-off" : "");
 
   return (
-    <div className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}>
+    <div
+      className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}
+      style={barHeight > 0 ? ({ "--bar-h": `${barHeight}px` } as CSSProperties) : undefined}
+    >
       {immersive && <div className="hot-edge" />}
       <header ref={toolbarRef} className={`toolbar ${shown ? "revealed" : ""}`}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}

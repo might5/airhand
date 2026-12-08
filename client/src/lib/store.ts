@@ -320,8 +320,9 @@ export const store = {
     // 两种模式下被控端都要开着自适应（它得按我们报的尺寸建虚拟屏），所以开关跟着置上
     saveLocal(ADAPTIVE_RES_KEY, "1");
     set({ adaptiveMode, adaptiveRes: true });
-    // 切到自动：马上按当前窗口报一次，被控端立刻对齐；切到手动：不动，等用户点按钮
-    if (adaptiveMode === "auto") for (const s of state.sessions) s.applyAdaptiveMode();
+    // 切到自动：马上按当前窗口报一次，被控端立刻对齐；
+    // 切到手动：也报一次（once），把对方就地冻结在当前尺寸上，之后拖窗口不报，等用户点「适配当前窗口」
+    for (const s of state.sessions) s.applyAdaptiveMode();
   },
   setAdaptiveRes: (adaptiveRes: boolean) => {
     if (adaptiveRes === state.adaptiveRes) return;

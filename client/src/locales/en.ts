@@ -142,7 +142,7 @@ const en: Record<MsgKey, Msg> = {
   "quality.fitWindowSending": "Adjusting remote resolution…",
   "quality.hidpiRes": "HiDPI virtual display",
   "quality.hidpiResHint":
-    "On builds the remote display at 2x: bigger, sharper text. Off builds it 1:1 - wider desktop, smaller text. Stored on this device, shared by all connections",
+    "On builds the remote display at 2x: bigger, sharper text. Off builds it 1:1 - wider desktop, smaller text. In manual mode, press \"Fit window\" for it to take effect. Stored on this device, shared by all connections",
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
   "session.turnFirstFrame": "Waiting for picture…",
   "session.turnFitting": "Adjusting screen",

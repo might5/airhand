@@ -103,8 +103,22 @@ const VIEWPORT_STEP = 8;
  * 窗口尺寸停下来这么久才报给被控端（见 `scheduleViewport`）：
  * 拖边框 / 最大化动画 / 换屏时窗口会连着变几十回，每一回都报对方就得跟着重建几十次补屏，
  * 画面来回闪。等它稳定下来再报一次，对方只按最终那一版建。
+ *
+ * 300ms 太短：手拖窗口边框时手上一停（例如扶一下鼠标）就会被当成"拖完了"，
+ * 对方立刻按中途那版尺寸重建补屏，接着又被下一版顶掉——画面在拖的过程中来回重建。
+ * 700ms 也不够宽松：慢慢拖的时候手一停就是一下秒级停顿，照样会在拖的过程中重报。
+ *
+ * 现在是"松手才报"为主、安静期兜底为辅（见 `flushViewport`）：macOS 拖窗口边框时 WebView 里
+ * 收不到可靠的"松手"事件，但只要指针在窗口内抬起、或者窗口失焦，就当场结算那一版尺寸；
+ * 收不到的时候按安静期算——拉到 1200ms，慢慢拖、中途停一下都不会中途重建。
  */
-const VIEWPORT_SETTLE_MS = 300;
+const VIEWPORT_SETTLE_MS = 1200;
+/**
+ * 重建画面 / 换分辨率之后，这段时间里对方报的"采集失败"不出提示（见 `captureFailedPending`）：
+ * 采集链被打断再重新拉起来本来就要一小会儿，正是我们自己点出来的操作，不是故障。
+ * 安静期过了还报失败，才按真故障提示给用户。
+ */
+const CAPTURE_QUIET_MS = 4000;
 /**
  * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
  * * 等超过 [RESIZE_SLOW_MS] 还没轮到新画面，提示换成"还在适配"，别让人以为卡死了；
@@ -188,6 +202,14 @@ export class RemoteSession {
   private dismissedTips = new Set<TipKind>();
   /** 被控端为什么采集不到声音（英文技术信息）；正常、或者没开声音时为 null */
   audioError: string | null = null;
+  /**
+   * 重建画面 / 调分辨率期间压下来的"采集失败"（见 [CAPTURE_QUIET_MS]）：
+   * 安静期过了还没收到 `captureRecovered` 才真的显示，不然这些正常操作一路上都要弹一次失败
+   */
+  private captureFailedPending: SessionNotice | null = null;
+  /** 采集失败提示的安静期截止时刻（毫秒时间戳，见 `captureFailedPending`） */
+  private captureQuietUntil = 0;
+  private captureQuietTimer: number | undefined;
   settings: QualitySettings;
   scaleMode: ScaleMode = "fit";
   /** 双向同步剪贴板文本 */
@@ -337,6 +359,8 @@ export class RemoteSession {
   private resizeLocalTimer: number | undefined;
   /** 窗口还在变时暂存这次上报（见 `scheduleViewport`）：窗口停下来才真的发出去 */
   private viewportSettleTimer: number | undefined;
+  /** 暂存那一报要不要挂过场（见 `scheduleViewport` / `flushViewport`） */
+  private pendingViewportHint = true;
   /** 首次连接的过场不能一直盖着：对方迟迟不出画面时到点放出来（见 start） */
   private firstFrameTimer: number | undefined;
   private viewTimer: number | undefined;
@@ -388,6 +412,12 @@ export class RemoteSession {
       this.hostKey = saved.hostKey ?? null;
     }
     this.pairing = pairing ?? null;
+    // 松手即结算窗口尺寸（见 `flushViewport`）：拖边框时窗口变几十次，收得到抬手就当场报，
+    // 收不到（拖的是系统标题栏）就靠 `VIEWPORT_SETTLE_MS` 的安静期兜底。第三个参数 true 走捕获阶段，
+    // 画面区里自己吞掉了 pointerup 也能收到
+    window.addEventListener("pointerup", this.flushViewport, true);
+    window.addEventListener("mouseup", this.flushViewport, true);
+    window.addEventListener("blur", this.flushViewport);
     this.screen = document.createElement("div");
     this.screen.className = "remote-screen";
     this.screen.tabIndex = 0;
@@ -580,7 +610,7 @@ export class RemoteSession {
     // 窗口尺寸连上之后必须重报一次（上面刚把记下的清了）：被控端是连上之后才建采集/补屏的，
     // 挂在页面上时补报的那一次往往在连接建立之前就发出去了、到不了对方。
     // 这里 force：手动模式下对方同样得知道窗口多大，只是不出切换提示（过场本来盖着）
-    this.pushViewport(true, false);
+    this.pushViewport(true, false, false, true);
     // 「自适应分辨率」开着的状态也必须说一次：被控端只认开了它的那个控制端报的尺寸（见 `pushAdaptive`），
     // 没收到就一直按默认的 1080p 建屏。以前只在 `pushSettings` 里跟着画质一起发，首次连接画质没变、
     // 那里不会跑，于是第一次连上总要「切手动再切回自动」（`applyAdaptiveMode` 会重发）才按窗口对齐。
@@ -729,6 +759,10 @@ export class RemoteSession {
     clearTimeout(this.retryTimer);
     clearTimeout(this.firstFrameTimer);
     clearTimeout(this.viewportSettleTimer);
+    clearTimeout(this.captureQuietTimer);
+    window.removeEventListener("pointerup", this.flushViewport, true);
+    window.removeEventListener("mouseup", this.flushViewport, true);
+    window.removeEventListener("blur", this.flushViewport);
     this.input.dispose();
     this.view.dispose();
     clearTimeout(this.viewTimer);
@@ -830,7 +864,14 @@ export class RemoteSession {
         if (n.kind === "captureRecovered" || n.kind === "audioRecovered") {
           // 对方的问题自己恢复了：撤下对应的提示（别的提示不动）
           if (n.kind === "audioRecovered") this.audioError = null;
+          // 采集恢复了：压着的那条失败提示不用再补出来了
+          if (n.kind === "captureRecovered") this.captureFailedPending = null;
           if (this.notice?.kind === RECOVERS[n.kind]) this.notice = null;
+        } else if (n.kind === "captureFailed" && (this.resizing || Date.now() < this.captureQuietUntil)) {
+          // 重建画面、换分辨率、拖窗口重建补屏：采集链本来就要断一下，这期间的"采集失败"是预期内的，
+          // 不出提示（安静期内还没恢复才补出来，见 `armCaptureQuiet`）——用户点的就是"重建"，不该被告知失败
+          this.captureFailedPending = n;
+          this.armCaptureQuiet();
         } else if (n.kind === "missingPermissions" && !n.screen && !n.input) {
           // 对方把权限都打开了：撤下之前的权限提示
           if (this.notice?.kind === "missingPermissions" || this.notice?.kind === "androidNoInput") this.notice = null;
@@ -1652,19 +1693,24 @@ export class RemoteSession {
 
   /**
    * 更新方式变了（自动 ↔ 手动，见 `store.setAdaptiveMode`）：
-   * 切到自动就马上按当前窗口报一次，被控端立刻对齐；切到手动什么都不做，等用户点「适配当前窗口」
+   * 切到自动就马上按当前窗口报一次，被控端立刻对齐；
+   * 切到手动也报一次（`once`），把被控端就地冻结在当前尺寸上——此后拖窗口一律不报，
+   * 等用户点「适配当前窗口」再报（见 `pushViewport` 的 `manualOk`）
    */
   applyAdaptiveMode() {
-    if (store.get().adaptiveMode !== "auto") return;
+    if (this.sid === null) return;
+    const manual = store.get().adaptiveMode === "manual";
     this.pushAdaptive();
     this.sentViewport = null;
-    this.pushViewport();
+    // 手动：这一报是"冻结"，不出过场（画面尺寸其实没换）
+    this.pushViewport(true, !manual, manual, true);
   }
 
   /**
    * HiDPI 开关变了（见 `store.setHidpiRes`）：按新开关重报一次窗口尺寸，被控端那块补屏跟着重建
    *
-   * 和切到自动模式一个道理：自适应开着（自动模式）对方才采纳；手动模式下等用户点「适配当前窗口」
+   * 自动模式下立刻生效；手动模式下等用户点「适配当前窗口」——
+   * 那时 `fitWindow` 会按当时的 hidpi 重新算 `scale`（= 报上去的 hiDPI 状态），一并送过去
    */
   applyHidpiRes() {
     if (this.sid === null) return;
@@ -1675,13 +1721,20 @@ export class RemoteSession {
 
   /**
    * 手动更新远端分辨率（画质面板里「适配当前窗口」点一下就走这里）：
-   * 不管跟上次报的尺寸是不是一样，都重新报一遍，让被控端按现在的窗口重排虚拟屏
+   * 不管跟上次报的尺寸是不是一样，都重新报一遍，让被控端按现在的窗口重排虚拟屏。
+   *
+   * 一次报三样，别漏：
+   * * `adaptive` 开着（对方得先答应"按控制端的尺寸建屏"才会采纳下面的尺寸）；
+   * * 窗口尺寸（物理像素）；
+   * * 当前的 HiDPI 状态——就体现在 `scale` 里（hidpi 开着报本机倍率、关着报 100），
+   *   被控端按它挑 1 倍 / 2 倍档建屏（见 `measureWindow`、被控端的 `Shape::fixed_hidpi`）。
+   *   所以这边每次手点都强制重报（清 `sentViewport`），改完 hidpi 再点一下一定生效。
    */
   fitWindow() {
     if (this.sid === null) return;
     this.pushAdaptive();
     this.sentViewport = null;
-    this.pushViewport(true, true, true);
+    this.pushViewport(true, true, true, true);
   }
 
   /** 画面区域的大小（设备像素）；还没挂到页面上、或者还没显示出来时为 null */
@@ -1739,17 +1792,34 @@ export class RemoteSession {
    */
   private scheduleViewport(hint = true) {
     if (this.sid === null) return;
-    const send = () => {
+    const send = (manualOk: boolean) => {
       this.viewportSettleTimer = undefined;
-      this.pushViewport(true, hint);
+      this.pushViewport(true, hint, false, manualOk);
     };
     clearTimeout(this.viewportSettleTimer);
     if (!this.sentViewport) {
-      send();
+      // 还没报过（刚连上、画面刚摆出来）：这一报是补报，手动模式下也得发，不然对方一直按默认 1080p 建
+      send(true);
       return;
     }
-    this.viewportSettleTimer = window.setTimeout(send, VIEWPORT_SETTLE_MS);
+    // 之后都按窗口走：手动模式下这里一条都不会发出去（`manualOk = false`），拖窗口不会悄悄改对方的分辨率
+    this.pendingViewportHint = hint;
+    this.viewportSettleTimer = window.setTimeout(() => send(false), VIEWPORT_SETTLE_MS);
   }
+
+  /**
+   * 窗口尺寸刚变过、还压在安静期里的时候，用户松手了（指针抬起 / 窗口失焦）：当场把那一版报出去
+   *
+   * 拖边框时窗口会连着变几十次，只能靠安静期判断"拖完了没有"；但安静期再长也是猜的——
+   * 用户心里"松手就该生效"，多等一秒都觉得按钮/拖动没反应。所以一边留安静期兜底（收不到抬手的场合，
+   * 例如拖的是系统标题栏），一边在收得到抬手时立刻结算。没在等结算（没有待发的尺寸）时什么都不做
+   */
+  private flushViewport = () => {
+    if (this.viewportSettleTimer === undefined) return;
+    clearTimeout(this.viewportSettleTimer);
+    this.viewportSettleTimer = undefined;
+    this.pushViewport(true, this.pendingViewportHint, false, false);
+  };
 
   /**
    * 窗口尺寸变了（拖边框、最大化、换到另一块屏）要重报时，过场要不要一起挂上（见 pushViewport）：
@@ -1768,21 +1838,27 @@ export class RemoteSession {
    *
    * * 自动模式：跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP`
    *   设备像素的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
-   * * 手动模式：窗口怎么动都不报，只在用户点「适配当前窗口」时（`force`）报一次。
+   * * 手动模式：窗口怎么动都不报，只在用户点「适配当前窗口」时（`once`）报一次。
    *
    * 报出去之后挂上"正在调整"的提示（见 `resizing`），等被控端把新尺寸用上再收掉。
    * 重连时清掉记下的大小（见 hello）
+   *
+   * `manualOk`：手动模式下也允许这一报（挂载时的补报、连上之后的首次同步、用户手点「适配当前窗口」）。
+   * 别把 `force` 当这个用——`force` 只管"尺寸没变也照发"，拖窗口时也带 `force`，
+   * 拿它绕过手动模式就等于手动模式没生效（以前就是这样：切到手动，拖窗口照样一路重报）。
    */
-  private pushViewport(force = false, hint = true, once = false) {
+  private pushViewport(force = false, hint = true, once = false, manualOk = false) {
     if (this.sid === null) return;
     const manual = store.get().adaptiveMode === "manual";
-    // 挂载时的补报和连上之后的第一次同步要照发（不然手动模式下对方不知道我们的窗口多大），只是不出提示
-    if (manual && !force) return;
+    if (manual && !manualOk) return;
     const size = this.measureWindow();
     if (!size) return;
     const last = this.sentViewport;
+    // `force`：尺寸跟上次一样也照发（手点「适配当前窗口」、连上之后补报必须如此）。
+    // 以前这里没看 `force`，尺寸没变就直接 return —— 手动模式下点了按钮半天没动静就是这个原因。
     // 缩放比例变了（窗口拖到另一块屏）也要重报：被控端按它挑 1 倍还是 HiDPI
     if (
+      !force &&
       last &&
       last.scale === size.scale &&
       Math.abs(last.w - size.w) < VIEWPORT_STEP &&
@@ -1873,6 +1949,11 @@ export class RemoteSession {
       this.emit();
     }, RESIZE_SLOW_MS);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
+    // 重建的是对方的采集链：顺手把当前窗口尺寸 + HiDPI 状态再报一次，
+    // 让重建出来的补屏直接是按现在这个窗口建的（手动模式下用户点"重建画面"同样该按现在的窗口来，
+    // 不然手动调过窗口大小之后一重建，画面又回到很早以前报的那个尺寸）。
+    // 不出切换提示：过场已经由上面那套盖着了
+    this.pushViewport(true, false, false, true);
     this.emit();
   }
 
@@ -1917,7 +1998,37 @@ export class RemoteSession {
     this.resizingSlow = false;
     this.rebuilding = false;
     this.resizeFrom = null;
+    // 采集链刚被我们自己打断过（换分辨率 / 重建画面）：接下来这段安静期里对方的"采集失败"先别当故障报
+    this.markCaptureQuiet();
     this.emit();
+  }
+
+  /**
+   * 操作刚结束（换分辨率、重建画面）时开一段安静期：这期间对方的采集失败不出提示（见 [CAPTURE_QUIET_MS]）。
+   * 安静期里到的失败先压着，过了安静期还没恢复才补一条真的失败提示（见 `armCaptureQuiet`）
+   */
+  private markCaptureQuiet() {
+    this.captureQuietUntil = Date.now() + CAPTURE_QUIET_MS;
+    this.armCaptureQuiet();
+  }
+
+  /** 安静期结束时还没恢复，就把压着的那条失败提示补出来 */
+  private armCaptureQuiet() {
+    clearTimeout(this.captureQuietTimer);
+    this.captureQuietTimer = undefined;
+    // 过场还盖着：等它收场时会重新开安静期（见 `endResizeHint`），这里什么都不用排
+    if (this.resizing) return;
+    const wait = Math.max(0, this.captureQuietUntil - Date.now());
+    this.captureQuietTimer = window.setTimeout(() => {
+      this.captureQuietTimer = undefined;
+      const pending = this.captureFailedPending;
+      this.captureFailedPending = null;
+      if (!pending || this.resizing || this.disposed) return;
+      // 期间已经有别的提示在显示：不抢位置，失败原因在画质面板的编码器信息里也能看到
+      if (this.notice) return;
+      this.notice = pending;
+      this.emit();
+    }, wait);
   }
 
   private pushSettings() {
@@ -1925,7 +2036,7 @@ export class RemoteSession {
     // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次
     this.pushAdaptive();
     // 窗口尺寸跟着报一次（连上那会儿画面还没摆出来、量不到尺寸的话，等摆出来再补，见 layoutMain）
-    this.pushViewport(true, false);
+    this.pushViewport(true, false, false, true);
     // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
     // 别把刚换的格式又按旧报告改回去
     this.codecAskedAt = performance.now();

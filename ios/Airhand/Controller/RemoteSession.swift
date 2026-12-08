@@ -43,6 +43,10 @@ final class RemoteSession {
     private(set) var stats: Stats?
     /// 被控端的提示，按类别（capture / audio / permissions / other）各保留一条
     private(set) var notices: [String: Notice] = [:]
+    /// 刚调过分辨率 / 转过屏：这段时间里对方报的"采集失败"不出提示。
+    /// 采集链本来就要断一下再拉起来，正是我们自己点出来的操作，弹"采集失败"只会让人以为出故障了
+    /// （和桌面端 client/src/lib/session.ts 的 `CAPTURE_QUIET_MS` 一个意思）
+    private var captureQuietUntil: Date?
     private(set) var videoSize: CGSize?
     private(set) var audioOn: Bool
     private(set) var avSyncOn: Bool
@@ -466,7 +470,12 @@ final class RemoteSession {
                 switch n.kind {
                 case "captureRecovered": m["capture"] = nil
                 case "audioRecovered": m["audio"] = nil
-                case "captureFailed": m["capture"] = n
+                case "captureFailed":
+                    // 刚换过分辨率 / 转过屏：这是正常操作过程中的抖动，这段时间内不当故障报
+                    if let until = self.captureQuietUntil, Date() < until {
+                        return
+                    }
+                    m["capture"] = n
                 case "audioFailed": m["audio"] = n
                 case "missingPermissions": m["permissions"] = (!n.screen && !n.input) ? nil : n
                 // 对方 Mac 走 Wi-Fi、AWDL 开着：插上网线、暂停了 AWDL 时撤下
@@ -624,6 +633,8 @@ final class RemoteSession {
             let pct = hidpi ? min(65535, max(1, Int((scale * 100).rounded()))) : 100
             if !force, let last = self.lastViewport, last.w == w, last.h == h, last.scale == pct { return }
             self.lastViewport = (w, h, pct)
+            // 报了新尺寸，对方马上要重建补屏：接下来这一小段里"采集失败"是预期内的，别当故障提示
+            self.captureQuietUntil = Date().addingTimeInterval(4)
             Log.info("reporting this screen's usable size \(w)x\(h) @\(pct)% to the host")
             self.command { Commands.viewport($0, w, h, pct, once: once) }
         }
@@ -957,6 +968,10 @@ final class RemoteSession {
     func system(_ a: SystemAction) {
         // 「重启采集」是桌面被控端的救援按钮：它不在 `actions` 里（那是系统操作，列出来会顶掉快捷键），
         // 但始终可发，由被控端自己决定认不认
+        if a == .restartCapture {
+            // 采集链马上要断一下重来：这期间它报的"采集失败"是预期内的，别当成故障提示给用户
+            captureQuietUntil = Date().addingTimeInterval(4)
+        }
         if a == .restartCapture || hello?.actions.contains(a) == true { input([Input.system(a)]) }
     }
 

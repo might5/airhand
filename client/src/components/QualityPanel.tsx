@@ -136,14 +136,16 @@ export function QualityPanel({
             </button>
           </div>
 
-          {/* 手动模式专用的那一行：点一下才按当前窗口重排对方的虚拟屏 */}
+          {/* 手动模式专用的那一行：点一下才按当前窗口重排对方的虚拟屏。
+              过场进行中也不锁死（以前 `s.resizing` 时会禁用）：点了没反应反而让人以为按钮坏了，
+              连点最多是把同一个尺寸再报一遍，被控端认得出来 */}
           {adaptiveMode === "manual" && (
             <>
               <span />
               <button
                 className="qp-fit-btn"
                 title={t("quality.fitWindowHint")}
-                disabled={s.state !== "live" || s.resizing}
+                disabled={s.state !== "live"}
                 onClick={() => s.fitWindow()}
               >
                 <IconFit size={14} />
