@@ -150,7 +150,7 @@ export default {
   "quality.fitWindowSending": "正在调整远端分辨率…",
   "quality.hidpiRes": "高分辨率补屏",
   "quality.hidpiResHint":
-    "开着对方那块补屏建成 2 倍屏，字大又清楚；有些屏吃不消就关掉——点数不变、画面略软，但更省带宽和解码。记在本机，所有连接通用",
+    "开着对方那块补屏建成 2 倍屏，字大又清楚；关掉就按一像素对一像素建，桌面更宽、字更小。记在本机，所有连接通用",
   "session.resizingHint": "对方正在按新尺寸重排画面，稍等一下",
   "session.turnFirstFrame": "等待画面…",
   "session.turnFitting": "正在调整屏幕",

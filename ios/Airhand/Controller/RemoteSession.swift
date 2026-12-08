@@ -611,16 +611,16 @@ final class RemoteSession {
             // 跟着当前方向报：竖着拿报「窄高」，横着拿报「宽窄」。
             // 以前这里固定把长边当宽（"对方是电脑，桌面本来就是横的"），手机竖着拿时报的仍然是
             // 横屏尺寸，对方那块补屏就建成横的，画面只能缩在中间一条
-            // 补屏要不要 2 倍 HiDPI（见 `AppSettings.hidpi`）：要就报本机屏幕的物理像素，对方把点数取一半建成
-            // 2 倍屏；不要就报一半的像素、比例按 1 倍说——对方建出来的**点数一样**（画面里的东西一样大），
-            // 但帧缓冲只剩四分之一：放大后略软，码率与解码压力都下来了。
-            // 只改比例、不改像素是错的：那会让点数翻倍，对方的桌面空间凭空大一圈、字小一半
+            // 补屏要不要 2 倍 HiDPI（见 `AppSettings.hidpi`）：像素永远报本机屏幕的**物理像素**，
+            // 档位只由比例决定——要 HiDPI 就把本机倍率报上去，对方把点数取一半建成 2 倍屏
+            // （点数少一半 = 界面与字大一倍，帧缓冲仍是全像素，最清楚）；不要就报 1 倍比例，
+            // 对方按像素建 1x 桌面，点数等于像素（桌面空间大一倍、字小一半，一像素对一像素）。
+            // 以前"关闭时把像素减半"是错的：减半后点数照样是像素一半，两档观感一模一样，只是关闭那档糊
             let hidpi = self.app?.settings.hidpi ?? true
-            let k: CGFloat = hidpi ? 1 : 0.5
             // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见被控端 `Shape::fixed`）
             func even(_ v: CGFloat) -> Int { max(2, Int(v.rounded())) & ~1 }
-            let w = even(usable.width * scale * k)
-            let h = even(usable.height * scale * k)
+            let w = even(usable.width * scale)
+            let h = even(usable.height * scale)
             let pct = hidpi ? min(65535, max(1, Int((scale * 100).rounded()))) : 100
             if !force, let last = self.lastViewport, last.w == w, last.h == h, last.scale == pct { return }
             self.lastViewport = (w, h, pct)

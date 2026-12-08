@@ -100,6 +100,12 @@ const VIEW_LIMIT_DELAY_MS = 400;
 /** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
 const VIEWPORT_STEP = 8;
 /**
+ * 窗口尺寸停下来这么久才报给被控端（见 `scheduleViewport`）：
+ * 拖边框 / 最大化动画 / 换屏时窗口会连着变几十回，每一回都报对方就得跟着重建几十次补屏，
+ * 画面来回闪。等它稳定下来再报一次，对方只按最终那一版建。
+ */
+const VIEWPORT_SETTLE_MS = 300;
+/**
  * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
  * * 等超过 [RESIZE_SLOW_MS] 还没轮到新画面，提示换成"还在适配"，别让人以为卡死了；
  * * 新尺寸的第一帧真的画上屏（见 `painted`）之后再等 [RESIZE_SETTLE_MS] 尺寸没再变，才开始散开模糊——
@@ -329,6 +335,8 @@ export class RemoteSession {
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
   private resizeLocalTimer: number | undefined;
+  /** 窗口还在变时暂存这次上报（见 `scheduleViewport`）：窗口停下来才真的发出去 */
+  private viewportSettleTimer: number | undefined;
   /** 首次连接的过场不能一直盖着：对方迟迟不出画面时到点放出来（见 start） */
   private firstFrameTimer: number | undefined;
   private viewTimer: number | undefined;
@@ -720,6 +728,7 @@ export class RemoteSession {
     this.attempt.invalidate();
     clearTimeout(this.retryTimer);
     clearTimeout(this.firstFrameTimer);
+    clearTimeout(this.viewportSettleTimer);
     this.input.dispose();
     this.view.dispose();
     clearTimeout(this.viewTimer);
@@ -1189,7 +1198,7 @@ export class RemoteSession {
     // 自适应分辨率开着（自动模式）时，拖边框 / 最大化就是在给对方换分辨率：这里连过场一起挂上
     // （见 showResizeHint），新尺寸的第一帧上来之前画面一直糊着，不会先猛地跳一下再糊。
     // 手动模式、或者对方不重建屏（自适应分辨率关着、画面只是本机缩放）时不出过场，只补报尺寸
-    this.pushViewport(true, this.resizeHintNeeded());
+    this.scheduleViewport(this.resizeHintNeeded());
     // 画面的显示区域（设备像素；原始大小显示时不按窗口缩放）
     const area = this.nativeScale ? null : this.viewport;
     const enhance = this.enhanceLevel;
@@ -1702,21 +1711,44 @@ export class RemoteSession {
     const h = win.innerHeight;
     if (!(w > 0) || !(h > 0)) return null;
     const dpr = win.devicePixelRatio || 1;
-    // 补屏要不要 2 倍 HiDPI（见 store 的 hidpiRes）：要就报窗口的物理像素，被控端把点数取一半建成 2 倍屏；
-    // 不要就报一半的像素、比例按 1 倍说——被控端建出来的点数一样（画面里的东西一样大），
-    // 但帧缓冲只剩四分之一：放大后略软，码率与解码压力都下来。
-    // 只改比例、不改像素是错的：那会让点数翻倍，对方的桌面空间凭空大一圈、字小一半
+    // 补屏要不要 2 倍 HiDPI（见 store 的 hidpiRes）：像素永远报窗口的**物理像素**，档位只由 scale 决定——
+    // 要 HiDPI 就把本机倍率报上去，被控端把点数取一半建成 2 倍屏（点数少一半 = 界面与字大一倍，
+    // 帧缓冲仍是全像素，最清楚）；不要就报 1 倍比例，被控端按像素建 1x 桌面，点数等于像素
+    // （桌面空间大一倍、字小一半，一像素对一像素）。
+    // 以前"关闭时把像素减半"是错的：减半后点数照样是像素一半，两档观感一模一样，只是关闭那档糊
     const hidpi = store.get().hidpiRes;
-    const k = hidpi ? 1 : 0.5;
     // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见被控端 `Shape::fixed`）
     const even = (v: number) => Math.max(2, Math.round(v)) & ~1;
     // 协议里是 u16
     return {
-      w: Math.min(65535, even(w * dpr * k)),
-      h: Math.min(65535, even(h * dpr * k)),
+      w: Math.min(65535, even(w * dpr)),
+      h: Math.min(65535, even(h * dpr)),
       // 缩放比例按百分之一报：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
       scale: hidpi ? Math.min(65535, Math.max(1, Math.round(dpr * 100))) : 100,
     };
+  }
+
+  /**
+   * 窗口尺寸变了（见 `layoutMain`）：等它**稳定下来**再报，别跟着拖边框的每一帧报。
+   *
+   * 拖边框 / 最大化动画 / 换到另一块屏时 `ResizeObserver` 会连着触发几十次，
+   * 每触发一次就报一版，被控端就得跟着重建几十回补屏（画面来回闪、码率也炸）。
+   * 这里每次触发都把上一次的定时器推掉重来，最后一帧之后安静 [VIEWPORT_SETTLE_MS] 才真的发。
+   *
+   * 还没报过（`sentViewport` 为空，刚连上那会儿画面刚摆出来）时立刻报，不然首连要白等 300ms
+   */
+  private scheduleViewport(hint = true) {
+    if (this.sid === null) return;
+    const send = () => {
+      this.viewportSettleTimer = undefined;
+      this.pushViewport(true, hint);
+    };
+    clearTimeout(this.viewportSettleTimer);
+    if (!this.sentViewport) {
+      send();
+      return;
+    }
+    this.viewportSettleTimer = window.setTimeout(send, VIEWPORT_SETTLE_MS);
   }
 
   /**

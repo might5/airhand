@@ -195,7 +195,7 @@
     <string name="adaptive_res">自适应分辨率</string>
     <string name="adaptive_res_desc">对方是电脑时，补屏用的虚拟显示器按本机屏幕大小建，画面不用缩放；关掉固定 1920×1080</string>
     <string name="hidpi">高分辨率补屏</string>
-    <string name="hidpi_desc">开着对方那块补屏建成 2 倍屏，字大又清楚；有些屏吃不消就关掉，画面略软但更省带宽和解码</string>
+    <string name="hidpi_desc">开着对方那块补屏建成 2 倍屏，字大又清楚；关掉就按一像素对一像素建，桌面更宽、字更小</string>
     <string name="show_stats_desc">在远程画面上方显示走的路、编码格式、帧率、分辨率、码率、解码器、延迟和卡顿帧</string>
     <string name="fit_now">适配当前画面</string>
     <string name="fit_now_desc">按现在的方向重新告诉对方屏幕尺寸（关掉自动旋转、手动转屏后用）</string>
