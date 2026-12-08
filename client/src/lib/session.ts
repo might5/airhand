@@ -335,6 +335,8 @@ export class RemoteSession {
   private sentView: StreamView[] | null = null;
   /** 最近一次告诉对方的窗口尺寸（见 pushViewport）：尺寸变了才重报，重连时清空 */
   private sentViewport: { w: number; h: number; scale: number } | null = null;
+  /** 过场期间布局又变出来的那一版尺寸（见 `pushViewport`）：等过场收场时结算，别追着报 */
+  private deferredViewport: { w: number; h: number; scale: number } | null = null;
 
   /** 正在等被控端按新尺寸重排画面（过场界面用，见 showResizeHint）：这期间画面是糊的 */
   resizing = false;
@@ -890,8 +892,14 @@ export class RemoteSession {
           if (!this.notice && !this.dismissedTips.has(n.kind)) this.notice = n;
         } else if (n.kind === "audioFailed") {
           this.audioError = n.detail;
-          // 声音的问题不盖住正在显示的其它提示（例如缺少权限、Wayland），原因在声音菜单里一直能看到
-          if (!this.notice || this.notice.kind === "audioFailed") this.notice = n;
+          // 换分辨率 / 重建画面时对方的音频链会跟着重开一遍，这期间报的"无法采集声音"是预期内的：
+          // 不在画面上弹提示（原因照样留在声音菜单里，恢复时会自己清掉），别让人以为调整出了故障
+          if (this.resizing || Date.now() < this.captureQuietUntil) {
+            if (this.notice?.kind === "audioFailed") this.notice = null;
+          } else if (!this.notice || this.notice.kind === "audioFailed") {
+            // 声音的问题不盖住正在显示的其它提示（例如缺少权限、Wayland），原因在声音菜单里一直能看到
+            this.notice = n;
+          }
         } else {
           this.notice = n;
         }
@@ -1753,7 +1761,9 @@ export class RemoteSession {
   }
 
   /**
-   * 控制端窗口的大小（设备像素）：取窗口内容区，不是画面区域——补屏按窗口建，画面缩放留给本机做。
+   * 控制端窗口的大小（设备像素）：取窗口内容区。
+   * 现在只在画面还没挂到页面上、量不到画面区域时给 `measureTarget` 兜底用——
+   * 正常上报按适配目标走（普通模式是画面区域，见 `measureTarget`）。
    * 画面挂在子窗口里（多显示器分窗）时量那个窗口的；还没挂到页面上时为 null
    */
   private measureWindow(): { w: number; h: number; scale: number } | null {
@@ -1778,6 +1788,34 @@ export class RemoteSession {
       h: Math.min(65535, even(h * dpr)),
       // 缩放比例按百分之一报：被控端按它挑补屏那块虚拟显示器的档位（2 倍屏建成 HiDPI）
       scale: hidpi ? Math.min(65535, Math.max(1, Math.round(dpr * 100))) : 100,
+    };
+  }
+
+  /**
+   * 这一版到底该按多大报给被控端（见 `pushViewport`）：按"适配目标"取，不再一律取窗口尺寸。
+   *
+   * * 普通模式：报**画面区域**——工具栏在画面上占着一条、状态条在下面，画面区域比窗口小；
+   *   报窗口尺寸的话被控端会建一块比画面更大的屏，多出来的部分本机只能缩掉（画面整体变小、还可能留边）；
+   * * 专注模式：工具栏浮在画面上，画面区域就是整个窗口，于是自然报**窗口尺寸**；
+   * * 全屏：画面区域就是整个屏幕，于是自然报**全屏尺寸**。
+   *
+   * 三种模式各按各的目标报，切模式时画面区域真的变了才重报一次（去重与防追发见 `pushViewport`）。
+   * `scale` 仍由 HiDPI 开关决定（见 store 的 `hidpiRes`）：像素永远报物理像素，1 倍 / 2 倍档只看 scale。
+   */
+  private measureTarget(): { w: number; h: number; scale: number } | null {
+    // 偶数：帧缓冲按像素算，奇数的模式系统不一定给（见被控端 `Shape::fixed`）
+    const even = (v: number) => Math.max(2, Math.round(v)) & ~1;
+    const hidpi = store.get().hidpiRes;
+    const area = this.measureViewport();
+    if (!area) {
+      // 画面还没挂到页面上（例如会话刚建好、标签刚切回来）：退回窗口尺寸，别把这一报整个丢了
+      const win = this.measureWindow();
+      return win ? { w: Math.min(65535, even(win.w)), h: Math.min(65535, even(win.h)), scale: win.scale } : null;
+    }
+    return {
+      w: Math.min(65535, even(area.w)),
+      h: Math.min(65535, even(area.h)),
+      scale: hidpi ? area.scale : 100,
     };
   }
 
@@ -1834,10 +1872,12 @@ export class RemoteSession {
   }
 
   /**
-   * 把窗口的大小告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
+   * 把**适配目标**的大小告诉被控端：它开着自适应分辨率时，补屏用的虚拟显示器按这个尺寸建。
+   * 适配目标按模式走（见 `measureTarget`）：普通模式=画面区域、专注模式=窗口、全屏=整屏。
    *
-   * * 自动模式：跟窗口走——尺寸变了就重报（拖边框、最大化都跟着变），变化小于 `VIEWPORT_STEP`
-   *   设备像素的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
+   * * 自动模式：跟着当前模式的适配目标走——目标尺寸变了就重报（拖边框、最大化、切专注/全屏都跟着变），
+   *   变化小于 `VIEWPORT_STEP` 设备像素的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
+   *   过场盖着时布局又变出来的那一版先压着，收场时对一下再决定要不要补（见 `settleDeferredViewport`）；
    * * 手动模式：窗口怎么动都不报，只在用户点「适配当前窗口」时（`once`）报一次。
    *
    * 报出去之后挂上"正在调整"的提示（见 `resizing`），等被控端把新尺寸用上再收掉。
@@ -1851,9 +1891,17 @@ export class RemoteSession {
     if (this.sid === null) return;
     const manual = store.get().adaptiveMode === "manual";
     if (manual && !manualOk) return;
-    const size = this.measureWindow();
+    const size = this.measureTarget();
     if (!size) return;
     const last = this.sentViewport;
+    // 过场还盖着、被控端正按上一版重建：这一版先记下来，等过场收场时再结算（见 `settleDeferredViewport`）。
+    // 连接后画面区域本来就会连着变几回（工具栏落位、状态条出现、首帧画上来），每变一回就报一次的话，
+    // 被控端会跟着重建好几回补屏——用户看到的就是"刚连上就无缘无故调整了好几次分辨率"。
+    // 手点「适配当前窗口」（`once`）和重建画面（`hint = false`）不压：那两处就是要当场生效
+    if (this.resizing && !once && hint) {
+      this.deferredViewport = size;
+      return;
+    }
     // `force`：尺寸跟上次一样也照发（手点「适配当前窗口」、连上之后补报必须如此）。
     // 以前这里没看 `force`，尺寸没变就直接 return —— 手动模式下点了按钮半天没动静就是这个原因。
     // 缩放比例变了（窗口拖到另一块屏）也要重报：被控端按它挑 1 倍还是 HiDPI
@@ -1866,6 +1914,7 @@ export class RemoteSession {
     )
       return;
     this.sentViewport = size;
+    this.deferredViewport = null;
     // `once`：手点「适配当前窗口」那一下。自适应关着时被控端也按这一报重建，之后窗口怎么变都不跟
     this.command({
       cmd: "viewport",
@@ -2001,6 +2050,30 @@ export class RemoteSession {
     // 采集链刚被我们自己打断过（换分辨率 / 重建画面）：接下来这段安静期里对方的"采集失败"先别当故障报
     this.markCaptureQuiet();
     this.emit();
+    // 过场期间布局又摆出来的那一版：跟已经报过的一致就丢掉（那是布局收尾，不该再让被控端重建一回）
+    this.settleDeferredViewport();
+  }
+
+  /**
+   * 过场收场时结算期间压下来的那一版尺寸（见 `pushViewport`）。
+   *
+   * 只有真的跟已报的那版不一样才补发一次：连接后画面区域变的那几回，绝大多数在过场收场时
+   * 已经跟已报尺寸对上了，这里直接丢掉——这就是"连上之后不该无缘无故一次次调分辨率"的收口。
+   */
+  private settleDeferredViewport() {
+    const size = this.deferredViewport;
+    this.deferredViewport = null;
+    if (!size || this.disposed || this.resizing || this.sid === null) return;
+    const last = this.sentViewport;
+    if (
+      last &&
+      last.scale === size.scale &&
+      Math.abs(last.w - size.w) < VIEWPORT_STEP &&
+      Math.abs(last.h - size.h) < VIEWPORT_STEP
+    )
+      return;
+    // 尺寸确实还差一档（例如过场期间窗口被拖过、或者刚切了专注模式）：补一次，过场再挂一回
+    this.pushViewport(true, true, false, false);
   }
 
   /**
