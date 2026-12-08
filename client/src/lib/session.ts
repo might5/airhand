@@ -1216,7 +1216,9 @@ export class RemoteSession {
     const display = this.displays[this.shown[i]] ?? this.displays[this.currentDisplay];
     const frame = this.frames[i] ?? this.frames[0];
     const srcWidth = display?.width || frame.w;
-    const cssWidth = this.canvases[i]?.getBoundingClientRect().width || frame.w;
+    // 同样只认布局尺寸（见 `measureViewport`）：过场期间 canvas 挂着 scale(0.988)，
+    // getBoundingClientRect() 会小 1.2%，光标按这个比例做出来就会偏大一点点
+    const cssWidth = this.canvases[i]?.offsetWidth || frame.w;
     return cssWidth / srcWidth;
   }
 
@@ -1343,7 +1345,10 @@ export class RemoteSession {
       st.height = `${size.h / dpr}px`;
     });
     ss.left = ss.top = "";
-    if (snap && !this.nativeScale) {
+    // 过场期间不量这一版：`.stage.turning .canvas-host` 挂着 scale(0.988)，rect 是被缩过的，
+    // 拿它算出来的对齐偏移是错的（画面边缘会落半个像素、文字发虚）。过场中 left/top 保持 0，
+    // 收场时由 `endResizeHint` / 首帧稳定观察那一处重跑一次 layout，回到干净布局再对齐
+    if (snap && !this.nativeScale && !this.turning) {
       // 1:1 显示时左上角要落在整数设备像素上：差半个像素浏览器也会插值，文字又糊了
       const c = this.screen.getBoundingClientRect();
       const align = (v: number) => (Math.round(v * dpr) - v * dpr) / dpr;
@@ -1520,17 +1525,26 @@ export class RemoteSession {
     // 在主窗口里的是第几项
     const main = ds.map((_, k) => k).filter((k) => !this.homeOf(ds[k]));
     const infos = main.map((k) => this.displays[ds[k]]);
-    if (vp && !this.nativeScale && infos.length === 1) {
-      limits[main[0]] = viewMaxShort(infos[0].width, infos[0].height, vp.w, vp.h);
-    } else if (vp && !this.nativeScale && infos.length > 1) {
-      const { tiles } = layoutTiles(placeDisplays(infos), vp);
-      infos.forEach((d, j) => (limits[main[j]] = viewMaxShort(d.width, d.height, tiles[j].w, tiles[j].h)));
+    // 自适应分辨率开着、主窗口里只有一路、也没有弹出去的分窗时，对方的"屏"就是按我们报上去的尺寸建的
+    // （见 `measureTarget` / `pushViewport`），屏和画面区域本来就是同一个尺寸。这时候再按显示区域算一次
+    // 短边上限，编出来的画面就会比那块屏小一档（1920×1080 的屏按 1066 的短边上限编成 1894×1066），
+    // 本机只能再缩一次才塞得下：画面不满窗口，而且缩放比例贴着 1，每个像素都和邻居混一次，看着发虚。
+    // 所以这一路上限报 0（不限），让编码尺寸始终等于那块屏的原始像素；要限量请走画质设置里的上限。
+    // 平铺多路 / 弹窗分屏时仍按各自的显示区域算——那时画面确实只占一小块，按整屏编是白烧带宽。
+    const followsHostSize = store.get().adaptiveRes && infos.length === 1 && this.popouts.size === 0;
+    if (!followsHostSize) {
+      if (vp && !this.nativeScale && infos.length === 1) {
+        limits[main[0]] = viewMaxShort(infos[0].width, infos[0].height, vp.w, vp.h);
+      } else if (vp && !this.nativeScale && infos.length > 1) {
+        const { tiles } = layoutTiles(placeDisplays(infos), vp);
+        infos.forEach((d, j) => (limits[main[j]] = viewMaxShort(d.width, d.height, tiles[j].w, tiles[j].h)));
+      }
+      ds.forEach((display, k) => {
+        const area = this.homeOf(display)?.viewport;
+        const d = this.displays[display];
+        if (area) limits[k] = viewMaxShort(d.width, d.height, area.w, area.h);
+      });
     }
-    ds.forEach((display, k) => {
-      const area = this.homeOf(display)?.viewport;
-      const d = this.displays[display];
-      if (area) limits[k] = viewMaxShort(d.width, d.height, area.w, area.h);
-    });
     return ds.map((display, k) => ({ display, maxShort: limits[k] }));
   }
 
@@ -1794,13 +1808,18 @@ export class RemoteSession {
   private measureViewport(): { w: number; h: number; scale: number } | null {
     const host = this.hostEl;
     if (!host) return null;
-    const r = host.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return null;
+    // 必须用布局尺寸（offsetWidth/offsetHeight），不能用 getBoundingClientRect()：
+    // 过场期间 .stage.turning .canvas-host 挂着 transform: scale(0.988) 和 blur，
+    // getBoundingClientRect() 返回的是变换后的视觉尺寸，1920x1080 会被量成 1896x1066，
+    // 上报后被控端据此把短边上限压到 1066，画面被缩成 1894x1066 且发虚不满屏。
+    const w = host.offsetWidth;
+    const h = host.offsetHeight;
+    if (w <= 0 || h <= 0) return null;
     const dpr = devicePixelRatio || 1;
     // 协议里是 u16
     return {
-      w: Math.min(65535, Math.max(1, Math.floor(r.width * dpr))),
-      h: Math.min(65535, Math.max(1, Math.floor(r.height * dpr))),
+      w: Math.min(65535, Math.max(1, Math.floor(w * dpr))),
+      h: Math.min(65535, Math.max(1, Math.floor(h * dpr))),
       scale: Math.min(65535, Math.max(1, Math.round(dpr * 100))),
     };
   }
@@ -2139,6 +2158,8 @@ export class RemoteSession {
       this.firstSettleFrom = 0;
       if (this.disposed) return;
       this.firstStable = true;
+      // 连接过场到这一刻才真的散（见 `turning`）：transform 撤了，重摆一次把 1:1 的像素对齐算回来
+      this.layout();
       this.emit();
       // 观察期里压下来的那一版尺寸：真差一档才补一次（见 `settleDeferredViewport`）
       if (!this.resizing) this.settleDeferredViewport();
@@ -2194,6 +2215,8 @@ export class RemoteSession {
     this.rebuilding = false;
     this.resizeFrom = null;
     this.resizeSettledKey = "";
+    // 过场散了、transform 撤了：重摆一次，让 1:1 显示的像素对齐回到干净布局上量（见 `layoutMain`）
+    this.layout();
     this.emit();
     // 首帧的稳定观察还没结束（换尺寸和首帧撞在一起）：继续等它稳住再露画面，
     // 压着的那一版尺寸留给观察期收场时结算，别在这里又追一报
