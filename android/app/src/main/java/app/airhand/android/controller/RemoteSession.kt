@@ -250,14 +250,6 @@ class RemoteSession(
     /** 上一次报出去的可用画面尺寸（物理像素，按当时的方向）：方向没变就不重复报 */
     @Volatile
     private var lastViewport: Triple<Int, Int, Int>? = null
-    /**
-     * 刚调过分辨率 / 转过屏：这之前收到的"采集失败"不当故障报（毫秒时间戳）
-     *
-     * 换尺寸本来就会让对方把采集链断一下重建起来，正是我们自己触发的操作，
-     * 这时候弹"对方屏幕采集失败"只会让人以为出故障了（桌面端同名逻辑见 client/src/lib/session.ts 的 CAPTURE_QUIET_MS）
-     */
-    @Volatile
-    private var captureQuietUntil = 0L
     /** 上次把画质发给对方的时刻：这之后两秒内收到的编码器报告可能是换格式之前那个编码器的 */
     private var settingsSentAt = 0L
 
@@ -596,9 +588,17 @@ class RemoteSession(
                 when (n.kind) {
                     "captureRecovered" -> m.remove("capture")
                     "audioRecovered" -> m.remove("audio")
-                    // 刚换过分辨率 / 转过屏：这是正常操作过程中的抖动，这段时间内不当故障报
-                    "captureFailed" -> if (System.currentTimeMillis() >= captureQuietUntil) m["capture"] = n
-                    "audioFailed" -> m["audio"] = n
+                    // 采集失败 / 无法采集声音一律不出提示（和桌面端、iOS 同一口径）：断线重连、重建画面、
+                    // 换分辨率、转屏时采集链本来就要断一下再拉起来，这期间报的"采集失败""无法采集声音"
+                    // 是预期内的。原因只留在日志里给排查用
+                    "captureFailed" -> {
+                        Log.i(TAG, "host capture failed: ${n.detail ?: "-"}")
+                        m.remove("capture")
+                    }
+                    "audioFailed" -> {
+                        Log.i(TAG, "host audio capture failed: ${n.detail ?: "-"}")
+                        m.remove("audio")
+                    }
                     "missingPermissions" -> if (!n.screen && !n.input) m.remove("permissions") else m["permissions"] = n
                     // 对方 Mac 走 Wi-Fi、AWDL 开着：插上网线、暂停了 AWDL 时撤下
                     "awdl" -> if (n.active) m["awdl"] = n else m.remove("awdl")
@@ -778,8 +778,6 @@ class RemoteSession(
         val scale = if (hidpi) (m.density * 100).roundToInt().coerceIn(1, 65535) else 100
         if (!force && lastViewport?.let { it.first == w && it.second == h && it.third == scale } == true) return
         lastViewport = Triple(w, h, scale)
-        // 报了新尺寸，对方马上要重建补屏：接下来这一小段里"采集失败"是预期内的，别当故障提示
-        captureQuietUntil = System.currentTimeMillis() + 4000
         Log.i(
             TAG,
             "reporting this screen's usable size ${w}x$h @${scale}% to the host (insets ${insets.first}x${insets.second})"
@@ -955,6 +953,29 @@ class RemoteSession(
      * 对方的屏幕状态变了（连上时一次，之后有变化再来）：锁着、对方又开着"允许远程解锁本机屏幕"时，
      * 有存下来的密码就直接解锁，没有就问用户（见方案文档的"远程解锁"）。同一次锁屏最多试 [MAX_UNLOCK_TRIES] 次
      */
+    /**
+     * 等画面稳住：首帧已经上屏（[painted]），并且画面尺寸 [SCREEN_STABLE_MS] 里没再变。
+     *
+     * 等不到（断了、对方一直不出画面）最多等 [SCREEN_STABLE_WAIT_MS]，之后照样投一次，
+     * 失败了用户还能在悬浮菜单里手动重试——不能让解锁一直悬着。
+     */
+    private suspend fun waitScreenStable() {
+        val until = SystemClock.elapsedRealtime() + SCREEN_STABLE_WAIT_MS
+        var size = videoSize.value
+        var since = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() < until) {
+            if (closed || phase.value !is Phase.Live) return
+            val now = SystemClock.elapsedRealtime()
+            val next = videoSize.value
+            if (next != size) {
+                size = next
+                since = now
+            }
+            if (painted.value && now - since >= SCREEN_STABLE_MS) return
+            delay(80)
+        }
+    }
+
     private fun onLockChanged() {
         val isLocked = locked.value == true
         if (!isLocked) {
@@ -976,7 +997,16 @@ class RemoteSession(
         scope.launch {
             val saved = withContext(Dispatchers.IO) { UnlockStore.load(app, hostKey) }
             if (unlockState.value is UnlockState.Asking || unlockState.value is UnlockState.Sending) return@launch
-            if (saved == null) unlockState.value = UnlockState.Asking(null) else sendUnlock(saved)
+            if (saved == null) {
+                unlockState.value = UnlockState.Asking(null)
+                return@launch
+            }
+            // 锁屏状态常在刚连上、对方还在建屏 / 采集还没起来的时候就到了：那时候投过去，对方锁屏那一侧
+            // 根本没有能接输入的画面，投一次失败一次。等画面稳住再投（桌面端 waitScreenStable 同一口径）
+            waitScreenStable()
+            if (closed || locked.value != true) return@launch
+            if (unlockState.value is UnlockState.Asking || unlockState.value is UnlockState.Sending) return@launch
+            sendUnlock(saved)
         }
     }
 
@@ -1194,6 +1224,12 @@ class RemoteSession(
 
         /** 同一段锁屏最多自动试几次（用尽后要用户自己点"解锁屏幕"，见 [onLockChanged]） */
         const val MAX_UNLOCK_TRIES = 3
+
+        /** 画面尺寸稳住这么久才算「画面稳了」（自动投递密码要等它，见 [waitScreenStable]） */
+        private const val SCREEN_STABLE_MS = 500L
+
+        /** 自动投递密码最多等画面稳住这么久 */
+        private const val SCREEN_STABLE_WAIT_MS = 8_000L
 
         /** "已解开"的状态条显示多久 */
         private const val UNLOCK_DONE_MS = 3_000L

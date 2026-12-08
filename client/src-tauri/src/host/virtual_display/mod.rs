@@ -73,6 +73,11 @@ pub const APPEAR_WAIT: Duration = Duration::from_secs(15);
 /// 每变一次就重建一遍虚拟显示器的话桌面会一直闪）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const SIZE_SETTLE: Duration = Duration::from_millis(800);
+/// 会话刚连上、还没建屏时的等待上限：控制端连上就报视口尺寸（见 `client/src/lib/session.ts` 的
+/// `VIEWPORT_FIRST_MS`），等它到了直接按它建屏，不要先按默认 1920×1080 建一块再撤掉重来
+/// （见 [`wait_first_size`]）。超过这么久还没报（关着自适应的老控制端），照默认的建
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FIRST_SIZE_WAIT: Duration = Duration::from_millis(1200);
 /// 自适应分辨率建出来的桌面：短边不小于这个、长边不大于 [`SIZE_MAX`]（控制端报来的尺寸照它等比收一下，
 /// 免得建出一块系统放不下、或者小到没法用的屏）
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -159,6 +164,16 @@ struct Wanted {
     /// 自适应分辨率：已经在用的尺寸（`None`：照默认的 1080p 建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     size_applied: Option<Size>,
+    /// 这一波会话里建过屏了没有（建好后由管理线程置位，见 [`mark_built`]）：还没建的时候按控制端报的第一版尺寸
+    /// 直接建，不等稳定；会话都走了再复位
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    built: bool,
+    /// 这波会话是从什么时候起连上的（见 [`wait_first_size`]）：首建等控制端报尺寸的上限从这时算
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    first_since: Option<Instant>,
+    /// 明确关掉"自适应分辨率"的会话（见 [`Lease::want_adaptive`]）：它们不会报尺寸，首建不用等它们
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    declined: HashSet<u64>,
     /// 管理线程在运行
     running: bool,
     /// 进程要退出了：管理线程恢复原样之后结束
@@ -259,6 +274,19 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
         w.size_pending = None;
         return w.size_applied;
     }
+    // 这一波会话里还没建过屏：控制端报的第一版就是它的窗口尺寸，直接按它建。等稳定是为了拖动窗口时别一次次重建，
+    // 而这时候桌面上还没有那块屏——等下去只会先建一块 1920×1080 再撤掉重来（就是连接时那一下多余建屏）
+    if !w.built && let Some(t) = target {
+        tracing::info!(
+            w = t.0,
+            h = t.1,
+            scale = t.2,
+            "the first build follows the controller's size"
+        );
+        w.size_applied = target;
+        w.size_pending = None;
+        return w.size_applied;
+    }
     match w.size_pending {
         // 要的还是同一个：稳定够久了就换过去
         Some((t, since)) if Some(t) == target => {
@@ -277,6 +305,39 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
         _ => w.size_pending = target.map(|t| (t, now)),
     }
     w.size_applied
+}
+
+/// 现在该不该先等控制端把它要的尺寸报上来再建屏（管理线程每轮问一次）
+///
+/// 刚连上的那一下最尴尬：会话已经在了、屏还没建，控制端的视口尺寸还在路上（它连上就报，见
+/// `client/src/lib/session.ts` 的 `scheduleViewport`）。这时候照默认的 1920×1080 建，等尺寸到了再撤掉按目标尺寸
+/// 重建——连接时多出来的那块中间屏就是这么来的（撤屏、建屏各一次，画面还得再等一次）。所以首建先等一小会儿
+/// （最多 [`FIRST_SIZE_WAIT`]）：尺寸到了马上按它建，省掉那一次撤屏 + 建屏。
+///
+/// 不等的三种情况：这波会话已经建过屏了（往后尺寸变化照旧等稳定）、已经有控制端报了尺寸（那就是照它建）、
+/// 控制端明确关掉了自适应分辨率（它不会报尺寸，等到超时也是白等，见 [`Lease::want_adaptive`]）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn wait_first_size(now: Instant) -> bool {
+    let w = HUB.wants.lock().unwrap();
+    if w.built || w.size_target().is_some() {
+        return false;
+    }
+    // 还有没表态的控制端：它可能马上就报
+    let undecided = w.order.iter().any(|id| !w.declined.contains(id));
+    undecided
+        && w.first_since
+            .is_some_and(|t| now.duration_since(t) < FIRST_SIZE_WAIT)
+}
+
+/// 管理线程建好屏了（见 [`wait_first_size`]）：往后不再为"首建"等尺寸，尺寸变化照旧等稳定
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn mark_built() {
+    let mut w = HUB.wants.lock().unwrap();
+    if w.built {
+        return;
+    }
+    w.built = true;
+    w.first_since = None;
 }
 
 /// 按现在想要的、管理线程报告的，更新发给控制端的状态
@@ -339,7 +400,15 @@ pub fn join(session_id: u64) -> Lease {
     // 自适应分辨率照第一个连上来的控制端建（见 [`wanted_size`]）：连上来的顺序就是这里的顺序
     w.order.push(session_id);
     w.sizes.remove(&session_id);
+    w.declined.remove(&session_id);
     w.idle_since = None;
+    // 新的一波会话（之前的都走了）：这一波还没建屏，首建等它报尺寸（见 [`wait_first_size`]）。
+    // `size_applied` 留着：上一波用得着的尺寸比默认的 1080p 靠谱，真要等超时了照它建
+    if w.sessions.len() == 1 {
+        w.built = false;
+        w.first_since = Some(Instant::now());
+        w.size_pending = None;
+    }
     w.usable = usable;
     #[cfg(target_os = "macos")]
     {
@@ -453,15 +522,24 @@ impl Lease {
         if !w.sessions.contains(&self.session_id) {
             return;
         }
+        let mut declined = false;
         let changed = if on {
+            // 答应了"按我的尺寸建"：首建值得等它报（见 [`wait_first_size`]）
+            w.declined.remove(&self.session_id);
             w.adaptive.insert(self.session_id)
         } else {
             // 关掉开关就是"别让远端跟着我走了"：连之前手点「适配屏幕」留下的那一次也一起清掉，回到默认尺寸。
             // 之后用户再点「适配屏幕」时按新的那一下重建（见 `want_size`）
             w.manual.remove(&self.session_id);
+            // 它不会报尺寸了：首建别为它白等（见 [`wait_first_size`]）
+            declined = w.declined.insert(self.session_id);
             w.adaptive.remove(&self.session_id)
         };
         if !changed {
+            // 开关没变，但"这个控制端不会报尺寸"是新知道的：管理线程照着建屏，不用等那一段
+            if declined {
+                w.poke();
+            }
             return;
         }
         tracing::info!(
@@ -486,12 +564,16 @@ impl Drop for Lease {
         w.sizes.remove(&self.session_id);
         w.adaptive.remove(&self.session_id);
         w.manual.remove(&self.session_id);
+        w.declined.remove(&self.session_id);
         if w.holders.remove(&self.session_id) && w.holders.is_empty() {
             // 打开防窥的都走了：接着开着，远程控制结束了才关（先锁屏，或者给断线的重连的时间，见 host::ending）
             w.linger = Some(now + PRIVACY_HOLD_MAX);
         }
         if w.sessions.is_empty() {
             w.idle_since = Some(now);
+            // 下一波会话重新算"还没建屏"（见 [`wait_first_size`]）：重连之后同样直接按新尺寸建
+            w.built = false;
+            w.first_since = None;
         }
         publish(&w);
         w.poke();
@@ -511,8 +593,11 @@ pub fn release_privacy() {
     w.poke();
 }
 
-/// 被控端在运行、开着"不自动睡眠"（macOS，见 `power`）：没有会话时也预备着镜像的虚拟显示器，合上盖子之后
-/// 连上来也有画面（虚拟显示器得在合盖之前就建好，见 [`mac`]）。笔记本才需要，台式机什么也不做
+/// 被控端在运行、开着"不自动睡眠"（macOS，见 `power`）：合盖时把管理线程留着（电源断言照旧，合盖也不睡）。
+///
+/// 不再顺手预备一块镜像的虚拟显示器：补屏改成按需建（有会话才建，见 [`mac`] 的"有会话才建屏"），苹果自己的屏幕共享
+/// （`com.apple.screensharing.agent`）也是这么做的。受控实验证明这个来回不会让系统的投递进程出问题：基线屏出帧 181，
+/// 断开后屏消失，重连建新屏出帧 189，`replayd` 报错 0 次。`ready` 还留着给管理线程的退出条件用
 #[cfg(target_os = "macos")]
 pub fn set_ready(on: bool) {
     let mut w = HUB.wants.lock().unwrap();
@@ -536,23 +621,6 @@ pub fn set_quality(fps: u8) {
     mac::set_quality(fps);
     #[cfg(not(target_os = "macos"))]
     let _ = fps;
-}
-
-/// 合着盖子、又没接显示器时先把补屏的管理线程拉起来（macOS，见 [`mac`]）：Airhand 重启之后系统只剩那块没内容的
-/// 占位屏，等控制端连上来再建就晚了——那时系统已经 Clamshell Sleep，建的虚拟显示器一帧也采不到
-#[cfg(target_os = "macos")]
-pub fn start_when_alone() {
-    if !mac::usable() || crate::host::macos::lid_state() != Some(true) || !mac::alone() {
-        return;
-    }
-    let mut w = HUB.wants.lock().unwrap();
-    if w.running {
-        return;
-    }
-    w.running = true;
-    w.stopping = false;
-    mac::spawn();
-    w.poke();
 }
 
 /// 本进程补屏的虚拟显示器的像素大小（macOS，见 [`mac`]）；`id` 不是它时为 `None`
@@ -665,5 +733,30 @@ mod tests {
         assert!(!sessions().contains_key(&9001));
         assert!(sessions().contains_key(&9002));
         drop(b);
+    }
+
+    /// 首次建屏按控制端报的尺寸直接建、不等稳定：以前要等 `SIZE_SETTLE`，等的时候桌面上先照默认的
+    /// 1920×1080 建了一块，稳定之后再撤掉重建——连接过程中多出来的那块中间屏、多出来的那次撤屏 + 建屏就是它
+    #[test]
+    fn the_first_build_follows_the_first_report() {
+        let lease = join(9101);
+        // 答应了"按控制端的尺寸建"，并把窗口尺寸报上来
+        lease.want_adaptive(true);
+        lease.want_size(2880, 1800, Some(200), false);
+        // 报上来就是它，不用等 SIZE_SETTLE
+        assert_eq!(wanted_size(Instant::now()), Some((2880, 1800, 200)));
+        // 屏建好之后不再有"首建"这回事：往后的尺寸变化照旧等稳定
+        mark_built();
+        assert!(!wait_first_size(Instant::now()));
+        drop(lease);
+    }
+
+    /// 控制端明确关掉了自适应分辨率：它不会报尺寸，首建不为它白等（照默认的 1080p 建）
+    #[test]
+    fn a_controller_without_adaptive_isnt_waited_for() {
+        let lease = join(9102);
+        lease.want_adaptive(false);
+        assert!(!wait_first_size(Instant::now()));
+        drop(lease);
     }
 }

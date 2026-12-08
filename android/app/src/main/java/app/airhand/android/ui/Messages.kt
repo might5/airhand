@@ -72,8 +72,8 @@ object Messages {
     fun noticeRes(n: Notice, os: OsKind): Int? = when (n.kind) {
         "noDisplays" -> R.string.notice_no_displays
         "wayland" -> R.string.notice_wayland
-        "captureFailed" -> R.string.notice_capture_failed
-        "audioFailed" -> R.string.notice_audio_failed
+        // 采集失败 / 无法采集声音不再显示（全平台去掉，见 RemoteSession 的 notice 处理）：
+        // 和不认识的类型一样落到 else，返回 null
         "missingPermissions" -> when {
             os == OsKind.ANDROID -> R.string.notice_android_no_input
             n.screen && n.input -> R.string.notice_mac_no_screen_input

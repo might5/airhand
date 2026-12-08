@@ -723,7 +723,7 @@ test("连上之后要把窗口尺寸重报一遍：首次连接也按窗口建�
   assert.deepEqual(sent, [["viewport", 7], ["adaptive", 7, true]], "首次连接画质没变也要把开关带上");
 });
 
-test("首次连接的过场一直盖到第一帧画上屏，我在外层等 `turning`", () => {
+test("首次连接的过场一直盖到第一帧画上屏、并且画面稳住才撤，我在外层等 `turning`", () => {
   const h = sessionHarness();
   const s = h.session;
   s.state = "connecting";
@@ -731,8 +731,12 @@ test("首次连接的过场一直盖到第一帧画上屏，我在外层等 `tur
   s.state = "live";
   s.painted = false;
   assert.equal(s.turning, true, "连上了但画面还没来：继续盖着（以前这里就撤了，那截是空窗）");
+  // 首帧画上屏了，但被控端还在按新尺寸建屏、画面区域还会变几回：再盖一个观察期（见 FIRST_STABLE_MS）
+  s.firstStable = false;
   s.painted = true;
-  assert.equal(s.turning, false, "第一帧上屏才撤");
+  assert.equal(s.turning, true, "首帧刚上屏：再等画面稳住，别让人看见建屏途中那几次跳动");
+  s.firstStable = true;
+  assert.equal(s.turning, false, "画面稳住了才撤");
   s.resizing = true;
   assert.equal(s.turning, true, "换尺寸 / 重建画面还是看 resizing");
   s.disposed = true;

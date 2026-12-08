@@ -228,6 +228,13 @@ double ah_vd_set_refresh_rate(void *display, uint32_t width, uint32_t height, in
 }
 
 // The display goes away once nothing holds it.
+//
+// 试过更彻底的做法，系统不接受：先 CGBeginDisplayConfiguration 再 CGConfigureDisplayWithDisplayMode(config, id, NULL, NULL)
+// 想走一次"把这块屏撤下来"的配置事务，实测返回 kCGErrorRangeCheck(1001)，非事务的 CGDisplaySetDisplayMode(id, NULL)
+// 返回 kCGErrorFailure(1000)——虚拟显示器不给做禁用事务。所以这里只放掉对象，靠 WindowServer 自己收。
+//
+// 会留下残留屏的是"进程被 SIGTERM 直接杀掉"这条路（RunEvent::Exit 不跑、管理线程来不及 drop），只能用注销或重启清；
+// 正常退出走 `shutdown` → 管理线程 drop → 这里，不会留
 void ah_vd_destroy(void *display) {
     @autoreleasepool {
         (void)CFBridgingRelease(display);

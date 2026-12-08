@@ -342,8 +342,23 @@ fun PhoneSession(
             delay(TURN_POLL_MS)
         }
         if (session.framesShown.get() > 0) {
-            // 第一帧到了再稳一小会儿，别"亮一下就糊回去"
-            delay(TURN_SETTLE_MS)
+            // 第一帧到了再等画面「静下来」，别"亮一下就糊回去"。原来只是固定 delay(TURN_SETTLE_MS)，
+            // 一到点就散，新画面常常还没顶上来。判据是「一段时间没有新帧上来」而不是「一直在来新帧」：
+            // 画面完全静止时编码器本来就不发帧，那时候屏幕上那幅画就是稳的
+            val settleUntil = SystemClock.elapsedRealtime() + TURN_GIVE_UP_MS
+            var lastFrames = session.framesShown.get()
+            var lastChange = SystemClock.elapsedRealtime()
+            while (SystemClock.elapsedRealtime() < settleUntil) {
+                delay(TURN_POLL_MS)
+                val now = SystemClock.elapsedRealtime()
+                val frames = session.framesShown.get()
+                if (frames != lastFrames) {
+                    lastFrames = frames
+                    lastChange = now
+                    continue
+                }
+                if (now - lastChange >= TURN_SETTLE_MS) break
+            }
         }
         connecting = false
     }
@@ -367,13 +382,24 @@ fun PhoneSession(
             if (moved && session.framesShown.get() > startFrames) break
             delay(TURN_POLL_MS)
         }
-        // 第二条：尺寸再稳一小会儿（对方还在连续重排时接着等，别在半路上就亮回来）
+        // 第二条：等新画面「静下来」——尺寸不再变（对方还在连续重排时接着等，别在半路上就亮回来），
+        // 并且最近 TURN_SETTLE_MS 里没有新帧上来。以前是「尺寸 250ms 没变就散」，散开时屏幕上
+        // 常常还是调整前那张旧画面，要再等一会儿新画面才顶上来
         var size = session.videoSize.value
+        var lastFrames = session.framesShown.get()
+        var lastChange = SystemClock.elapsedRealtime()
         while (SystemClock.elapsedRealtime() < until) {
-            delay(TURN_SETTLE_MS)
+            delay(TURN_POLL_MS)
+            val now = SystemClock.elapsedRealtime()
             val next = session.videoSize.value
-            if (next == size) break
-            size = next
+            val frames = session.framesShown.get()
+            if (next != size || frames != lastFrames) {
+                size = next
+                lastFrames = frames
+                lastChange = now
+                continue
+            }
+            if (now - lastChange >= TURN_SETTLE_MS) break
         }
         turning = false
     }

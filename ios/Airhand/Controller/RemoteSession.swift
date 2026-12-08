@@ -48,6 +48,8 @@ final class RemoteSession {
     /// （和桌面端 client/src/lib/session.ts 的 `CAPTURE_QUIET_MS` 一个意思）
     private var captureQuietUntil: Date?
     private(set) var videoSize: CGSize?
+    /// 画面尺寸最近一次变化的时刻（见 `screenStable`）：转屏 / 调分辨率之后要等新画面顶上来才算稳
+    @ObservationIgnored private var videoSizeAt: CFTimeInterval = 0
     private(set) var audioOn: Bool
     private(set) var avSyncOn: Bool
     /// 音画同步时的缓冲档位（毫秒，见 AvBuffer.levelsMs；0 = 关闭）：声音多缓冲这么久吸收网络抖动，
@@ -364,7 +366,10 @@ final class RemoteSession {
                 let size = CGSize(width: v.width, height: v.height)
                 if videoSizeCache != size {
                     videoSizeCache = size
-                    main { self.videoSize = size }
+                    main {
+                        self.videoSize = size
+                        self.videoSizeAt = CACurrentMediaTime()
+                    }
                 }
                 decoder.submit(VideoPacket(seq: v.seq, key: v.key, codec: v.codec, width: v.width, height: v.height,
                                            ptsUs: v.captureUs, data: b, offset: Media.headerLen(raw)) {
@@ -470,13 +475,16 @@ final class RemoteSession {
                 switch n.kind {
                 case "captureRecovered": m["capture"] = nil
                 case "audioRecovered": m["audio"] = nil
+                // 采集失败 / 无法采集声音一律不出提示（和桌面端、安卓同一口径）：
+                // 断开重连、重建画面、换分辨率、转屏时采集链本来就要断一下再拉起来，
+                // 这期间报的"采集失败""无法采集声音"是预期内的，弹出来只会让人以为出了故障。
+                // 原因只留在日志里给排查用
                 case "captureFailed":
-                    // 刚换过分辨率 / 转过屏：这是正常操作过程中的抖动，这段时间内不当故障报
-                    if let until = self.captureQuietUntil, Date() < until {
-                        return
-                    }
-                    m["capture"] = n
-                case "audioFailed": m["audio"] = n
+                    Log.info("host capture failed: \(n.detail ?? "-")")
+                    m["capture"] = nil
+                case "audioFailed":
+                    Log.info("host audio capture failed: \(n.detail ?? "-")")
+                    m["audio"] = nil
                 case "missingPermissions": m["permissions"] = (!n.screen && !n.input) ? nil : n
                 // 对方 Mac 走 Wi-Fi、AWDL 开着：插上网线、暂停了 AWDL 时撤下
                 case "awdl": m["awdl"] = n.active ? n : nil
@@ -886,7 +894,13 @@ final class RemoteSession {
             return
         }
         if let saved = UnlockSecrets.load(hostKey) {
-            sendUnlock(saved)
+            // 锁屏状态常常在刚连上、对方还在建屏 / 采集还没起来的时候就到了：
+            // 那时候投过去，对方锁屏那一侧根本没有能接输入的画面，投一次失败一次。
+            // 等画面稳住再投（和桌面端 session.ts 的 `waitScreenStable`、安卓同一口径）
+            waitScreenStable { [weak self] in
+                guard let self, !self.closed, self.locked == true, self.unlockState != .sending else { return }
+                self.sendUnlock(saved)
+            }
         } else {
             unlockState = .asking(nil)
             onUnlockAsk?(nil)
@@ -937,6 +951,27 @@ final class RemoteSession {
 
     /// 记着的那条密码：重试的弹窗拿它预填，用户不改就直接用原密码再投一次
     var savedUnlock: String? { UnlockSecrets.load(hostKey) }
+
+    /// 画面现在是稳的：解码器已经出过画面，并且当前画面尺寸稳定了一小会儿。
+    ///
+    /// 自动投递解锁密码要等它真（见 `onLockChanged`）：锁屏刚锁上那一瞬间对方可能还在建屏，
+    /// 这时候把密码递过去它那一侧接不住，投一次失败一次。
+    private var screenStable: Bool {
+        guard phase == .live, let d = decoder, d.framesShown > 0 else { return false }
+        return CACurrentMediaTime() - videoSizeAt >= 0.45
+    }
+
+    /// 等画面稳住（见 `screenStable`）；会话没了就不投，等太久（对方一直不出画面）也照样投一次，
+    /// 失败了用户还能在锁屏面板上手动重试
+    private func waitScreenStable(giveUpAfter: TimeInterval = 8, then: @escaping () -> Void) {
+        let deadline = Date().addingTimeInterval(giveUpAfter)
+        func check() {
+            if closed || phase == .closed { return }
+            if screenStable || Date() >= deadline { then(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: check)
+        }
+        check()
+    }
 
     /// 密码走 `unlock` 这条命令，不进会被重发的 settings；日志里只打命令名和返回，不打密码
     private func sendUnlock(_ password: String) {

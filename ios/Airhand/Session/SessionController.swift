@@ -181,6 +181,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var turnStartSize: CGSize?
     /// 过场开始时已经显示过多少帧：之后帧数涨了才说明「新画面来了」，不是拿旧画面凑数
     private var turnFramesAtSize = 0
+    /// 上一次 tick 时的帧数 / 最近一次帧数增长的时刻：用来判断「画面还在不在动」，
+    /// 只按帧数比大小不够——尺寸刚换的那一帧可能还是旧画面，要求它之后还持续有新帧上屏
+    @ObservationIgnored private var turnLastFrames = 0
+    @ObservationIgnored private var turnLastFrameAt: CFTimeInterval = 0
     /// 画面尺寸最后一次变动的时刻（被控端按新方向重建那块屏的时刻），以及上次看到的尺寸
     private var videoSizeChangedAt: CFTimeInterval = 0
     private var lastSeenVideoSize: CGSize?
@@ -200,6 +204,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private enum TurnMotion {
         /// 进：模糊淡入。稍短一点，切换一开始画面就已经糊掉了
         static let inDuration: TimeInterval = 0.26
+        /// 新画面尺寸稳住多久才算「切换完成」：被控端报首帧和显示链路真的把它合成上屏之间有一小截，
+        /// 太短会让过场在旧画面上散开（桌面端 session.ts 的 RESIZE_SETTLE_MS 同一口径）
+        static let settle: TimeInterval = 0.5
         /// 出：模糊淡出。比进慢，收尾才「渐渐」变清楚
         static let outDuration: TimeInterval = 0.52
         /// 进出的曲线：进用 easeOutCubic，出用 easeOutQuint（尾巴更长、观感更贵）
@@ -849,6 +856,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnStartedAt = CACurrentMediaTime()
         turnStartSize = session.videoSize
         turnFramesAtSize = session.decoder.framesShown
+        turnLastFrames = turnFramesAtSize
+        turnLastFrameAt = turnStartedAt
         if videoSizeChangedAt < turnStartedAt { videoSizeChangedAt = turnStartedAt }
         // 0.12 秒一探：尺寸变了没有、新尺寸下的帧来了没有。用 Timer 而不是等系统回调，
         // 因为「帧数涨了」这种事不发通知，等不到。收场就把这个 Timer 掐掉，不留悬挂计时器
@@ -874,22 +883,39 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 门槛只有进动画那一档（模糊得先铺满，否则会"糊一下又清楚"），不额外等一个展示时长
         if turnUI.connecting {
             if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
-            let firstFrame = session.phase == .live && session.decoder.framesShown > 0
-            let steady = now - videoSizeChangedAt >= 0.25
+            let shown = session.decoder.framesShown
+            if shown != turnLastFrames {
+                turnLastFrames = shown
+                turnLastFrameAt = now
+            }
+            let firstFrame = session.phase == .live && shown > 0
+            // 尺寸稳住 settle 这么久就散：首帧已经上屏了，尺寸不再变说明这块屏定了
+            // （连接场景对方可能正在放视频、画面一直在动，用「没有新帧」反而不准，那说明画面正常在跑）。
+            // settle 原来是 0.25：被控端报"第一帧出来了"和这一帧真的合成上屏之间还有一小截，
+            // 0.25 经常不够，散开时屏幕上还是旧画面
+            let steady = now - videoSizeChangedAt >= TurnMotion.settle
             if elapsed >= TurnMotion.inDuration, firstFrame, steady { finishTurn() }
             return
         }
         // 自适应分辨率关着的时候对方本来就不会重建那块屏，尺寸永远不变：这时本机重排完就算切换完成。
         // 「重建画面」本来就不改尺寸，同理不拿尺寸当条件
         let sizeMoved = turnUI.rebuild || !app.settings.adaptiveRes || session.videoSize != turnStartSize
-        // 新尺寸下的第一帧已经画出来了（帧数比过场开始时多），不是拿旧画面充数
-        let frames = session.decoder.framesShown > turnFramesAtSize
-        // 尺寸稳定：最后一次尺寸变动之后又过了 0.25 秒没有新的变动（连续改尺寸时继续等）
-        let settled = now - videoSizeChangedAt >= 0.25
+        // 新尺寸下的第一帧已经画出来了（帧数比「尺寸变化那一刻」多），不是拿旧画面充数
+        let shown = session.decoder.framesShown
+        if shown != turnLastFrames {
+            turnLastFrames = shown
+            turnLastFrameAt = now
+        }
+        let frames = shown > turnFramesAtSize
+        // 画面「静下来」了：尺寸不再变（连续改尺寸时继续等），并且最近 settle 这么久也没有新帧上来。
+        // 原来是只看尺寸变动后 0.25 秒：过场散开时屏幕上常常还是调整前那张旧画面，要再等一会儿才顶上来。
+        // 用「没有新帧」而不是「一直在来新帧」判断：画面完全静止时编码器本来就不发帧，
+        // 那时候屏幕上那幅画就是稳的
+        let settled = now - max(videoSizeChangedAt, turnLastFrameAt) >= TurnMotion.settle
         // 等太久：文案换成「还在适配」，别让人对着球以为卡死
         if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
         // 唯一的门槛是进动画走完（模糊还没铺满时不许开始清晰化，否则会"糊一下又清楚"）。
-        // 除此之外不看时长：新画面的第一帧上屏、尺寸稳住就散 —— 快就快散，慢就一直等到画面来
+        // 除此之外不看时长：新尺寸的画面真的上屏且静下来才散 —— 快就快散，慢就一直等到画面稳
         if elapsed >= TurnMotion.inDuration, sizeMoved, frames, settled { finishTurn() }
     }
 

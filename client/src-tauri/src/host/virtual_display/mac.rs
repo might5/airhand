@@ -925,12 +925,6 @@ fn usable_displays(
         .collect()
 }
 
-/// 除了自己的屏、除了系统换上的占位屏，没有别的显示器可用：合上盖子、又没接显示器的笔记本
-pub(super) fn alone() -> bool {
-    let lid = macos::lid_state().unwrap_or(false);
-    usable_displays(&macos::online_display_ids(), current(), lid).is_empty()
-}
-
 /// 把虚拟显示器换到主位（原点 (0, 0)），原来占着主位的那块挪到它原来的位置：只交换"谁在主位"，别的都不变。
 ///
 /// 合上盖子、除了系统换上的占位屏没有别的显示器时，系统把桌面留在占位屏上（它是主屏），再建的虚拟显示器只是接在
@@ -1164,19 +1158,21 @@ fn run() {
         if standby.is_none() {
             unmirrored_since = None;
         }
-        // 有会话：预备、补屏；只是开着"不自动睡眠"：预备，合上盖子之后留着系统换上去的那块（合盖之后再建的没有画面，
-        // 不建）
+        // 有会话才建屏（按需建，苹果自己的屏幕共享也是这么做的：空闲时不建，连上来才建，断开就销毁）。受控实验
+        // 证明撤屏 → 建屏这个来回不会让系统的投递进程出问题（基线屏出帧 181，断开后屏消失，重连建新屏出帧 189，
+        // `replayd` 报错 0 次），所以不再常备一块镜像屏
         // 合上盖子时 lid 直接参与判断：此时系统会自己换上一块没内容的占位屏（unkn/virt/serial=0）算进 usable 让
-        // fill=false，两条件都不成立就会把自建屏撤掉，Clamshell Sleep 随即生效、只剩那块占位屏可采，画面全黑。
+        // fill=false，条件不成立就会把自建屏撤掉，Clamshell Sleep 随即生效、只剩那块占位屏可采，画面全黑。
         // 所以合盖时无论如何都留着自建屏（万一把它撤了，宁可先不建新的也不撤旧的）
-        // 合着盖子、又没有别的显示器（系统换上的占位屏不算，见 `usable_displays`）时不等会话就建：Airhand 一重启，
-        // 自己的屏就没了，控制端重连上来之前系统只有那块没内容的占位屏，桌面也留在它上面——等控制端连上再建，
-        // 新屏只是接在旁边的扩展屏，采它全是空白（黑屏）。先建好，控制端一连上就有画面。
+        // 合盖时连上来的：建好之后要把它换到主位，否则它只是接在占位屏旁边的扩展屏，采它全是空白（见下面的 take_main）
+        // 首建先等控制端把它要的尺寸报上来（见 `super::wait_first_size`）：这会儿照默认的 1080p 建，等尺寸到了
+        // 还得撤掉重建一次——连接时那块一闪而过的 1920×1080 中间屏就是它。等超时了照样建默认的
+        let waiting_first = filling.is_none() && super::wait_first_size(now);
         let wanted = can_create
             && !stopping
-            && ((lid && fill)
-                || (sessions && (fill || standby.is_some() || lid))
-                || (ready && (standby.is_some() || lid || (fill && filling.is_some()))));
+            && sessions
+            && !waiting_first
+            && (fill || standby.is_some() || lid);
         match (&filling, wanted) {
             // 照着现在看到的本机显示器建；读不到的话（没见过这样的，兜底）照着最近看到的，什么都没见过才是 1080p：
             // 有画面总比合上盖子之后黑屏强（见模块说明）
@@ -1209,6 +1205,8 @@ fn run() {
                             main_retry: now + MAIN_FIRST,
                             main_done: None,
                         });
+                        // 屏建出来了：往后尺寸变化照旧等稳定，首建那一段等待到此为止（见 `super::mark_built`）
+                        super::mark_built();
                         retry_at = None;
                         bump();
                     }

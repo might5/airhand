@@ -620,13 +620,13 @@ pub fn subscribe(index: u8, fps: u8, max_short: u16, draw: bool) -> Subscription
     Subscription { shared, id }
 }
 
-/// 让正在采集的每一路都把采集器重开一次（控制端的"重启采集"）。
+/// 让正在采集的每一路自愈一次（控制端的"重启采集"）。
 /// 一路都没有时什么都不做：采集线程本来就会在订阅后自己打开。
+///
+/// 走的是和自动恢复同一条链（见 [`capture_loop`] 的"零帧"）：重开采集流 → 换 replayd → 换一块虚拟显示器。
+/// 这里只把"重开之后还不行"预先记上一笔（`STALLS_BEFORE_REBUILD - 1`）：重开以后 2 秒还不出帧，下一轮就接着往上走，
+/// 不再从头慢慢试一遍。用户主动点了按钮，说明画面已经不对了
 pub fn restart() {
-    // macOS：ScreenCaptureKit 静默失效时，重开采集流往往救不回来（实测：流重开了照样一帧不交），只有把补屏的
-    // 虚拟显示器换一块，系统才重新投帧。用户等着看画面，所以一起做掉
-    #[cfg(target_os = "macos")]
-    super::virtual_display::rebuild();
     let hub = HUB.lock().unwrap();
     for shared in hub.values().filter_map(Weak::upgrade) {
         shared.restart.store(true, Ordering::Release);
@@ -636,10 +636,10 @@ pub fn restart() {
 /// 连续打开失败这么多次（每次间隔 250 ms）才算采集失败
 const REPORT_AFTER: u32 = 4;
 
-/// macOS：系统这么久（连空样本都算）什么都没交上来，就当这块屏不再投帧了：重开采集器
-#[cfg(target_os = "macos")]
+/// 系统这么久（连"没有变化"的空样本都算）什么都没交上来，就当这块屏不再投帧了：重开采集器。
+/// 只有能给出 [`Capturer::stalled`] 的采集器（macOS）会走到这里，其他平台它恒为 `None`
 const STALL_REOPEN: Duration = Duration::from_secs(2);
-/// macOS：重开这么多次还是没东西，就把补屏的虚拟显示器换一块（见 `virtual_display::rebuild`）
+/// macOS：重开这么多次还是没东西，就往下一步走——先换 replayd（见 `host::replayd`），换过了才换一块虚拟显示器
 #[cfg(target_os = "macos")]
 const STALLS_BEFORE_REBUILD: u32 = 2;
 /// macOS：两次重建虚拟显示器至少隔这么久（换屏要闪一下、窗口跟着搬，别太勤）
@@ -691,7 +691,8 @@ fn capture_loop(shared: Arc<CaptureShared>) {
             #[cfg(target_os = "macos")]
             {
                 opened = None;
-                stalls = 0;
+                // 用户主动点的（见 [`restart`]）：重开以后还不出帧就直接往下一步走，不再从头慢慢试一遍
+                stalls = STALLS_BEFORE_REBUILD.saturating_sub(1);
             }
         }
         // 屏换了就重开：不报错的失效流只能靠这个发现
@@ -754,9 +755,8 @@ fn capture_loop(shared: Arc<CaptureShared>) {
             );
             c.set_size(size);
         }
-        // macOS：系统不再投帧（静默失效，见 [`Capturer::stalled`]）：这一轮的 `next()` 只会超时，记下来，
-        // 等这一轮走完再重开（`c` 还借着 `cap`）
-        #[cfg(target_os = "macos")]
+        // 系统不再投帧（静默失效，见 [`Capturer::stalled`]）：这一轮的 `next()` 只会超时，记下来，
+        // 等这一轮走完再往上找原因（`c` 还借着 `cap`）
         let stalled = c.stalled().filter(|d| *d >= STALL_REOPEN);
         // 按订阅者中最高的帧率节流（按画面的时间戳，见 pace）；DXGI 会在等待期间累积画面更新
         let max_fps = shared.max_fps();
@@ -802,34 +802,61 @@ fn capture_loop(shared: Arc<CaptureShared>) {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
-        // macOS：系统不再投帧。重开采集流（ScreenCaptureKit 的流不报错、只是什么都不交，重开了常常还是一样），
-        // 还不行就把补屏的虚拟显示器换一块：系统对这块屏不再投帧时，只有换一块才能让它重新出画面
-        // （合盖远程时锁屏之后就是这样，见 `virtual_display` 的模块说明）
-        #[cfg(target_os = "macos")]
+        // 系统不再投帧（静止的桌面不算：它照样每帧交一个空样本）。这是真的坏了，顺着往上找原因：
+        // 1. 重开采集流（ScreenCaptureKit 的流不报错、只是什么都不交，重开了常常还是一样）；
+        // 2. 还是一帧不交，而屏明明还在 active 列表里：坏的是投递层——replayd 的队列句柄无效，换流、换屏都没用，
+        //    得把它换掉（见 `host::replayd`）；
+        // 3. 它也不行（额度用完、刚换过），或者屏已经不在了（被系统撤掉、编号变了）：把补屏的虚拟显示器换一块，
+        //    系统对这块屏不再投帧时只有换一块才能让它重新出画面（合盖远程时锁屏之后就是这样，
+        //    见 `virtual_display` 的模块说明）
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
         if let Some(idle) = stalled {
-            stalls += 1;
-            warn!(
-                screen = index,
-                ?idle,
-                stalls,
-                "the system stopped delivering frames, reopening the capture"
-            );
-            cap = None;
-            pool = FramePool::default();
-            opened = None;
-            if stalls >= STALLS_BEFORE_REBUILD
-                && rebuilt.is_none_or(|t| t.elapsed() >= REBUILD_QUIET)
+            #[cfg(target_os = "macos")]
             {
+                stalls += 1;
                 warn!(
                     screen = index,
-                    "the capture keeps stalling, rebuilding the virtual display"
+                    ?idle,
+                    stalls,
+                    "the system stopped delivering frames, reopening the capture"
                 );
-                super::virtual_display::rebuild();
-                rebuilt = Some(Instant::now());
-                stalls = 0;
+                cap = None;
+                pool = FramePool::default();
+                opened = None;
+                if stalls >= STALLS_BEFORE_REBUILD {
+                    let alive = super::macos::display(index).is_ok();
+                    let quiet = rebuilt.is_none_or(|t| t.elapsed() >= REBUILD_QUIET);
+                    // 屏还在才值得动 replayd：屏都没了重启它也无济于事，还白占一次额度、白断别的连接两秒
+                    let restarted = alive
+                        && match super::replayd::restart() {
+                            Ok(pid) => {
+                                info!(
+                                    screen = index,
+                                    ?pid,
+                                    "restarted replayd for the stalled capture"
+                                );
+                                true
+                            }
+                            Err(e) => {
+                                warn!("{e:#}");
+                                false
+                            }
+                        };
+                    if !restarted && quiet {
+                        warn!(
+                            screen = index,
+                            alive,
+                            left = super::replayd::left(),
+                            "reopening didn't help and replayd can't: rebuilding the virtual display"
+                        );
+                        super::virtual_display::rebuild();
+                        rebuilt = Some(Instant::now());
+                    }
+                    stalls = 0;
+                }
+                // 别在原地空转：重开本身要花一点时间，给系统喘口气
+                std::thread::sleep(Duration::from_millis(200));
             }
-            // 别在原地空转：重开本身要花一点时间，给系统喘口气
-            std::thread::sleep(Duration::from_millis(200));
         }
     }
     info!(screen = index, "capture stopped");

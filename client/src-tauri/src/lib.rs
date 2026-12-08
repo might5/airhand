@@ -210,9 +210,6 @@ fn switch_services(app: &AppHandle, mode: Mode) {
                 )));
                 #[cfg(target_os = "macos")]
                 host::macos::request_permissions();
-                // 合着盖子、又没有别的显示器：补屏的虚拟显示器得现在就有（见 virtual_display::mac）
-                #[cfg(target_os = "macos")]
-                host::virtual_display::start_when_alone();
             }
             Mode::Host => {}
             Mode::Controller => {
@@ -965,10 +962,6 @@ pub fn run() {
                 Hosting::InProcess(HostService::start(hub.clone(), code))
             };
             app.state::<AppState>().services.lock().unwrap().host = Some(hosting);
-            // 合着盖子、又没有别的显示器：补屏的虚拟显示器得现在就有（见 virtual_display::mac）。重启之后系统只剩
-            // 那块没内容的占位屏，等控制端连上来再建就晚了——那时系统已经 Clamshell Sleep，建的屏采不到画面
-            #[cfg(target_os = "macos")]
-            host::virtual_display::start_when_alone();
             // 仅调试构建：方便开发时直接进入控制端
             let dev_controller =
                 cfg!(debug_assertions) && std::env::var_os("AIRHAND_DEV_CONTROLLER").is_some();

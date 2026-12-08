@@ -17,6 +17,8 @@ mod pace;
 mod pipeline;
 mod power;
 #[cfg(target_os = "macos")]
+pub(crate) mod replayd;
+#[cfg(target_os = "macos")]
 pub(crate) mod sck;
 mod session;
 mod unlock;

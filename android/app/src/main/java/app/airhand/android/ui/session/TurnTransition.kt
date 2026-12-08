@@ -24,8 +24,14 @@ internal const val TURN_OUT_MS = 520
 /** 过场期间探「新尺寸的帧到了没有」的间隔 */
 internal const val TURN_POLL_MS = 60L
 
-/** 新尺寸之后还要稳住这么久才算切换完成（对方还在连续重排时继续等） */
-internal const val TURN_SETTLE_MS = 250L
+/**
+ * 新画面「静下来」这么久才算切换完成：这段时间里尺寸没再变、也没有新帧上来。
+ *
+ * 原来是 250ms，且只看尺寸：被控端报"新补屏第一帧出来了"和显示链路真的把它合成上屏之间还有一小截，
+ * 250ms 经常不够——过场散开时屏幕上还是调整前那张旧画面，要再等一会儿新画面才顶上来。
+ * 判据用「一段时间没有新帧」而不是「一直在来新帧」：画面完全静止时编码器本来就不发帧。
+ */
+internal const val TURN_SETTLE_MS = 500L
 
 /** 超过这么久还没轮到新画面，文案换成「还在适配」 */
 internal const val TURN_LINGER_MS = 1600L

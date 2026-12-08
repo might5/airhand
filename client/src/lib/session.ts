@@ -133,12 +133,6 @@ const VIEWPORT_FIRST_MS = 150;
  */
 const VIEWPORT_SETTLE_MS = 1200;
 /**
- * 重建画面 / 换分辨率之后，这段时间里对方报的"采集失败"不出提示（见 `captureFailedPending`）：
- * 采集链被打断再重新拉起来本来就要一小会儿，正是我们自己点出来的操作，不是故障。
- * 安静期过了还报失败，才按真故障提示给用户。
- */
-const CAPTURE_QUIET_MS = 4000;
-/**
  * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
  * * 等超过 [RESIZE_SLOW_MS] 还没轮到新画面，提示换成"还在适配"，别让人以为卡死了；
  * * 新尺寸的第一帧真的画上屏（见 `painted`）之后再等 [RESIZE_SETTLE_MS] 尺寸没再变，才开始散开模糊——
@@ -146,13 +140,31 @@ const CAPTURE_QUIET_MS = 4000;
  * * [RESIZE_GIVE_UP_MS] 是兜底（对方关了自适应分辨率、根本没打算换）：不按固定时长收场，但也不能一直盖着。
  */
 const RESIZE_SLOW_MS = 1600;
-const RESIZE_SETTLE_MS = 250;
+// 新尺寸的第一帧上屏之后还要再静这么久才散开过场。以前是 250ms，被控端报"新补屏第一帧出来了"和
+// 显示链路真的把它合成上屏之间还有一小截，250ms 经常不够——过场散开时屏幕上还是调整前那张旧画面，
+// 要再等一会儿新画面才顶上来。这里放到 450ms，并且只有同一尺寸稳住这段时间才散（见 onPainted）。
+const RESIZE_SETTLE_MS = 450;
 const RESIZE_GIVE_UP_MS = 8000;
 /**
  * 自适应分辨率关着时，对方根本不会按本机窗口重建那块屏：没有"新尺寸的画面"可等，
  * 进场动画走完（和 `--turn-in` 同样的 260ms）就把画面放出来，别糊着空等 8 秒
  */
 const RESIZE_LOCAL_MS = 260;
+/**
+ * 连接 / 重连的过场不能"首帧一上来就散"（见 `firstStable`）：被控端建完屏之后，
+ * 画面区域还会因为工具栏落位、状态条出现、首帧画面比例对上来再变几回，每变一回都要重建一次补屏。
+ * 首帧画上屏之后再观察这么久——期间没再报尺寸、帧尺寸也没变，才算真的稳住了，过场这才散开。
+ * 这段时间里到的尺寸变更先压着（见 `pushViewport`），收场时结算一次。
+ */
+const FIRST_STABLE_MS = 800;
+/**
+ * 自动投递密码最多等画面稳住这么久（见 `waitScreenStable`）。
+ *
+ * 锁屏状态常常在刚连上、被控端还在建屏 / 采集还没起来的时候就到了，那时候投过去对方锁屏那一侧
+ * 根本没有能接输入的画面，投一次失败一次。等不到（断了、对方一直不出画面）也不能永远等：
+ * 到点照样投，失败了用户还能在提示条上手动重试。
+ */
+const UNLOCK_STABLE_WAIT_MS = 8000;
 const MAX_RETRIES = 30;
 /** 等对方上线时，保险起见每隔这么久也试一次（正常情况下服务器会在对方上线时马上通知） */
 const WAIT_CHECK_MS = 60_000;
@@ -221,14 +233,6 @@ export class RemoteSession {
   private dismissedTips = new Set<TipKind>();
   /** 被控端为什么采集不到声音（英文技术信息）；正常、或者没开声音时为 null */
   audioError: string | null = null;
-  /**
-   * 重建画面 / 调分辨率期间压下来的"采集失败"（见 [CAPTURE_QUIET_MS]）：
-   * 安静期过了还没收到 `captureRecovered` 才真的显示，不然这些正常操作一路上都要弹一次失败
-   */
-  private captureFailedPending: SessionNotice | null = null;
-  /** 采集失败提示的安静期截止时刻（毫秒时间戳，见 `captureFailedPending`） */
-  private captureQuietUntil = 0;
-  private captureQuietTimer: number | undefined;
   settings: QualitySettings;
   scaleMode: ScaleMode = "fit";
   /** 双向同步剪贴板文本 */
@@ -372,8 +376,22 @@ export class RemoteSession {
    * 首次连接的过场要一直盖到第一帧出来（见 `turning`），不能只等 hello
    */
   painted = false;
+  /**
+   * 首帧之后的稳定观察结束了没有（见 [FIRST_STABLE_MS]）：false 时连接过场继续盖着。
+   * 没在连接时是 true——不该凭空多盖一层过场
+   */
+  firstStable = true;
+  /** 连接过场的收场计时（见 `restartFirstSettle`） */
+  private firstSettleTimer: number | undefined;
+  /** 稳定观察从什么时候开始算（毫秒时间戳，0 表示没在观察）：一直在变也不能永远盖着 */
+  private firstSettleFrom = 0;
   /** 开始切的时候画面是多大（用来认出"还是旧尺寸的帧"） */
   private resizeFrom: { w: number; h: number } | null = null;
+  /**
+   * 过场期间最近一次"已上屏的新画面尺寸"（见 onPainted）。尺寸一变就重新计时，
+   * 只有同一个尺寸稳了 [RESIZE_SETTLE_MS] 才散开过场——散开时屏幕上那帧才是调整后的画面
+   */
+  private resizeSettledKey = "";
   private resizeSlowTimer: number | undefined;
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
@@ -575,6 +593,11 @@ export class RemoteSession {
     this.attemptAt = performance.now();
     // 新的一次连接：第一帧还没来（首次连接的过场要一直盖到画面出来，见 turning）
     this.painted = false;
+    // 首帧之后的稳定观察也重新算：建屏期间画面区域还会变几回，见 `firstStable`
+    this.firstStable = false;
+    this.firstSettleFrom = 0;
+    clearTimeout(this.firstSettleTimer);
+    this.firstSettleTimer = undefined;
     let info;
     // 开始时的画质、要不要声音、看哪几个显示器在端到端握手里就告诉对方：它一开始就按这个建编码器，
     // 不用先建一个默认的再重建（重连时知道对方有哪些显示器；第一次连时不知道，对方先看主显示器）
@@ -644,7 +667,10 @@ export class RemoteSession {
     this.firstFrameTimer = window.setTimeout(() => {
       if (this.painted || this.disposed) return;
       this.painted = true;
+      // 一直没画面就别干等了：过场放出来，空画面自己会说"没有画面"
+      this.firstStable = true;
       this.emit();
+      this.settleDeferredViewport();
     }, RESIZE_GIVE_UP_MS);
     // 看哪几个显示器：对方按握手里的开始（空的是主显示器）。Hello 先到了的话，现在想看的可能已经不一样了
     if (view.length) this.sentView = view;
@@ -780,8 +806,8 @@ export class RemoteSession {
     this.attempt.invalidate();
     clearTimeout(this.retryTimer);
     clearTimeout(this.firstFrameTimer);
+    clearTimeout(this.firstSettleTimer);
     clearTimeout(this.viewportSettleTimer);
-    clearTimeout(this.captureQuietTimer);
     window.removeEventListener("pointerup", this.flushViewport, true);
     window.removeEventListener("mouseup", this.flushViewport, true);
     window.removeEventListener("blur", this.flushViewport);
@@ -886,14 +912,12 @@ export class RemoteSession {
         if (n.kind === "captureRecovered" || n.kind === "audioRecovered") {
           // 对方的问题自己恢复了：撤下对应的提示（别的提示不动）
           if (n.kind === "audioRecovered") this.audioError = null;
-          // 采集恢复了：压着的那条失败提示不用再补出来了
-          if (n.kind === "captureRecovered") this.captureFailedPending = null;
           if (this.notice?.kind === RECOVERS[n.kind]) this.notice = null;
-        } else if (n.kind === "captureFailed" && (this.resizing || Date.now() < this.captureQuietUntil)) {
-          // 重建画面、换分辨率、拖窗口重建补屏：采集链本来就要断一下，这期间的"采集失败"是预期内的，
-          // 不出提示（安静期内还没恢复才补出来，见 `armCaptureQuiet`）——用户点的就是"重建"，不该被告知失败
-          this.captureFailedPending = n;
-          this.armCaptureQuiet();
+        } else if (n.kind === "captureFailed") {
+          // 采集失败一律不出提示：断开重连、重建画面、换分辨率时采集链本来就要断一下再拉起来，
+          // 这期间报的"屏幕采集失败，正在重试"是预期内的，横幅只会让人以为出了故障。
+          // 原因留在控制台给排查用
+          console.warn(`screen capture failed on host, retrying: ${n.detail}`);
         } else if (n.kind === "missingPermissions" && !n.screen && !n.input) {
           // 对方把权限都打开了：撤下之前的权限提示
           if (this.notice?.kind === "missingPermissions" || this.notice?.kind === "androidNoInput") this.notice = null;
@@ -911,15 +935,12 @@ export class RemoteSession {
           // 同上：只是建议（改对方的注册表、重启），不盖住别的提示，关掉过就不再提示
           if (!this.notice && !this.dismissedTips.has(n.kind)) this.notice = n;
         } else if (n.kind === "audioFailed") {
-          this.audioError = n.detail;
-          // 换分辨率 / 重建画面时对方的音频链会跟着重开一遍，这期间报的"无法采集声音"是预期内的：
-          // 不在画面上弹提示（原因照样留在声音菜单里，恢复时会自己清掉），别让人以为调整出了故障
-          if (this.resizing || Date.now() < this.captureQuietUntil) {
-            if (this.notice?.kind === "audioFailed") this.notice = null;
-          } else if (!this.notice || this.notice.kind === "audioFailed") {
-            // 声音的问题不盖住正在显示的其它提示（例如缺少权限、Wayland），原因在声音菜单里一直能看到
-            this.notice = n;
-          }
+          // 声音采集失败一律不提示（横幅、声音菜单里的原因都不留）：重连、重建画面、换分辨率时对方的
+          // 音频链本来就要重开一遍，这条"无法采集声音"没有任何信息量，只会让人以为出了故障。
+          // 原因只留在控制台给排查用
+          console.warn(`audio capture failed on host: ${n.detail}`);
+          this.audioError = null;
+          if (this.notice?.kind === "audioFailed") this.notice = null;
         } else {
           this.notice = n;
         }
@@ -1002,6 +1023,10 @@ export class RemoteSession {
       this.askUnlock(null);
       return;
     }
+    // 锁屏状态往往在刚连上、对方还在建屏 / 采集还没起来的时候就到了：那时候投过去，
+    // 对方锁屏那一侧根本没有能接输入的画面，投一次失败一次。等画面真的稳住再投（见 `waitScreenStable`）
+    await this.waitScreenStable(UNLOCK_STABLE_WAIT_MS);
+    if (this.disposed || this.sid === null || this.locked !== true) return;
     await this.sendUnlock(password, false);
   }
 
@@ -1953,6 +1978,14 @@ export class RemoteSession {
       this.deferredViewport = size;
       return;
     }
+    // 连接 / 重连的过场还盖着（首帧没到，或者首帧刚上来还没稳住，见 `firstStable`）：
+    // 被控端正按上一版建屏，这期间布局变出来的尺寸先压着，过场收场时再结算。
+    // 连上之后的**第一报**要放行（`last === null`）——那是告诉对方按多大建屏的唯一机会；
+    // 不压的话，建屏途中会被追着再建第二回、第三回，"正在连接"就一直卡在那儿不动
+    if (last !== null && !once && hint && this.waitingFrame()) {
+      this.deferredViewport = size;
+      return;
+    }
     // 「尺寸没真的变」就不发：`force` 只放行"同尺寸再报一次"（手点「适配当前窗口」、重建画面、
     // 连上之后的补报都要如此），**不放行**"把测量零头当成新尺寸"——那正是分辨率在窗口尺寸与
     // 画面尺寸之间来回跳的来源（见 [VIEWPORT_HYSTERESIS] 与 `viewportMoved`）。
@@ -1984,7 +2017,33 @@ export class RemoteSession {
     if (this.disposed) return false;
     if (this.state === "connecting" || this.state === "reconnecting") return true;
     if (this.state !== "live") return false;
-    return this.resizing || !this.painted;
+    return this.resizing || !this.painted || !this.firstStable;
+  }
+
+  /** 连接 / 重连的过场还盖着（见 `turning`）：首帧没到，或者首帧刚上来还没稳住 */
+  private waitingFrame(): boolean {
+    if (this.state === "connecting" || this.state === "reconnecting") return true;
+    return this.state === "live" && !this.firstStable;
+  }
+
+  /**
+   * 画面现在是稳的：首帧已经上屏、首帧之后的稳定观察也过了、也没在等新尺寸重建。
+   *
+   * 自动投递解锁密码要等它真（见 `onLockChanged`）：锁屏刚锁上那一瞬间对方可能还在建屏，
+   * 这时候把密码递过去它那一侧接不住，投一次失败一次。
+   */
+  get screenStable(): boolean {
+    if (this.disposed || this.state !== "live") return false;
+    return this.painted && this.firstStable && !this.resizing;
+  }
+
+  /** 等画面稳住（见 `screenStable`）；等不到（断了、对方一直不出画面）就按超时返回，不把解锁无限拖下去 */
+  private async waitScreenStable(timeoutMs: number): Promise<void> {
+    const until = performance.now() + timeoutMs;
+    while (!this.screenStable) {
+      if (this.disposed || this.state !== "live" || performance.now() > until) return;
+      await new Promise((r) => window.setTimeout(r, 80));
+    }
   }
 
   /**
@@ -2034,6 +2093,7 @@ export class RemoteSession {
     this.resizingSlow = false;
     // 尺寸压根不换，没有"新尺寸"可以认：任何一帧重新画上屏都算重建成功
     this.resizeFrom = null;
+    this.resizeSettledKey = "";
     clearTimeout(this.resizeSlowTimer);
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
@@ -2060,6 +2120,32 @@ export class RemoteSession {
   }
 
   /**
+   * 连接过场的收场计时（见 `firstStable`）：首帧画上屏之后再等 [FIRST_STABLE_MS]，
+   * 期间没有再报尺寸、帧尺寸也没变，才算"画面稳住了"，过场这才散开。
+   *
+   * 这段时间里到的尺寸变更被 `pushViewport` 压进了 `deferredViewport`（建屏途中不追着重建第二回），
+   * 收场时结算一次。一直在变也不能永远盖着：从首帧算起最多等 [RESIZE_GIVE_UP_MS]。
+   */
+  private restartFirstSettle() {
+    if (this.disposed) return;
+    const now = Date.now();
+    if (this.firstSettleFrom === 0) this.firstSettleFrom = now;
+    this.firstStable = false;
+    clearTimeout(this.firstSettleTimer);
+    const left = this.firstSettleFrom + RESIZE_GIVE_UP_MS - now;
+    const wait = Math.max(0, Math.min(FIRST_STABLE_MS, left));
+    this.firstSettleTimer = window.setTimeout(() => {
+      this.firstSettleTimer = undefined;
+      this.firstSettleFrom = 0;
+      if (this.disposed) return;
+      this.firstStable = true;
+      this.emit();
+      // 观察期里压下来的那一版尺寸：真差一档才补一次（见 `settleDeferredViewport`）
+      if (!this.resizing) this.settleDeferredViewport();
+    }, wait);
+  }
+
+  /**
    * Worker 报了某一路"新尺寸的第一帧已经画到 canvas 上了"。
    * 这时候模糊还不能立刻散：被控端跟着窗口拖动时会连着换好几回尺寸，等它稳一小会儿才是真的切换完成。
    * 旧尺寸的帧（尺寸压根没换，比如对方没开自适应分辨率）不算，不拿它凑数。
@@ -2070,16 +2156,30 @@ export class RemoteSession {
     this.painted = true;
     clearTimeout(this.firstFrameTimer);
     if (!this.resizing) {
-      if (first) this.emit();
+      // 首帧画上屏不等于建屏结束：画面区域还会跟着工具栏、状态条落位再变几回，每变一回都要重建一次补屏。
+      // 过场继续盖着（见 `turning` 与 `firstStable`），等尺寸稳住再散——
+      // 不然刚露出画面又黑一下，用户看到的就是"正在连接"卡在那儿不动
+      if (!this.firstStable) this.restartFirstSettle();
+      else if (first) this.emit();
       return;
     }
     const from = this.resizeFrom;
     if (from && from.w === w && from.h === h) return;
     // 重建画面时球里不写数字（尺寸压根没换，写出来就是原地重复当前值）
     if (!this.rebuilding) this.resizeSize = `${w} × ${h}`;
-    clearTimeout(this.resizeSettleTimer);
-    // 不看固定时长：新画面的第一帧到了，再等它稳一小会儿就散开（重建画面也一样）
-    this.resizeSettleTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_SETTLE_MS);
+    // 不看固定时长：新尺寸的画面到了，再等同一个尺寸稳满 [RESIZE_SETTLE_MS] 才散开
+    // （重建画面也一样）。尺寸又变了说明对方还在重排：旧计时作废，按新尺寸重新计时——
+    // 以前只看「第一帧之后 250ms」，尺寸连着换时计时器从第一帧起算，散开时屏幕上还是调整前那张旧画面
+    const key = `${w}x${h}`;
+    if (this.resizeSettledKey !== key) {
+      this.resizeSettledKey = key;
+      clearTimeout(this.resizeSettleTimer);
+      this.resizeSettleTimer = window.setTimeout(() => {
+        // 这段时间里尺寸又变了：这次的"稳住"不作数，等新尺寸那一版重新计时（见上面）
+        if (this.resizeSettledKey !== key) return;
+        this.endResizeHint();
+      }, RESIZE_SETTLE_MS);
+    }
     this.emit();
   }
 
@@ -2093,9 +2193,14 @@ export class RemoteSession {
     this.resizingSlow = false;
     this.rebuilding = false;
     this.resizeFrom = null;
-    // 采集链刚被我们自己打断过（换分辨率 / 重建画面）：接下来这段安静期里对方的"采集失败"先别当故障报
-    this.markCaptureQuiet();
+    this.resizeSettledKey = "";
     this.emit();
+    // 首帧的稳定观察还没结束（换尺寸和首帧撞在一起）：继续等它稳住再露画面，
+    // 压着的那一版尺寸留给观察期收场时结算，别在这里又追一报
+    if (this.painted && !this.firstStable) {
+      this.restartFirstSettle();
+      return;
+    }
     // 过场期间布局又摆出来的那一版：跟已经报过的一致就丢掉（那是布局收尾，不该再让被控端重建一回）
     this.settleDeferredViewport();
   }
@@ -2123,33 +2228,11 @@ export class RemoteSession {
   }
 
   /**
-   * 操作刚结束（换分辨率、重建画面）时开一段安静期：这期间对方的采集失败不出提示（见 [CAPTURE_QUIET_MS]）。
-   * 安静期里到的失败先压着，过了安静期还没恢复才补一条真的失败提示（见 `armCaptureQuiet`）
+   * 操作刚结束（换分辨率、重建画面）时记一段安静期的时间戳。
+   *
+   * 采集失败的提示已经全平台去掉了（见上面 `case "captureFailed"`），这里不再排"过一会儿补一条提示"：
+   * 换分辨率 / 重建画面之后采集链本来就要断一下重来，补出来的那条失败对人没有任何帮助。
    */
-  private markCaptureQuiet() {
-    this.captureQuietUntil = Date.now() + CAPTURE_QUIET_MS;
-    this.armCaptureQuiet();
-  }
-
-  /** 安静期结束时还没恢复，就把压着的那条失败提示补出来 */
-  private armCaptureQuiet() {
-    clearTimeout(this.captureQuietTimer);
-    this.captureQuietTimer = undefined;
-    // 过场还盖着：等它收场时会重新开安静期（见 `endResizeHint`），这里什么都不用排
-    if (this.resizing) return;
-    const wait = Math.max(0, this.captureQuietUntil - Date.now());
-    this.captureQuietTimer = window.setTimeout(() => {
-      this.captureQuietTimer = undefined;
-      const pending = this.captureFailedPending;
-      this.captureFailedPending = null;
-      if (!pending || this.resizing || this.disposed) return;
-      // 期间已经有别的提示在显示：不抢位置，失败原因在画质面板的编码器信息里也能看到
-      if (this.notice) return;
-      this.notice = pending;
-      this.emit();
-    }, wait);
-  }
-
   private pushSettings() {
     if (this.sid === null) return;
     // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次

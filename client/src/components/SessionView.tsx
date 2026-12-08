@@ -492,6 +492,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const live = s.state === "live";
   /** 过场还在等画面（连接中，或者刚连上但第一帧还没画上屏）：球里不摆方向和尺寸 */
   const connecting = !live || !s.painted;
+  // 过场是不是"还在等画面"：首帧没到，或者首帧刚上来还没稳住（建屏期间画面区域还会变几回，
+  // 见 RemoteSession.firstStable）。这两种都不写尺寸、不摆横竖屏图标，文案就是"等待画面…"
+  const waitingFrame = !live || !s.painted || !s.firstStable;
   const MouseIcon = MOUSE_ICONS[s.mouseMode];
   // 同时看着好几个显示器（多屏）
   const showingAll = s.allDisplays && s.shown.length > 1;
@@ -1212,7 +1215,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <span className="turn-ring outer" />
               <span className="turn-ring inner" />
               {/* 连接中还没有"要转去哪个方向"：不摆那张横竖屏图标，只留两颗轨道 */}
-              {!connecting && (
+              {!waitingFrame && (
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
                      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   {s.resizingLandscape
@@ -1221,11 +1224,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 </svg>
               )}
             </div>
-            {s.resizeSize && !connecting && <div className="turn-size">{s.resizeSize}</div>}
+            {s.resizeSize && !waitingFrame && <div className="turn-size">{s.resizeSize}</div>}
             <div className="turn-label">
               {s.state !== "live"
                 ? (s.state === "reconnecting" ? t("session.reconnecting") : t("session.connecting"))
-                : connecting
+                : waitingFrame
                   ? t("session.turnFirstFrame")
                   : s.rebuilding
                     ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
@@ -1451,7 +1454,7 @@ function MicBadge({ s }: { s: RemoteSession }) {
 
 function audioHint(s: RemoteSession): string {
   if (!s.audioEnabled) return t("audio.muted");
-  if (s.audioError !== null) return t("notice.audioFailed", { detail: s.audioError });
+  // 被控端"无法采集声音"的提示全平台去掉了（见 session.ts 的 audioFailed）：菜单里只说声音状态和抖动缓冲
   const st = s.audio.stats;
   return st ? t("audio.jitter", { ms: Math.round(st.targetMs) }) : t("audio.remote");
 }
