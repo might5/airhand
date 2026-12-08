@@ -100,6 +100,18 @@ const VIEW_LIMIT_DELAY_MS = 400;
 /** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
 const VIEWPORT_STEP = 8;
 /**
+ * 自动上报的"这算不算真的变了"滞回（见 `viewportMoved`）：按相对比例判，[VIEWPORT_STEP] 兜底下限。
+ *
+ * 为什么光有 [VIEWPORT_STEP] 不够：控制端的画面区域**不是常量**。被控端按报上去的尺寸建屏之后，
+ * 状态条里那串"宽 × 高"的文字跟着变宽变窄，挤得画面区域少掉二十来设备像素（宽）/十几像素（高）。
+ * 于是测量本身被自己上次的上报牵着走，形成闭环：
+ *   报 1698×944 → 被控端建 1698×944 → 画面区域量到 1678×932（差 20×12，远超 8）
+ *   → 判成"确实还差一档"补发 → 被控端建 1678×932 → 画面区域又量回 1698×944 → …
+ * 4~5 秒一轮，永远停不下来，用户看到的就是"窗口尺寸和画面尺寸之间反复跳"。
+ * 1.5% 正好能把这种"测量自己造成的零头"整个吸收掉，真拖窗（几十上百设备像素）照样过。
+ */
+const VIEWPORT_HYSTERESIS = 0.015;
+/**
  * 还没报过尺寸时（刚连上）那一点短安静期（见 `scheduleViewport`）。
  * 不能是 0：hello 那一刻画面往往还在落位（工具栏、状态条），当场量到的是半路那版，
  * 被控端先按它重建一回、layout 摆好又报一回，用户看到的就是"连上之后无缘无故调了两次分辨率"。
@@ -1828,6 +1840,24 @@ export class RemoteSession {
   }
 
   /**
+   * 这一版跟已经报过的比，算不算"尺寸真的变了"（见 `pushViewport` / `settleDeferredViewport`）。
+   *
+   * 比例 + 绝对双阈值：拖边框、最大化、切模式都是几百上千设备像素的变动，随便过；
+   * 而画面区域跟着自己上次上报"回弹"的那 20×12 零头（见 [VIEWPORT_HYSTERESIS]）整个吸收掉。
+   * 以前这里只比 [VIEWPORT_STEP]，于是那点零头每轮都被判成"确实还差一档"，一路补发下去。
+   */
+  private viewportMoved(
+    last: { w: number; h: number; scale: number } | null,
+    size: { w: number; h: number; scale: number },
+  ): boolean {
+    if (!last) return true;
+    // 缩放比例变了（HiDPI 开关、窗口拖到另一块倍率不同的屏）一律算变
+    if (last.scale !== size.scale) return true;
+    const slack = (v: number) => Math.max(VIEWPORT_STEP, Math.round(v * VIEWPORT_HYSTERESIS));
+    return Math.abs(last.w - size.w) >= slack(last.w) || Math.abs(last.h - size.h) >= slack(last.h);
+  }
+
+  /**
    * 窗口尺寸变了（见 `layoutMain`）：等它**稳定下来**再报，别跟着拖边框的每一帧报。
    *
    * 拖边框 / 最大化动画 / 换到另一块屏时 `ResizeObserver` 会连着触发几十次，
@@ -1840,7 +1870,11 @@ export class RemoteSession {
     if (this.sid === null) return;
     const send = (manualOk: boolean) => {
       this.viewportSettleTimer = undefined;
-      this.pushViewport(true, hint, false, manualOk);
+      // 不带 `force`：这里是布局自己在动（工具栏落位、状态条出现、重建画面后回弹），
+      // 尺寸没真的变就不该发。带 `force` 的话，"画面区域跟着自己上次上报回弹 20×12"这种零头
+      // 每次都被当成新尺寸报出去，被控端跟着重建，画面又开始回弹——就是分辨率来回跳的那个环
+      // （见 [VIEWPORT_HYSTERESIS]）。明确动作（手点适配、重建画面）自己会带 `once` / `force`。
+      this.pushViewport(false, hint, false, manualOk);
     };
     clearTimeout(this.viewportSettleTimer);
     if (!this.sentViewport) {
@@ -1871,7 +1905,9 @@ export class RemoteSession {
     if (!this.sentViewport || this.resizing) return;
     clearTimeout(this.viewportSettleTimer);
     this.viewportSettleTimer = undefined;
-    this.pushViewport(true, this.pendingViewportHint, false, false);
+    // 同样不带 `force`：抬手只是"不用再等安静期了"，不代表这一版尺寸真的变了——
+    // 松手前那点回弹零头（见 [VIEWPORT_HYSTERESIS]）照样得挡在门外
+    this.pushViewport(false, this.pendingViewportHint, false, false);
   };
 
   /**
@@ -1891,7 +1927,7 @@ export class RemoteSession {
    * 适配目标按模式走（见 `measureTarget`）：普通模式=画面区域、专注模式=窗口、全屏=整屏。
    *
    * * 自动模式：跟着当前模式的适配目标走——目标尺寸变了就重报（拖边框、最大化、切专注/全屏都跟着变），
-   *   变化小于 `VIEWPORT_STEP` 设备像素的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
+   *   变化在滞回内（见 `viewportMoved`）的不报，免得来回抖；被控端另有 SETTLE 等尺寸稳定下来再换；
    *   过场盖着时布局又变出来的那一版先压着，收场时对一下再决定要不要补（见 `settleDeferredViewport`）；
    * * 手动模式：窗口怎么动都不报，只在用户点「适配当前窗口」时（`once`）报一次。
    *
@@ -1917,17 +1953,12 @@ export class RemoteSession {
       this.deferredViewport = size;
       return;
     }
-    // `force`：尺寸跟上次一样也照发（手点「适配当前窗口」、连上之后补报必须如此）。
-    // 以前这里没看 `force`，尺寸没变就直接 return —— 手动模式下点了按钮半天没动静就是这个原因。
-    // 缩放比例变了（窗口拖到另一块屏）也要重报：被控端按它挑 1 倍还是 HiDPI
-    if (
-      !force &&
-      last &&
-      last.scale === size.scale &&
-      Math.abs(last.w - size.w) < VIEWPORT_STEP &&
-      Math.abs(last.h - size.h) < VIEWPORT_STEP
-    )
-      return;
+    // 「尺寸没真的变」就不发：`force` 只放行"同尺寸再报一次"（手点「适配当前窗口」、重建画面、
+    // 连上之后的补报都要如此），**不放行**"把测量零头当成新尺寸"——那正是分辨率在窗口尺寸与
+    // 画面尺寸之间来回跳的来源（见 [VIEWPORT_HYSTERESIS] 与 `viewportMoved`）。
+    // 缩放比例变了（窗口拖到另一块屏、HiDPI 开关）一律要报：被控端按它挑 1 倍还是 HiDPI。
+    const moved = this.viewportMoved(last, size);
+    if (!moved && !force) return;
     this.sentViewport = size;
     this.deferredViewport = null;
     // `once`：手点「适配当前窗口」那一下。自适应关着时被控端也按这一报重建，之后窗口怎么变都不跟
@@ -2074,22 +2105,20 @@ export class RemoteSession {
    *
    * 只有真的跟已报的那版不一样才补发一次：连接后画面区域变的那几回，绝大多数在过场收场时
    * 已经跟已报尺寸对上了，这里直接丢掉——这就是"连上之后不该无缘无故一次次调分辨率"的收口。
+   *
+   * 判据用 `viewportMoved`（比例滞回）而不再是死磕 [VIEWPORT_STEP]：被控端建完屏之后，画面区域会
+   * 因为状态条那串"宽 × 高"的文字变宽变窄而回弹二十来设备像素，那点零头每轮都被当成"还差一档"，
+   * 于是"补发 → 重建 → 再回弹 → 再补发"4~5 秒一轮，就是用户看到的"窗口尺寸和画面尺寸之间反复跳"。
    */
   private settleDeferredViewport() {
     const size = this.deferredViewport;
     this.deferredViewport = null;
     if (!size || this.disposed || this.resizing || this.sid === null) return;
     const last = this.sentViewport;
-    if (
-      last &&
-      last.scale === size.scale &&
-      Math.abs(last.w - size.w) < VIEWPORT_STEP &&
-      Math.abs(last.h - size.h) < VIEWPORT_STEP
-    )
-      return;
+    if (!this.viewportMoved(last, size)) return;
     // 尺寸确实还差一档（例如过场期间窗口被拖过、或者刚切了专注模式）：补一次。
     // 补发**不挂过场**：挂上就又是一整轮"过场期间布局再变 → 再压一版 → 收场又补"，
-    // 两个尺寸差 60~100 设备像素，远超 `VIEWPORT_STEP`，每轮都判成"确实还差一档"，来回几次分辨率才停
+    // 每轮都判成"确实还差一档"，来回几次分辨率才停
     this.pushViewport(true, false, false, false);
   }
 
