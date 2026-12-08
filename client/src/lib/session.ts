@@ -100,6 +100,13 @@ const VIEW_LIMIT_DELAY_MS = 400;
 /** 窗口尺寸变化超过这么多设备像素才重报（拖边框时的零头不算，被控端另有稳定等待） */
 const VIEWPORT_STEP = 8;
 /**
+ * 还没报过尺寸时（刚连上）那一点短安静期（见 `scheduleViewport`）。
+ * 不能是 0：hello 那一刻画面往往还在落位（工具栏、状态条），当场量到的是半路那版，
+ * 被控端先按它重建一回、layout 摆好又报一回，用户看到的就是"连上之后无缘无故调了两次分辨率"。
+ * 也不能长：首连不能白等一整段 `VIEWPORT_SETTLE_MS`。
+ */
+const VIEWPORT_FIRST_MS = 150;
+/**
  * 窗口尺寸停下来这么久才报给被控端（见 `scheduleViewport`）：
  * 拖边框 / 最大化动画 / 换屏时窗口会连着变几十回，每一回都报对方就得跟着重建几十次补屏，
  * 画面来回闪。等它稳定下来再报一次，对方只按最终那一版建。
@@ -611,8 +618,9 @@ export class RemoteSession {
     if (!sameQuality(this.effectiveSettings(), sent)) this.pushSettings();
     // 窗口尺寸连上之后必须重报一次（上面刚把记下的清了）：被控端是连上之后才建采集/补屏的，
     // 挂在页面上时补报的那一次往往在连接建立之前就发出去了、到不了对方。
-    // 这里 force：手动模式下对方同样得知道窗口多大，只是不出切换提示（过场本来盖着）
-    this.pushViewport(true, false, false, true);
+    // 走 `scheduleViewport` 而不是当场报：这一报要等画面区域摆好再发（见 `scheduleViewport`），
+    // 当场量到的是半路那版，白白让对方多重建一次
+    this.scheduleViewport(false);
     // 「自适应分辨率」开着的状态也必须说一次：被控端只认开了它的那个控制端报的尺寸（见 `pushAdaptive`），
     // 没收到就一直按默认的 1080p 建屏。以前只在 `pushSettings` 里跟着画质一起发，首次连接画质没变、
     // 那里不会跑，于是第一次连上总要「切手动再切回自动」（`applyAdaptiveMode` 会重发）才按窗口对齐。
@@ -1836,8 +1844,12 @@ export class RemoteSession {
     };
     clearTimeout(this.viewportSettleTimer);
     if (!this.sentViewport) {
-      // 还没报过（刚连上、画面刚摆出来）：这一报是补报，手动模式下也得发，不然对方一直按默认 1080p 建
-      send(true);
+      // 还没报过（刚连上、画面刚摆出来）：这一报是补报，手动模式下也得发，不然对方一直按默认 1080p 建。
+      // 但不当场发（以前就是当场发）：那时画面区域还在落位，量到的是半路那版，被控端先按它重建一回，
+      // 紧接着 layout 摆好又报一回，用户看到的就是"连上之后无缘无故调了两次分辨率"。
+      // 这里给一帧级的短安静期，后面 layout 再调进来会把它推掉重来，最终只发摆好之后的那一版
+      this.pendingViewportHint = hint;
+      this.viewportSettleTimer = window.setTimeout(() => send(true), VIEWPORT_FIRST_MS);
       return;
     }
     // 之后都按窗口走：手动模式下这里一条都不会发出去（`manualOk = false`），拖窗口不会悄悄改对方的分辨率
@@ -1854,6 +1866,9 @@ export class RemoteSession {
    */
   private flushViewport = () => {
     if (this.viewportSettleTimer === undefined) return;
+    // 首报（还没报过）由 `scheduleViewport` 那点短安静期自己发，别被松手提前截断——那时量到的还是半路那版；
+    // 过场盖着时同理（正按上一版重建，这一版留给收场结算，见 `deferredViewport`）
+    if (!this.sentViewport || this.resizing) return;
     clearTimeout(this.viewportSettleTimer);
     this.viewportSettleTimer = undefined;
     this.pushViewport(true, this.pendingViewportHint, false, false);
@@ -2072,8 +2087,10 @@ export class RemoteSession {
       Math.abs(last.h - size.h) < VIEWPORT_STEP
     )
       return;
-    // 尺寸确实还差一档（例如过场期间窗口被拖过、或者刚切了专注模式）：补一次，过场再挂一回
-    this.pushViewport(true, true, false, false);
+    // 尺寸确实还差一档（例如过场期间窗口被拖过、或者刚切了专注模式）：补一次。
+    // 补发**不挂过场**：挂上就又是一整轮"过场期间布局再变 → 再压一版 → 收场又补"，
+    // 两个尺寸差 60~100 设备像素，远超 `VIEWPORT_STEP`，每轮都判成"确实还差一档"，来回几次分辨率才停
+    this.pushViewport(true, false, false, false);
   }
 
   /**
@@ -2108,8 +2125,8 @@ export class RemoteSession {
     if (this.sid === null) return;
     // 连上、断线重连之后对方可能是新起的，开关状态跟着画质一起同步一次
     this.pushAdaptive();
-    // 窗口尺寸跟着报一次（连上那会儿画面还没摆出来、量不到尺寸的话，等摆出来再补，见 layoutMain）
-    this.pushViewport(true, false, false, true);
+    // 窗口尺寸跟着报一次（同样等画面区域摆好再发，见 `scheduleViewport`）
+    this.scheduleViewport(false);
     // 记下刚请求的格式和时刻：换格式之后还会收到旧编码器的报告（见 `encoder` 事件），
     // 别把刚换的格式又按旧报告改回去
     this.codecAskedAt = performance.now();
