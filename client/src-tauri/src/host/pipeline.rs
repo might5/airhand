@@ -317,17 +317,18 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
             }
             // 只有 macOS 在采集时缩放，其余平台改分辨率不用换采集
             let resized = cfg!(target_os = "macos") && settings.max_short != prev_short;
-            if resized || settings.draw_cursor != draw {
-                // 换一路采集：旧的画面不再用，等新的一路的第一帧（采集一开始就会给）；光标状态重新发。
-                // 只是要不要光标变了：画面只差一个光标，接着编增量帧，不用关键帧
-                info!(
-                    max_short = settings.max_short,
-                    draw = settings.draw_cursor,
-                    "switching the capture"
-                );
-                if resized {
-                    ctrl.force_key.store(true, Ordering::Release);
-                }
+            if resized {
+                // 让系统按新尺寸继续交付，不换一路采集：换一路要等它的第一帧，控制端的画面会瞬断一下。
+                // 尺寸变了控制端要按关键帧重新起解，编码器随后按新尺寸的帧自己重建（见下面的 `compatible`）
+                info!(max_short = settings.max_short, "resizing the capture");
+                sub.set_size(settings.max_short);
+                ctrl.force_key.store(true, Ordering::Release);
+            }
+            if settings.draw_cursor != draw {
+                // 要不要光标变了：只能换一路采集（带光标的那一路是系统画进画面的，内容和另一路不一样）。
+                // 旧的画面不再用，等新的一路的第一帧（采集一开始就会给）；光标状态重新发。
+                // 画面只差一个光标，接着编增量帧，不用关键帧
+                info!(draw = settings.draw_cursor, "switching the capture");
                 draw = settings.draw_cursor;
                 sub = capture::subscribe(screen, CAPTURE_FPS, settings.max_short, draw);
                 (frame_seq, cursor_seq, shape_seq) = (0, 0, 0);

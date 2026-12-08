@@ -30,7 +30,7 @@ mod sck;
 mod x11;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -447,6 +447,10 @@ trait Capturer {
     /// 订阅者期望的最高帧率变化。由系统按帧率推送画面的采集器（macOS）据此调整，其余忽略。
     fn set_fps(&mut self, _fps: u8) {}
 
+    /// 订阅者要的短边上限变了（控制端改了分辨率）。由系统按这个尺寸交付画面的采集器（macOS）据此在运行中
+    /// 改尺寸，其余平台由编码器缩放，不用理会（见 [`Subscription::set_size`]）
+    fn set_size(&mut self, _max_short: u16) {}
+
     /// 系统有多久没交上来任何东西了（连"没有变化"的空样本都没有）。
     ///
     /// macOS 的 ScreenCaptureKit 会在某些时候静默失效：流不报错、只是不再投帧，`next()` 永远超时返回空更新，
@@ -458,8 +462,11 @@ trait Capturer {
     }
 }
 
-/// 哪个显示器、采集时的短边上限、系统画不画光标。后两项只影响 macOS，其余平台同一显示器共用一路采集
-type Key = (u8, u16, bool);
+/// 哪个显示器、系统画不画光标。后者只影响 macOS，其余平台同一显示器共用一路采集。
+///
+/// 短边上限不在里面：它在采集运行中就能改（见 [`Subscription::set_size`]）。要是让它参与"复用哪一路采集"，
+/// 控制端一改分辨率就得换一路采集，画面会跟着瞬断一下
+type Key = (u8, bool);
 
 /// 一个订阅者要什么
 #[derive(Clone, Copy)]
@@ -467,6 +474,16 @@ struct Want {
     fps: u8,
     /// 要带光标的画面
     draw: bool,
+    /// 短边上限（0 表示不限制）。同一路采集的订阅者可能不一样，按最严的来
+    size: u16,
+}
+
+/// 两个短边上限里更严的那个：0 表示不限制（见 `airhand_proto::session::stricter_short`）
+fn stricter_short(a: u16, b: u16) -> u16 {
+    match (a, b) {
+        (0, x) | (x, 0) => x,
+        _ => a.min(b),
+    }
 }
 
 struct CaptureShared {
@@ -477,6 +494,9 @@ struct CaptureShared {
     /// 编号没变的流靠不住，得让用户能手动救一下
     restart: AtomicBool,
     subs: Mutex<HashMap<u64, Want>>,
+    /// 这一路采集该按多大的短边上限交付：所有订阅者里最严的那个。采集线程每轮比对，变了就让采集器按新尺寸
+    /// 继续交付，不重开采集
+    size: AtomicU16,
 }
 
 impl CaptureShared {
@@ -494,6 +514,12 @@ impl CaptureShared {
     /// 有订阅者要带光标的画面
     fn wants_drawn(&self) -> bool {
         self.subs.lock().unwrap().values().any(|w| w.draw)
+    }
+
+    /// 按订阅者现在要的重新算短边上限（订阅者变了、要的尺寸变了之后调，`subs` 的锁要拿着）
+    fn refresh_size(&self, subs: &HashMap<u64, Want>) {
+        let size = subs.values().map(|w| w.size).fold(0, stricter_short);
+        self.size.store(size, Ordering::Release);
     }
 }
 
@@ -513,6 +539,22 @@ impl Subscription {
             w.fps = fps;
         }
     }
+
+    /// 要的短边上限变了（控制端改了分辨率）。采集器会在运行中按新尺寸继续交付，不重开采集：重开要丢掉序号、
+    /// 控制端的画面要瞬断一下，而这里只要改一次系统那边的尺寸（见 [`Capturer::set_size`]）
+    pub fn set_size(&self, max_short: u16) {
+        let mut subs = self.shared.subs.lock().unwrap();
+        let changed = match subs.get_mut(&self.id) {
+            Some(w) if w.size != max_short => {
+                w.size = max_short;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.shared.refresh_size(&subs);
+        }
+    }
 }
 
 impl Drop for Subscription {
@@ -524,6 +566,9 @@ impl Drop for Subscription {
         if subs.is_empty() {
             self.shared.stop.store(true, Ordering::Release);
             hub.remove(&self.shared.key);
+        } else {
+            // 要得最严的那个走了：剩下的可以按宽松一些的尺寸交付了
+            self.shared.refresh_size(&subs);
         }
     }
 }
@@ -537,17 +582,25 @@ static NEXT_SUB: AtomicU64 = AtomicU64::new(1);
 /// `draw`：要带光标的画面（见模块说明，读的时候给 [`FrameSlot::wait_change`] 和 [`FrameSlot::try_newer`] 也带上它）
 pub fn subscribe(index: u8, fps: u8, max_short: u16, draw: bool) -> Subscription {
     let key = if cfg!(target_os = "macos") {
-        (index, max_short, draw)
+        (index, draw)
     } else {
-        (index, 0, false)
+        (index, false)
     };
-    let want = Want { fps, draw };
+    let want = Want {
+        fps,
+        draw,
+        size: max_short,
+    };
     let mut hub = HUB.lock().unwrap();
     let id = NEXT_SUB.fetch_add(1, Ordering::Relaxed);
     if let Some(shared) = hub.get(&key).and_then(Weak::upgrade)
         && !shared.stop.load(Ordering::Acquire)
     {
-        shared.subs.lock().unwrap().insert(id, want);
+        {
+            let mut subs = shared.subs.lock().unwrap();
+            subs.insert(id, want);
+            shared.refresh_size(&subs);
+        }
         return Subscription { shared, id };
     }
     let shared = Arc::new(CaptureShared {
@@ -556,6 +609,7 @@ pub fn subscribe(index: u8, fps: u8, max_short: u16, draw: bool) -> Subscription
         stop: AtomicBool::new(false),
         restart: AtomicBool::new(false),
         subs: Mutex::new(HashMap::from([(id, want)])),
+        size: AtomicU16::new(max_short),
     });
     hub.insert(key, Arc::downgrade(&shared));
     let thread_shared = shared.clone();
@@ -593,8 +647,15 @@ const STALLS_BEFORE_REBUILD: u32 = 2;
 const REBUILD_QUIET: Duration = Duration::from_secs(30);
 
 fn capture_loop(shared: Arc<CaptureShared>) {
-    let (index, max_short, system_cursor) = shared.key;
-    info!(screen = index, max_short, system_cursor, "capture started");
+    let (index, system_cursor) = shared.key;
+    // 打开时按订阅者要的短边上限采；之后变了就在运行中改尺寸，不重开采集（见下面的比对）
+    let mut size = shared.size.load(Ordering::Acquire);
+    info!(
+        screen = index,
+        max_short = size,
+        system_cursor,
+        "capture started"
+    );
     raise_priority();
     // 采集线程整体使用物理像素坐标
     #[cfg(windows)]
@@ -652,7 +713,7 @@ fn capture_loop(shared: Arc<CaptureShared>) {
         }
         let c = match cap.as_mut() {
             Some(c) => c,
-            None => match open(index, shared.max_fps(), max_short, system_cursor) {
+            None => match open(index, shared.max_fps(), size, system_cursor) {
                 Ok(c) => {
                     failures = 0;
                     fps = shared.max_fps();
@@ -681,6 +742,18 @@ fn capture_loop(shared: Arc<CaptureShared>) {
                 }
             },
         };
+        // 订阅者要的短边上限变了（控制端改了分辨率）：让系统按新尺寸继续交付，不重开采集。
+        // 重开要丢掉序号、控制端的画面要瞬断一下，而这里只要改一次系统那边的尺寸
+        let wanted = shared.size.load(Ordering::Acquire);
+        if wanted != size {
+            size = wanted;
+            info!(
+                screen = index,
+                max_short = size,
+                "the capture size changed, resizing"
+            );
+            c.set_size(size);
+        }
         // macOS：系统不再投帧（静默失效，见 [`Capturer::stalled`]）：这一轮的 `next()` 只会超时，记下来，
         // 等这一轮走完再重开（`c` 还借着 `cap`）
         #[cfg(target_os = "macos")]

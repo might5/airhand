@@ -134,6 +134,8 @@ pub struct SckCapturer {
     stream: sck::Stream,
     inbox: Arc<Inbox>,
     fps: u8,
+    /// 现在按多大的短边上限交付（控制端要的，见 [`Capturer::set_size`]）
+    max_short: u16,
     first: bool,
     /// 打开的时刻（还没收到任何样本时，"多久没动静"从这里算起，见 [`Capturer::stalled`]）
     opened: Instant,
@@ -243,6 +245,7 @@ impl SckCapturer {
             stream,
             inbox,
             fps,
+            max_short,
             first: true,
             opened: Instant::now(),
             cursor: CursorReader::default(),
@@ -355,6 +358,35 @@ impl Capturer for SckCapturer {
             unsafe { self.config.setMinimumFrameInterval(frame_interval(fps)) };
             self.stream.update(&self.config);
         }
+    }
+
+    /// 控制端要的短边上限变了（改了分辨率）：按新尺寸让系统继续交付，不重开采集（见 `super::capture_loop`）。
+    /// 和 [`Self::set_fps`] 一样只改配置、不中断采集。算出来的尺寸没变（例如 0 和一个够大的上限）就什么都不做
+    fn set_size(&mut self, max_short: u16) {
+        if max_short == self.max_short {
+            return;
+        }
+        let old = self.max_short;
+        self.max_short = max_short;
+        let size_of = |short: u16| {
+            crate::host::encoder::target_size(self.display.width, self.display.height, short)
+        };
+        let (w, h) = size_of(max_short);
+        if (w, h) == size_of(old) {
+            return;
+        }
+        unsafe {
+            self.config.setWidth(w as usize);
+            self.config.setHeight(h as usize);
+        }
+        self.stream.update(&self.config);
+        tracing::info!(
+            screen = self.index,
+            max_short,
+            output_w = w,
+            output_h = h,
+            "the capture size changed"
+        );
     }
 
     /// ScreenCaptureKit 对这块屏完全不投帧（合盖远程时锁屏之后就是这样：流不报错、什么都不交，连着看这块屏的
