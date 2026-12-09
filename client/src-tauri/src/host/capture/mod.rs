@@ -623,9 +623,9 @@ pub fn subscribe(index: u8, fps: u8, max_short: u16, draw: bool) -> Subscription
 /// 让正在采集的每一路自愈一次（控制端的"重启采集"）。
 /// 一路都没有时什么都不做：采集线程本来就会在订阅后自己打开。
 ///
-/// 走的是和自动恢复同一条链（见 [`capture_loop`] 的"零帧"）：重开采集流 → 换 replayd → 换一块虚拟显示器。
-/// 这里只把"重开之后还不行"预先记上一笔（`STALLS_BEFORE_REBUILD - 1`）：重开以后 2 秒还不出帧，下一轮就接着往上走，
-/// 不再从头慢慢试一遍。用户主动点了按钮，说明画面已经不对了
+/// 走的是和自动恢复同一条链（见 [`capture_loop`] 的"零帧"），但**整条一次走完**：重开采集流 → 换 replayd →
+/// 换一块虚拟显示器，不等"多久没出帧"的判据。画面不对的时候系统可能照旧在投帧（投的是坏队列里的旧画面，
+/// 或者断在传输层），"零帧"根本不会成立，等判据就等于按钮没反应——用户主动点了按钮，就直接把链走一遍
 pub fn restart() {
     let hub = HUB.lock().unwrap();
     for shared in hub.values().filter_map(Weak::upgrade) {
@@ -691,8 +691,42 @@ fn capture_loop(shared: Arc<CaptureShared>) {
             #[cfg(target_os = "macos")]
             {
                 opened = None;
-                // 用户主动点的（见 [`restart`]）：重开以后还不出帧就直接往下一步走，不再从头慢慢试一遍
-                stalls = STALLS_BEFORE_REBUILD.saturating_sub(1);
+                stalls = 0;
+                // 用户主动点的（见 [`restart`]）：整条链一次走完。重开采集流之后马上换 replayd
+                // （它内部的投递队列坏掉时流不报错、只是不交画面），换不成再换一块虚拟显示器
+                let alive = super::macos::display(index).is_ok();
+                let quiet = rebuilt.is_none_or(|t| t.elapsed() >= REBUILD_QUIET);
+                // 屏还在才值得动 replayd：屏都没了重启它也无济于事，还白占一次额度、白断别的连接两秒
+                let restarted = if alive {
+                    match super::replayd::restart() {
+                        Ok(pid) => {
+                            info!(
+                                screen = index,
+                                ?pid,
+                                "restarted replayd for the restart request"
+                            );
+                            true
+                        }
+                        Err(e) => {
+                            // 刚换过（另一路采集已经动过手、或按钮连点）：这次不必再动，也不算这一环失败
+                            let fresh = super::replayd::fresh();
+                            warn!(screen = index, fresh, "{e:#}");
+                            fresh
+                        }
+                    }
+                } else {
+                    false
+                };
+                if !restarted && quiet {
+                    warn!(
+                        screen = index,
+                        alive,
+                        left = super::replayd::left(),
+                        "replayd can't be restarted, rebuilding the virtual display"
+                    );
+                    super::virtual_display::rebuild();
+                    rebuilt = Some(Instant::now());
+                }
             }
         }
         // 屏换了就重开：不报错的失效流只能靠这个发现
