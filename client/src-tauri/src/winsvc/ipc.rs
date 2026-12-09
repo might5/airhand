@@ -328,6 +328,7 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
             let hub = hub.clone();
             let _ =
                 tokio::task::spawn_blocking(move || crate::host::set_auto_unlock(&hub, on)).await;
+        }
         ToAgent::SetUpdate { channel, check } => {
             let r = tokio::task::spawn_blocking(move || crate::config::save_update(channel, check))
                 .await;
