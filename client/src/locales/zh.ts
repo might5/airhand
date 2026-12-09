@@ -77,6 +77,14 @@ export default {
   "shortcut.nthTab": "切换到第 1~9 个标签",
 
   // 自动更新（设置里，只有桌面版）
+  "theme.title": "外观",
+  "theme.system": "跟随系统",
+  "theme.light": "浅色",
+  "theme.dark": "深色",
+  "theme.systemNow.light": "跟随系统的设置，现在是浅色",
+  "theme.systemNow.dark": "跟随系统的设置，现在是深色",
+  "theme.hint.light": "整个界面用浅色，远程画面、终端仍然是深色",
+  "theme.hint.dark": "整个界面用深色，看远程画面时四周也暗一些",
   "update.title": "更新",
   "update.badge": "有新版本 v{version}",
   "update.idle": "还没有检查过",

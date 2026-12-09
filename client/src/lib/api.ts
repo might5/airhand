@@ -12,6 +12,7 @@
 // 带字段的联合类型用一个字段标明是哪一种（命令 cmd、事件和输入 type、问题和提示 kind）。
 import { isTauri } from "@tauri-apps/api/core";
 import { tauriBackend } from "./backend/tauri";
+import type { ThemePref } from "./theme";
 import { webBackend } from "./backend/web";
 import type { MediaView, ViewOutput } from "./console";
 import type { LocalFiles } from "./files";
@@ -552,6 +553,8 @@ export interface Backend {
   switchToHost(): Promise<void>;
   /** 切换界面语言（桌面版同时作用于托盘菜单） */
   setLanguage(lang: Lang): Promise<void>;
+  /** 记下选的外观（桌面版：config.toml，窗口本身也跟着换；网页版：localStorage）。界面由 theme.ts 切换 */
+  setTheme(theme: ThemePref): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
   onLangChanged(cb: (lang: Lang) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */

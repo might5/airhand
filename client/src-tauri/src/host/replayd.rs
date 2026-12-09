@@ -93,7 +93,10 @@ pub(super) fn restart() -> Result<Option<u32>> {
         b.last = Some(Instant::now());
     }
     let before = pid();
-    info!(?before, "restarting replayd: the system stopped delivering frames");
+    info!(
+        ?before,
+        "restarting replayd: the system stopped delivering frames"
+    );
     kill()?;
     // 等 launchd 拉起新的（pid 变了、或者干脆还没有）。还没拉起也不算失败：重建采集流时系统会拉起
     let started = Instant::now();

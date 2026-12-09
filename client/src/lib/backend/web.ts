@@ -17,6 +17,7 @@ import type {
   UnlockVaultStatus,
 } from "../api";
 import { ConsoleLink, type MediaView } from "../console";
+import { THEME_KEY, type ThemePref } from "../theme";
 import { getLang } from "../i18n";
 
 /** 一个会话的剪贴板同步 */
@@ -564,6 +565,14 @@ class WebConsole extends ConsoleLink implements Backend {
   // 网页版没有被控端模式、托盘和窗口
   async switchToHost() {}
   async setLanguage() {}
+  async setTheme(theme: ThemePref) {
+    try {
+      if (theme === "system") localStorage.removeItem(THEME_KEY);
+      else localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // 浏览器不让用存储：只在这次有效
+    }
+  }
   onLangChanged() {
     return () => {};
   }

@@ -12,6 +12,7 @@ import { setLang, t, useLang, useT, type Lang } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { normalizeFingerprint, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore } from "../lib/store";
+import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
 import {
   IconCheck,
   IconChevron,
@@ -102,6 +103,8 @@ function AppMenu({ onClose }: { onClose: () => void }) {
         )}
       </div>
 
+      <AppearanceGroup />
+
       <UpdateGroup />
 
       {/* 网页版没有被控端模式，浏览器也会拦下这些快捷键 */}
@@ -155,6 +158,41 @@ const CHANNELS: UpdateChannel[] = ["stable", "prerelease"];
  * 自动更新（桌面版，有更新源的构建才有）：现在怎么样、一个按钮（检查 / 更新 / 重试）、更新通道、自动检查。
  * 检查、下载、安装都在 Rust 里（托盘菜单里也有同样的选项），这里只显示和转达
  */
+/** 外观：跟随系统 / 浅色 / 深色（跟随系统时写出系统现在是什么） */
+function AppearanceGroup() {
+  const t = useT();
+  const pref = useThemePref();
+  const resolved = useResolvedTheme();
+  const choose = (p: ThemePref) => {
+    setThemePref(p);
+    void api.setTheme(p);
+  };
+  return (
+    <div className="am-group">
+      <div className="am-row am-stack">
+        <div className="am-row-line">
+          <span className="am-label">{t("theme.title")}</span>
+          <div className="segmented lang-switch" role="group" aria-label={t("theme.title")}>
+            {THEMES.map((p) => (
+              <button
+                key={p}
+                className={pref === p ? "active" : ""}
+                aria-pressed={pref === p}
+                onClick={() => choose(p)}
+              >
+                {t(`theme.${p}` as const)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="am-hint">
+          {pref === "system" ? t(`theme.systemNow.${resolved}` as const) : t(`theme.hint.${pref}` as const)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function UpdateGroup() {
   const t = useT();
   const u = useStore((s) => s.update);

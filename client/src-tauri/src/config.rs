@@ -132,6 +132,8 @@ pub struct Settings {
     pub update_channel: crate::update::Channel,
     /// 自动检查更新（`check_updates`）。同上
     pub check_updates: bool,
+    /// 主窗口的外观（`theme`）：跟随系统（默认）/ 浅色 / 深色。模板里没有它：在主窗口的设置里切换时写入（[`save_theme`]）
+    pub theme: crate::theme::Theme,
     /// 服务器分配的控制码和加密过的密钥（`[code]`），用 [`Settings::code`] 解开
     saved_code: Option<(i64, String)>,
 }
@@ -150,6 +152,7 @@ impl Default for Settings {
             pause_awdl: false,
             update_channel: crate::update::Channel::Stable,
             check_updates: true,
+            theme: crate::theme::Theme::System,
             saved_code: None,
         }
     }
@@ -280,6 +283,12 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("check_updates").and_then(|v| v.as_bool()) {
         s.check_updates = v;
+    }
+    if let Some(v) = doc.get("theme").and_then(|v| v.as_str()) {
+        match crate::theme::Theme::from_code(v) {
+            Some(t) => s.theme = t,
+            None => warn!("config.toml: unknown theme {v:?}, following the system"),
+        }
     }
     if let Some(v) = doc.get("language").and_then(|v| v.as_str()) {
         s.language = Lang::from_code(v);
@@ -1121,6 +1130,27 @@ fn put_check_updates(doc: &mut DocumentMut, on: bool) {
         toml_edit::value(on),
         check_updates_note,
     );
+}
+
+/// 保存主窗口的外观（设置里切换时，见 [`crate::theme`]）
+pub fn save_theme(theme: crate::theme::Theme) -> Result<()> {
+    edit(|doc| {
+        put_theme(doc, theme);
+        Ok(())
+    })
+}
+
+/// 写入 `theme`（模板里没有：默认跟随系统。加上时带一段说明）
+fn put_theme(doc: &mut DocumentMut, theme: crate::theme::Theme) {
+    put_setting(doc, "theme", toml_edit::value(theme.code()), theme_note);
+}
+
+/// `theme` 前面的说明
+fn theme_note() -> String {
+    tr!(
+        "# 主窗口的外观：\"system\"（跟随系统，默认）、\"light\"（浅色）或 \"dark\"（深色）。在主窗口的设置里切换时记下\n",
+        "# Look of the main window: \"system\" (follow the system, the default), \"light\" or \"dark\". Saved when you switch it in the main window's settings\n"
+    )
 }
 
 /// `update_channel` 前面的说明

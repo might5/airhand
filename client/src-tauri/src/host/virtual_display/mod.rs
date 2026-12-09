@@ -276,7 +276,9 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
     }
     // 这一波会话里还没建过屏：控制端报的第一版就是它的窗口尺寸，直接按它建。等稳定是为了拖动窗口时别一次次重建，
     // 而这时候桌面上还没有那块屏——等下去只会先建一块 1920×1080 再撤掉重来（就是连接时那一下多余建屏）
-    if !w.built && let Some(t) = target {
+    if !w.built
+        && let Some(t) = target
+    {
         tracing::info!(
             w = t.0,
             h = t.1,

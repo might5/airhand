@@ -125,7 +125,12 @@ enum Stage {
 
 impl Pending {
     /// 把这一批键击交给注入线程
-    fn inject(&self, injector: &mut InjectorThread, displays: &[DisplayInfo], events: Vec<InputEvent>) {
+    fn inject(
+        &self,
+        injector: &mut InjectorThread,
+        displays: &[DisplayInfo],
+        events: Vec<InputEvent>,
+    ) {
         injector.handle(events, displays);
     }
 

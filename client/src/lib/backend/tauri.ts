@@ -4,6 +4,7 @@
 // 带着随机令牌（见 src-tauri/src/console.rs）。窗口、语言、我的设备这些还是 Tauri 的命令和事件。
 // 剪贴板由 Rust 同步这台电脑的。
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemePref } from "../theme";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Backend, PopoutFrames, SavedDevice, ServerConfig, ServerSettings, UpdateStatus, Updates, WindowFrame } from "../api";
@@ -108,6 +109,10 @@ class DesktopConsole extends ConsoleLink implements Backend {
 
   setLanguage(lang: Lang) {
     return invoke<void>("set_language", { lang });
+  }
+
+  setTheme(theme: ThemePref) {
+    return invoke<void>("set_theme", { theme });
   }
 
   onLangChanged(cb: (lang: Lang) => void) {

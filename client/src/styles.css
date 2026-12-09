@@ -44,6 +44,8 @@
   --brand-2: #dedcd6;
   --brand-3: #b9b7b0;
   --brand: linear-gradient(180deg, var(--brand-1), var(--brand-2));
+  /* 压在 --brand 上的字：深色主题下主按钮是白金属，字用近黑 */
+  --on-brand: #0b0b0c;
   /* 唯一的彩色：极克制的暖沙，只用在焦点环和几处强调上 */
   --accent: #cbb896;
   --good: #4fb98a;
@@ -1010,7 +1012,7 @@ kbd {
   border-radius: 13px;
   font-weight: 600;
   font-size: 15px;
-  color: #0b0b0c;
+  color: var(--on-brand);
   background: var(--brand);
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.25) inset,
@@ -3298,4 +3300,95 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text);
   background: var(--glass-2);
   box-shadow: none;
+}
+
+/* ── 浅色外观 ────────────────────────────────────────────────────────────────
+ * <html data-theme="light"> 时换一套变量值，组件本身不用改（切换见 client/src/lib/theme.ts）。
+ * 同一套灰阶反过来用：底色浅、面靠白和极淡的黑投影浮起来，描边改成一点点黑。
+ * 远程画面（.stage）、单独弹出的窗口（.popout）、显示器小图（.tile-screen）里的东西仍然是深色画面，
+ * 所以这几个容器把变量再换回深色那一套，里面的浮层、工具条不会变成白块。
+ */
+:root[data-theme="light"] {
+  --bg: #f7f7f8;
+  --glass-1: rgba(255, 255, 255, 0.55);
+  --glass-2: rgba(255, 255, 255, 0.75);
+  --glass-3: rgba(255, 255, 255, 0.92);
+  --edge: rgba(0, 0, 0, 0.08);
+  --edge-2: rgba(0, 0, 0, 0.12);
+  --edge-3: rgba(0, 0, 0, 0.18);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --well: rgba(0, 0, 0, 0.045);
+  --pop: #ffffff;
+  --surface: linear-gradient(160deg, #ffffff, #fbfbfc);
+  --well-solid: #efeff1;
+  --line: rgba(0, 0, 0, 0.07);
+  --line-2: rgba(0, 0, 0, 0.11);
+  --line-3: rgba(0, 0, 0, 0.17);
+  --hover: rgba(0, 0, 0, 0.05);
+  --hover-2: rgba(0, 0, 0, 0.09);
+  --text: #1b1b1e;
+  --text-2: #55555c;
+  --text-3: #8b8b93;
+  /* 主按钮、图标底在浅色下是深墨色，字反过来用浅色 */
+  --brand-1: #2c2c31;
+  --brand-2: #1a1a1d;
+  --brand-3: #3d3d44;
+  --on-brand: #fbfbfc;
+  --accent: #9b7b3f;
+  --good: #12805c;
+  --ok: #a4680f;
+  --bad: #cf3b4a;
+  --danger: #c62b31;
+  --shadow: 0 22px 56px rgba(15, 15, 20, 0.16), 0 2px 8px rgba(15, 15, 20, 0.08);
+  --shadow-soft: 0 10px 30px rgba(15, 15, 20, 0.1);
+  color-scheme: light;
+}
+/* 深色画面所在的容器：变量换回深色那一套 */
+:root[data-theme="light"] .stage,
+:root[data-theme="light"] .popout,
+:root[data-theme="light"] .tile-screen {
+  --glass-1: rgba(255, 255, 255, 0.03);
+  --glass-2: rgba(255, 255, 255, 0.05);
+  --glass-3: rgba(255, 255, 255, 0.08);
+  --edge: rgba(255, 255, 255, 0.07);
+  --edge-2: rgba(255, 255, 255, 0.11);
+  --edge-3: rgba(255, 255, 255, 0.18);
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --well: rgba(0, 0, 0, 0.42);
+  --pop: #262626;
+  --surface: linear-gradient(160deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02));
+  --well-solid: #181818;
+  --line: rgba(255, 255, 255, 0.055);
+  --line-2: rgba(255, 255, 255, 0.09);
+  --line-3: rgba(255, 255, 255, 0.16);
+  --hover: rgba(255, 255, 255, 0.055);
+  --hover-2: rgba(255, 255, 255, 0.09);
+  --text: #f1f0ed;
+  --text-2: #a2a19c;
+  --text-3: #6b6a65;
+  --shadow: 0 22px 56px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.28);
+  color-scheme: dark;
+}
+/* 深色底上原本写死的几处浅色状态文字，浅色外观下用深一点的同色系 */
+:root[data-theme="light"] .server-ind.offline,
+:root[data-theme="light"] .am-update.failed,
+:root[data-theme="light"] .sp-invalid,
+:root[data-theme="light"] .error-box,
+:root[data-theme="light"] .modal-icon,
+:root[data-theme="light"] .unlock-hint,
+:root[data-theme="light"] .unlock-bar.bad {
+  color: var(--bad) !important;
+}
+:root[data-theme="light"] .server-ind.connecting,
+:root[data-theme="light"] .notice {
+  color: var(--ok);
+}
+:root[data-theme="light"] .unlock-bar.ok {
+  color: var(--good);
+}
+/* 开关：轨道在浅色下是浅灰，滑块保持白；打开时轨道是深墨，滑块也是白 */
+:root[data-theme="light"] .switch::after {
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }

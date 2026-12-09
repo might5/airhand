@@ -197,7 +197,10 @@ fn quality_from(item: &Item) -> Option<QualitySettings> {
         // 画不画光标跟着鼠标模式走（上面的 `mouse`），不算画质
         draw_cursor: false,
         // 手动选的格式：界面上点的那一项要记住，连着下次打开也还是它（见 `QualityPanel`）
-        manual_codec: t.get("manual_codec").and_then(Item::as_bool).unwrap_or(false),
+        manual_codec: t
+            .get("manual_codec")
+            .and_then(Item::as_bool)
+            .unwrap_or(false),
     })
 }
 

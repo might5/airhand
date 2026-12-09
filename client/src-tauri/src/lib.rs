@@ -37,6 +37,7 @@ mod popout;
 mod single_instance;
 pub mod status;
 mod sysinfo;
+mod theme;
 mod tray;
 #[cfg(target_os = "macos")]
 mod uninstall;
@@ -83,6 +84,8 @@ pub struct AppState {
     controller: Arc<Mutex<Option<Arc<ControllerService>>>>,
     /// 自动更新（启动时开始；这个构建没有更新源时没有，见 [`update`]）
     updater: std::sync::OnceLock<update::Updater>,
+    /// 主窗口的外观（见 [`theme`]）
+    theme: Mutex<theme::Theme>,
 }
 
 #[derive(Default)]
@@ -289,6 +292,7 @@ fn open_console(app: &AppHandle) {
     // Windows 上在主线程同步创建 WebView2 可能死锁，放到异步任务中创建
     tauri::async_runtime::spawn(async move {
         let handle = app.clone();
+        let theme = *app.state::<AppState>().theme.lock().unwrap();
         let builder =
             WebviewWindowBuilder::new(&app, CONSOLE, WebviewUrl::App("index.html".into()))
                 // 把对方的一个显示器放到单独的窗口里（见 popout）
@@ -309,16 +313,17 @@ fn open_console(app: &AppHandle) {
             .title(console_title())
             // 首屏就用当前语言（之后的切换通过 lang-changed 事件通知）
             .initialization_script(format!(
-                "window.__AIRHAND_LANG__ = {:?};",
-                i18n::current().code()
+                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?};",
+                i18n::current().code(),
+                theme.code()
             ))
             .inner_size(1360.0, 860.0)
             .min_inner_size(820.0, 560.0)
             .center()
             .incognito(true)
             .disable_drag_drop_handler()
-            .background_color(tauri::window::Color(9, 11, 16, 255))
-            .theme(Some(tauri::Theme::Dark));
+            .background_color(theme::background(theme.dark().unwrap_or(true)))
+            .theme(theme.native());
         // 无边框：标题栏就是控制台顶部的标签栏（拖动、双击最大化、窗口按钮都由界面处理）。
         // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 40px 高的标签栏）
         #[cfg(target_os = "macos")]
@@ -331,6 +336,13 @@ fn open_console(app: &AppHandle) {
         let built = builder.build();
         match built {
             Ok(w) => {
+                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色
+                if theme.dark().is_none()
+                    && let Ok(t) = w.theme()
+                {
+                    let _ =
+                        w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
+                }
                 let _ = w.set_focus();
             }
             Err(e) => warn!("can't open the console: {e}"),
@@ -967,6 +979,27 @@ fn update_set_channel(app: AppHandle, channel: update::Channel) {
     set_update_prefs(&app, Some(channel), None);
 }
 
+/// 设置里换了外观：窗口马上跟着换，记进 config.toml
+#[tauri::command]
+fn set_theme(app: AppHandle, theme: theme::Theme) {
+    apply_theme(&app, theme);
+}
+
+/// 界面里已经换过了（`client/src/lib/theme.ts`），这里让窗口本身（系统画的标题栏、窗口底色）跟着换
+fn apply_theme(app: &AppHandle, theme: theme::Theme) {
+    *app.state::<AppState>().theme.lock().unwrap() = theme;
+    if let Some(w) = app.get_webview_window(CONSOLE) {
+        let _ = w.set_theme(theme.native());
+        let dark = theme
+            .dark()
+            .or_else(|| w.theme().ok().map(|t| t == tauri::Theme::Dark));
+        let _ = w.set_background_color(dark.map(|d| theme::background(d)));
+    }
+    if let Err(e) = config::save_theme(theme) {
+        warn!("can't save the theme: {e:#}");
+    }
+}
+
 #[tauri::command]
 fn update_set_auto_check(app: AppHandle, on: bool) {
     set_update_prefs(&app, None, Some(on));
@@ -1080,6 +1113,7 @@ pub fn run() {
             console: Default::default(),
             controller: Arc::default(),
             updater: Default::default(),
+            theme: Mutex::new(config::settings().theme),
         })
         // 控制台的麦克风（把本机的麦克风发给对方，见 client/src/lib/mic.ts）：用户在连接里打开了才会用到，
         // 直接允许，不再弹 WebView 自己的询问（控制台的数据目录是临时的，不然每次打开控制台都要问一遍）
@@ -1112,6 +1146,7 @@ pub fn run() {
             update_open_page,
             update_set_channel,
             update_set_auto_check,
+            set_theme,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
