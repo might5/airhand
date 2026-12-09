@@ -5,6 +5,7 @@
 //
 // 工具栏展开时球不待在自己记的位置，而是吸附到工具栏右端（同一行竖直居中）：
 // 工具栏是浮在画面上的一整条，球被拖进它那一块就会被完全盖住、再也点不到。
+// 工具栏的右边界会一直为它让出那一列（见 styles.css），所以二者始终是同一条横线。
 import {
   useEffect,
   useLayoutEffect,
@@ -18,7 +19,9 @@ import { IconClose, IconOrb } from "./Icons";
 const POS_KEY = "airhand.orb";
 /** 球的直径、离窗口边缘至少留多少（和 styles.css 的 .orb 一致） */
 const SIZE = 40;
-const EDGE = 10;
+const EDGE = 12; // 和 styles.css 里 .orb 的 right/bottom 保持一致
+/** 球和工具栏之间的间距 */
+const GAP = 8;
 /** 移动超过这么多像素才算拖动 */
 const DRAG = 3;
 
@@ -84,20 +87,15 @@ export function FloatingBall({
     detached.current = false;
     const place = () => {
       if (detached.current) return;
-      // 浮层工具栏是 left: 50% + translateX(-50%)：offsetLeft 是它的中心线，不是左边界
-      const left = bar.offsetLeft - bar.offsetWidth / 2;
-      const right = left + bar.offsetWidth;
-      const GAP = 8;
-      // 右侧还放得下一颗球就贴在同一行、竖直居中；窗口太窄（球会被挤出屏幕）就贴到工具栏右下角外侧
-      const sameRow = right + GAP + SIZE <= window.innerWidth - 2;
-      setDock(
-        sameRow
-          ? { x: right + GAP, y: bar.offsetTop + (bar.offsetHeight - SIZE) / 2 }
-          : { x: Math.max(EDGE, right - SIZE - GAP), y: bar.offsetTop + bar.offsetHeight + GAP },
-      );
+      // 专注模式的工具栏右边界固定从窗口右边缩进「球 + 间距 + 边距」，所以球永远钉在右侧那一条上，
+      // 竖直方向对齐工具栏中线 —— 窗口再窄也只是工具栏自己变窄（见 styles.css），不会把球挤到第二行。
+      setDock({
+        x: Math.min(bar.offsetLeft + bar.offsetWidth + GAP, window.innerWidth - SIZE - EDGE),
+        y: bar.offsetTop + (bar.offsetHeight - SIZE) / 2,
+      });
     };
     place();
-    // 窗口变宽变窄、工具栏折行 / 收起，都得重新算
+    // 窗口变宽变窄、工具栏内容变化，都得重新算
     const ro = new ResizeObserver(place);
     ro.observe(bar);
     window.addEventListener("resize", place);
@@ -131,7 +129,7 @@ export function FloatingBall({
       const dy = ev.clientY - start.y;
       if (!dragged && Math.abs(dx) < DRAG && Math.abs(dy) < DRAG) return;
       if (!dragged) {
-        // 真拖起来了：脱离工具栏吸附，从当前视觉位置接着走
+        // 真拖起来了：脱离工具栏吸附，从当前视觉位置接着走。菜单也跟着回到原本的居中
         detached.current = true;
         setDock(null);
       }

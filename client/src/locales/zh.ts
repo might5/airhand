@@ -255,6 +255,7 @@ export default {
   "session.inputHint": "鼠标模式、触摸方式、快捷键系统操作，都收在这里",
   "session.view": "视图",
   "view.focus": "隐藏工具栏（专注模式）",
+  "view.window": "窗口模式",
   "view.focusHint": "把标签栏和工具栏都收起来，只留画面和悬浮球",
   "view.fullscreenHint": "全屏显示，盖住窗口边框和标题栏",
   "view.native": "实际大小（1:1）",

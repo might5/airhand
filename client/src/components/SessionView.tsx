@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
+import { applyFullscreen, closeTab, fmtCode } from "../lib/actions";
 import { BUFFER_LEVELS } from "../lib/avsync";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
@@ -12,6 +12,7 @@ import { useTouchable } from "../lib/touchable";
 import {
   IconChevron,
   IconClipboard,
+  IconCompact,
   IconCpu,
   IconExpand,
   IconGamepad,
@@ -28,7 +29,6 @@ import {
   IconRestoreBar,
   IconShield,
   IconShieldOff,
-  IconShrink,
   IconSparklesTV,
   IconTouch,
   IconTrackpad,
@@ -104,7 +104,6 @@ const combosFor = (platform: Platform | null, os: string) => {
 type Menu =
   | null
   | "input"
-  | "view"
   | "display"
   | "clipboard"
   | "audio"
@@ -187,15 +186,17 @@ type BarFit = {
   off: string[];
   /** 统计项用丰富文案（大屏）还是紧凑文案 */
   rich: boolean;
-  /** 被收进收纳区的按钮（按 DOM 顺序，最右端的先收） */
+  /** 被收进收纳区的按钮：按 DOM 顺序从最左端开始收，右端的电源、收纳按钮钉住不动 */
   hidden: string[];
-  /** 展开收纳区时这一行实在塞不下，按钮改浮到工具栏下方的面板里 */
-  panel: boolean;
 };
 
-/** 工具栏适配：一行之内决定「统计项藏哪几项、用紧凑还是丰富文案、按钮从末尾收走哪几个」。
+/** 工具栏适配：一行之内决定「统计项藏哪几项、用紧凑还是丰富文案、按钮从哪一端收走哪几个」。
  *
- *  让位顺序（先到后）：统计项从右往左逐个藏 → 右侧按钮从末尾逐个收进收纳区 → 压缩设备名。
+ *  让位顺序（先到后）：
+ *  ① 统计项从右往左逐个藏：直连/中转 → 编码软硬 → 码率/分辨率，
+ *     直到这一行只剩帧率和延迟，同时设备名压到保底宽度；
+ *  ② 这时还塞不下，才开始收工具栏按钮：左端先收（学 macOS 菜单栏，右端钉住）。
+ *  ③ 展开收纳区时按钮全部回到这一行、向左侧铺开挤占信息栏，绝不下弹成第二块面板。
  *  宽度全部实测：`.addr-mirror` / `.tb-mirror` 是两份不可见、不占位的同一批内容，
  *  量出来就是各自的固有宽度；真实布局交给 flex，这里只判断「塞不塞得下」。
  *  任何宽度下都不换行：装不下就让位，所以工具栏永远只有一行。
@@ -212,7 +213,7 @@ function useBarFit(refs: {
   sig: string;
 }): BarFit {
   const { bar, name, stats, statsMirror, tools, toolsMirror, toolsOpen, sig } = refs;
-  const [fit, setFit] = useState<BarFit>({ off: [], rich: false, hidden: [], panel: false });
+  const [fit, setFit] = useState<BarFit>({ off: [], rich: false, hidden: [] });
 
   const run = useCallback(() => {
     const barEl = bar.current;
@@ -234,7 +235,7 @@ function useBarFit(refs: {
       const mode = k.dataset.mode === "rich" ? "rich" : "dense";
       sets[mode].push({ key: k.dataset.key || "", w: k.getBoundingClientRect().width, must: k.dataset.must === "1" });
     }
-    /** 必须项（帧率、延迟、编码软硬）合起来多宽 */
+    /** 必须项（只剩帧率、延迟）合起来多宽：信息栏压到底也留着这两项 */
     const mustW = (list: { w: number; must: boolean }[]) => {
       let n = 0;
       for (const it of list) if (it.must) n += (n > 0 ? statsGap : 0) + it.w;
@@ -247,10 +248,14 @@ function useBarFit(refs: {
     for (const k of Array.from(tm.children) as HTMLElement[]) wid.set(k.dataset.key || "", k.getBoundingClientRect().width);
     const order = Array.from(toolsEl.querySelectorAll<HTMLElement>("[data-tool]")).map((el) => el.dataset.tool || "");
     const moreW = wid.get("__more") || 32;
-    /** 留下前 keep 个按钮时，按钮区（含收纳按钮）占多宽 */
+    /** 留下最后 keep 个按钮时，按钮区（含左端的收纳按钮）占多宽。
+     *  学 macOS 菜单栏：右端钉住不动，放不下就从左端逐个收走，展开时再向左铺出来 */
     const toolsW = (keep: number) => {
       let total = 0;
-      for (let i = 0; i < keep && i < order.length; i++) total += (i > 0 ? toolsGap : 0) + (wid.get(order[i]) || 0);
+      for (let i = order.length - keep; i < order.length; i++) {
+        if (i < 0) continue;
+        total += (total > 0 ? toolsGap : 0) + (wid.get(order[i]) || 0);
+      }
       if (keep < order.length) total += (total > 0 ? toolsGap : 0) + moreW;
       return total;
     };
@@ -276,7 +281,8 @@ function useBarFit(refs: {
       return { used, off, shown: list.length - off.length };
     };
 
-    // ① 常态：设备名留保底宽，统计项最少只剩必须项时还放不下，就从末尾收按钮，直到放得下
+    // ① 常态：先压信息栏——统计项一路藏到只剩帧率、延迟，设备名压到保底宽；
+    //    连这样都还塞不下，才开始收按钮（从左端收），直到放得下
     let keep = 0;
     for (let k = order.length; k >= 0; k--) {
       keep = k;
@@ -294,21 +300,16 @@ function useBarFit(refs: {
     let next: BarFit = {
       off: useRich ? richPack.off : densePack.off,
       rich: useRich,
-      hidden: order.slice(keep),
-      panel: false,
+      // 收走的永远是最左端那几个：右端（电源、收纳按钮）钉住不动
+      hidden: order.slice(0, order.length - keep),
     };
     let floor = useRich ? richPack.used : densePack.used;
 
-    // ② 展开收纳区：按钮全部回到这一行，信息栏压到只剩必须项，设备名整个让位；
-    //    窄到连这样都放不下（手机竖屏）就浮成面板，不再挤这一行
+    // ② 展开收纳区：收起来的按钮全部回到这一行，从右端往左铺开，左侧信息栏整段让位
+    //    （统计项全藏、设备名随便压），不管多窄都只挤这一行，绝不下弹成第二块面板。
     if (toolsOpen) {
-      // 展开时收纳按钮自己也还在这一行：连"设备名保底 + 必须项 + 全部按钮 + 收纳按钮"都放不下，就浮成面板
-      if (MIN_NAME_W + ADDR_GAP + mustW(sets.dense) + Math.max(0, moreW) <= room(order.length)) {
-        next = { off: sets.dense.filter((it) => !it.must).map((it) => it.key), rich: false, hidden: [], panel: false };
-        floor = mustW(sets.dense);
-      } else {
-        next = { ...next, panel: true };
-      }
+      next = { off: sets.dense.map((it) => it.key), rich: false, hidden: [] };
+      floor = 0;
     }
 
     // flex 靠这个地板把宽度从设备名身上拿走，统计项才不会被压成一根线
@@ -318,8 +319,7 @@ function useBarFit(refs: {
     setFit((prev) =>
       prev.off.join("\u0000") === next.off.join("\u0000") &&
       prev.rich === next.rich &&
-      prev.hidden.join("\u0000") === next.hidden.join("\u0000") &&
-      prev.panel === next.panel
+      prev.hidden.join("\u0000") === next.hidden.join("\u0000")
         ? prev
         : next,
     );
@@ -366,7 +366,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
       s.closedReason?.kind === "hostKeyChanged");
   const toolbarRef = useRef<HTMLElement>(null);
   const reveal = useToolbarReveal(immersive, toolbarRef);
-  // 信息栏只有一行：宽度不够时统计项先让位、再把右侧按钮从末尾收进收纳区、最后才压缩设备名
+  // 信息栏只有一行：宽度不够时先丢 直连/中转 → 编码软硬 → 码率/分辨率，再把设备名压短，
+  // 最后才把左侧按钮逐个收进收纳区（右端的电源、收纳按钮钉住不动）
   const nameRef = useRef<HTMLSpanElement>(null);
   const statsRef = useRef<HTMLDivElement>(null);
   const statsMirrorRef = useRef<HTMLDivElement>(null);
@@ -410,8 +411,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
   /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
   const touchable = useTouchable();
   // 工具栏浮在画面上：全屏、专注模式，以及窗口模式（窗口模式由右上角齿轮旁的按钮控制展开 / 收起）。
-  // 窗口模式也浮起来，画面那一块就永远是「没有工具栏」时的尺寸 —— 展开 / 收起只是把工具栏平移进出，
-  // 不占高度，远端不会被拉着重新适配（见 store 的 barShown 与 styles.css 的 .float-bar）
+  // 三种模式一律走绝对定位的浮条（见 styles.css 的 .session-view.bar-overlay / .float-bar .toolbar）：
+  // 画面那一块永远是「没有工具栏」时的尺寸，展开 / 收起只是把工具栏平移进出画面，
+  // 不占高度、不裁画面，远端不会被拉着重新适配
   const overlay = immersive || compact;
   const floatBar = !overlay;
   const barShown = useStore((st) => st.barShown);
@@ -476,9 +478,29 @@ export function SessionView({ s }: { s: RemoteSession }) {
     setToast(t("session.mouseLocked"));
   }, [pointerLocked]);
 
-  const fullscreen = async () => {
+  // 三种显示模式互斥，工具栏上三个按钮按「专注 → 窗口 → 全屏」排，点哪个切到哪个，当前那个高亮
+  const viewMode: "focus" | "window" | "fullscreen" = immersive ? "fullscreen" : compact ? "focus" : "window";
+  const setViewMode = async (mode: "focus" | "window" | "fullscreen") => {
+    if (mode === viewMode) return;
     setMenu(null);
-    await toggleFullscreen();
+    // 离开全屏：先把原生窗口全屏退掉，再改标签栏 / 工具栏的形态
+    if (immersive && mode !== "fullscreen") {
+      store.setImmersive(false);
+      await applyFullscreen(false);
+    }
+    if (mode === "focus") {
+      store.setChrome("compact");
+      setBarOpen(false);
+    } else {
+      store.setChrome("full");
+      if (mode === "window") {
+        // 窗口模式：工具栏回到窗口里的那一条，切过来就展开，不然点了像没反应
+        store.setBarShown(true);
+      } else {
+        store.setImmersive(true);
+        await applyFullscreen(true);
+      }
+    }
     s.focus();
   };
 
@@ -508,7 +530,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const rttClass = rtt == null ? "" : rtt < 60 ? "good" : rtt < 150 ? "ok" : "bad";
 
   /** 地址栏统计项：数组顺序 = 从左到右的显示顺序 = 从右往左的让位优先级（末尾的先让）。
-   *  must 的三项（帧率、延迟、编码软硬）任何宽度下都留着，其余放不下才让位。
+   *  让位次序（窗口由宽到窄）：直连/中转 → 编码软硬 → 码率/分辨率 → 设备名被压短，最后才收工具栏按钮。
+   *  must 只留帧率、延迟两项：信息栏先一路压到只剩这两项（名字同时被压短），压不动了才开始收按钮。
    *  每项备两套文案：dense 只写数值与单位，rich 带描述——大屏放得下就用 rich，别让前面空一片。 */
   const statItems: StatItem[] = [];
   if (live) {
@@ -522,9 +545,17 @@ export function SessionView({ s }: { s: RemoteSession }) {
       },
       { key: "kbps", dense: <>{fmtKbps(st.kbps)}</>, rich: <>{t("session.statKbps", { v: fmtKbps(st.kbps) })}</> },
     );
+    if (st.width > 0) {
+      statItems.push({
+        key: "res",
+        dense: <span className="muted">{st.width}×{st.height} px</span>,
+        rich: <span className="muted">{t("session.statRes", { w: st.width, h: st.height })}</span>,
+      });
+    }
     if (s.encoder) {
       const enc = s.encoder;
-      // 硬 / 软标识是常驻项：紧凑文案用一个字，大屏换成完整的「硬件编码」
+      // 硬 / 软标识排在码率、分辨率之后：让位次序是 直连/中转 → 编码软硬 → 码率/分辨率
+      // 紧凑文案用一个字，大屏换成完整的「硬件编码」
       const tag = (body: ReactNode) => (
         <span className={`tag ${enc.hardware ? "hw" : ""}`} title={enc.name}>
           <IconCpu size={13} />
@@ -533,7 +564,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
       );
       statItems.push({
         key: "codec",
-        must: true,
         dense: tag(
           <>
             {CODEC_LABEL[enc.codec]}{" "}
@@ -544,11 +574,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
       });
     }
     if (st.width > 0) {
-      statItems.push({
-        key: "res",
-        dense: <span className="muted">{st.width}×{st.height} px</span>,
-        rich: <span className="muted">{t("session.statRes", { w: st.width, h: st.height })}</span>,
-      });
       statItems.push({
         key: "path",
         dense: (
@@ -581,7 +606,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
     }
   }
 
-  /** 被收进收纳区的按钮：先藏起来，展开时才回到这一行（浮成面板时由 CSS 在面板里显示） */
+  /** 被收进收纳区的按钮：先藏起来，展开时整排铺回这一行（从右往左压过去，永远只有一行） */
   const toolOff = (key: string) => (bar.hidden.includes(key) ? "tb-off" : "");
 
   return (
@@ -615,7 +640,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
           )}
           {/* 状态条上不显示控制码（安全码 / 六位数字码），其余运行信息照旧：帧率、延迟、码率、
               编码软硬标识、分辨率、直连/中转、音画同步延迟（Web / iOS / Android / TV 统一策略）。
-              顺序即优先级：越靠右越先被藏，帧率、延迟、编码标识任何宽度下都在。
+              顺序即优先级：越靠右越先被藏。窗口由宽到窄依次让掉 直连/中转 → 编码软硬 → 码率/分辨率，
+              设备名压短之后才轮到右侧按钮收进收纳区；只有帧率、延迟任何宽度下都在。
               断开、重连、连接中这类状态文字必须留着，否则出问题看不出原因。 */}
           <div className={`addr-stats ${bar.rich ? "rich" : ""}`} ref={statsRef}>
             {live ? (
@@ -645,7 +671,21 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
         </div>
 
-        <div className={`tb-right ${bar.panel ? "tools-panel" : ""}`} ref={toolsRightRef}>
+        <div className={`tb-right ${toolsOpen ? "tools-open" : ""}`} ref={toolsRightRef}>
+          {/* 收纳按钮：钉在最左端（学 macOS 菜单栏：右边不动，塞不下的从左边收走）。
+              收着的时候它躺在按钮组左边，点一下把收起来的按钮从左边铺回这一行，再点收起 */}
+          <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
+            <button
+              className={`tb-btn icon ${toolsOpen ? "on" : ""}`}
+              title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
+              onClick={() => {
+                setMenu(null);
+                setToolsOpen((v) => !v);
+              }}
+            >
+              <IconChevron size={16} style={{ transform: toolsOpen ? "rotate(180deg)" : undefined }} />
+            </button>
+          </div>
           <div className="tb-tools" ref={toolsRef}>
             {s.displays.length > 1 && (
               <div className={`menu-anchor ${toolOff("display")}`} data-tool="display">
@@ -1029,68 +1069,43 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 )}
               </div>
             )}
-            {/* 视图：专注模式、全屏、实际大小，原来三个按钮各占一格，收进一个菜单 */}
-            <div className={`menu-anchor ${toolOff("view")}`} data-tool="view">
-              <button
-                className={`tb-btn icon ${menu === "view" || compact || immersive ? "on" : ""}`}
-                title={t("session.view")}
-                onClick={() => toggleMenu("view")}
-              >
-                {compact ? <IconRestoreBar size={17} /> : immersive ? <IconShrink size={17} /> : <IconExpand size={17} />}
-              </button>
-              {menu === "view" && (
-                <Dropdown onClose={closeMenu}>
-                  <div className="dd-title pop-title">{t("session.view")}</div>
-                  <label className="dd-item toggle">
-                    <span>
-                      {t("view.focus")}
-                      <span className="muted small block">{t("view.focusHint")}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={compact}
-                      onChange={(e) => {
-                        closeMenu();
-                        setBarOpen(false);
-                        store.setChrome(e.target.checked ? "compact" : "full");
-                      }}
-                    />
-                  </label>
-                  <label className="dd-item toggle">
-                    <span>
-                      {t("session.fullscreen")}
-                      <span className="muted small block">{t("view.fullscreenHint")}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={immersive}
-                      onChange={() => {
-                        closeMenu();
-                        fullscreen();
-                      }}
-                    />
-                  </label>
-                  <label className="dd-item toggle">
-                    <span>
-                      {t("view.native")}
-                      <span className="muted small block">{t("view.nativeHint")}</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="switch"
-                      checked={s.scaleMode === "native"}
-                      onChange={(e) => {
-                        s.setScaleMode(e.target.checked ? "native" : "fit");
-                        closeMenu();
-                        s.focus();
-                      }}
-                    />
-                  </label>
-                </Dropdown>
-              )}
-            </div>
+            {/* 三种显示模式各占一格按钮，按「专注 → 窗口 → 全屏」排（跟 macOS 菜单栏右上角那排开关一个手感：
+                点一下切过去、当前那个高亮），实际大小（1:1）跟在这三个后面 */}
+            <button
+              className={`tb-btn icon ${toolOff("focus")} ${viewMode === "focus" ? "on" : ""}`}
+              data-tool="focus"
+              title={t("view.focus")}
+              onClick={() => void setViewMode("focus")}
+            >
+              <IconCompact size={17} />
+            </button>
+            <button
+              className={`tb-btn icon ${toolOff("window")} ${viewMode === "window" ? "on" : ""}`}
+              data-tool="window"
+              title={t("view.window")}
+              onClick={() => void setViewMode("window")}
+            >
+              <IconRestoreBar size={17} />
+            </button>
+            <button
+              className={`tb-btn icon ${toolOff("fullscreen")} ${viewMode === "fullscreen" ? "on" : ""}`}
+              data-tool="fullscreen"
+              title={t("session.fullscreen")}
+              onClick={() => void setViewMode("fullscreen")}
+            >
+              <IconExpand size={17} />
+            </button>
+            <button
+              className={`tb-btn ${toolOff("native")} ${s.scaleMode === "native" ? "on" : ""}`}
+              data-tool="native"
+              title={t("view.native")}
+              onClick={() => {
+                s.setScaleMode(s.scaleMode === "native" ? "fit" : "native");
+                s.focus();
+              }}
+            >
+              <span className="tb-tag">1:1</span>
+            </button>
             <span className={`tb-sep ${toolOff("__sep")}`} data-tool="__sep" />
             {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
             <div className={`menu-anchor ${toolOff("power")}`} data-tool="power">
@@ -1159,7 +1174,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button className="tb-btn icon" data-key="audio"><IconSparklesTV size={17} /></button>
             {s.privacyState !== null && <button className="tb-btn icon" data-key="privacy"><IconShield size={17} /></button>}
             <button className="tb-btn icon" data-key="input"><MouseIcon size={17} /></button>
-            <button className="tb-btn icon" data-key="view"><IconExpand size={17} /></button>
+            <button className="tb-btn icon" data-key="focus"><IconCompact size={17} /></button>
+            <button className="tb-btn icon" data-key="window"><IconRestoreBar size={17} /></button>
+            <button className="tb-btn icon" data-key="fullscreen"><IconExpand size={17} /></button>
+            <button className="tb-btn" data-key="native"><span className="tb-tag">1:1</span></button>
             <span className="tb-sep" data-key="__sep" />
             <button className="tb-btn icon danger" data-key="power"><IconPower size={17} /></button>
             <button className="tb-btn icon" data-key="__more"><IconChevron size={16} /></button>
@@ -1182,19 +1200,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <IconGrip size={17} />
             </button>
           )}
-          {/* 收纳按钮：永远在最末尾（学 macOS 菜单栏），点一下把收起来的按钮放回这一行 */}
-          <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
-            <button
-              className={`tb-btn icon ${toolsOpen ? "on" : ""}`}
-              title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
-              onClick={() => {
-                setMenu(null);
-                setToolsOpen((v) => !v);
-              }}
-            >
-              <IconChevron size={16} style={{ transform: toolsOpen ? "rotate(180deg)" : undefined }} />
-            </button>
-          </div>
         </div>
       </header>
 

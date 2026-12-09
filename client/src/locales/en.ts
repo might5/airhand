@@ -244,6 +244,7 @@ const en: Record<MsgKey, Msg> = {
   "session.inputHint": "Mouse mode, touch mode and shortcuts all live here",
   "session.view": "View",
   "view.focus": "Hide toolbar (focus mode)",
+  "view.window": "Window mode",
   "view.focusHint": "Collapses the tab bar and toolbar, leaving just the picture and the floating ball",
   "view.fullscreenHint": "Full screen, covering the window frame and title bar",
   "view.native": "Actual size (1:1)",

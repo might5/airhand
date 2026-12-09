@@ -268,6 +268,23 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
 .tab.active .tab-icon {
   color: var(--text);
 }
+/* 标签里的设备图标：只留 SVG 本身的「机身 + 壁纸」，不套深底圆角框。
+ * 以前这里复用设备列表那套 .avatar（深底 + 描边 + 圆角），框比图标还显眼，标签上像挂了个小方块。
+ * 尺寸常规 16px 一档——标签文字是 12.5px，图标再大就压过设备名；外面 18px 的 .tab-icon 槽位留空，
+ * 换转圈 / 警告时标签宽度不跳。 */
+.tab-os {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: none;
+  border: 0;
+}
+.tab-os.waiting {
+  animation: pulse 1.6s infinite;
+  filter: saturate(0.4);
+}
 .tab-warn {
   color: var(--ok);
 }
@@ -1901,14 +1918,14 @@ kbd {
   flex-direction: column;
   position: relative;
 }
-/* 工具栏：标签下面一条玻璃（不在远程画面上面，不需要模糊）
+/* 工具栏：三种模式（全屏 / 专注 / 窗口）都是浮在画面上的玻璃条，盖住画面顶端一小条
  *
  * 宽度自适应靠三件事，缺一条都会在手机浏览器上把内容顶出屏幕：
- * 1. 工具栏自己允许换行：宽屏装得下时仍然只有一行，min-height 撑成原来的 46px，
- *    视觉零变化；装不下时按钮组整体挪到第二行，而不是硬挤在同一行里溢出；
- * 2. 地址栏、按钮组都允许收缩（min-width: 0）并各自允许换行；
+ * 1. 工具栏只有一行（flex-wrap: nowrap）：放不下的东西由 useBarFit 决定谁让位
+ *    （统计项 → 按钮收纳 → 设备名），永不折行，所以 min-height 就是那一行的 46px；
+ * 2. 地址栏、按钮组都允许收缩（min-width: 0）；
  * 3. 工具栏自己充当尺寸容器（container-type），"窄不窄"按它的真实宽度判断：
- *    全屏 / 专注模式下它是浮在画面上的绝对定位条，比窗口窄一圈，
+ *    它是浮在画面上的绝对定位条，比窗口窄一圈，
  *    只看视口宽度的媒体查询会误判成"还很宽"，于是按钮不折行、直接顶出屏幕。
  */
 .toolbar {
@@ -2165,10 +2182,26 @@ kbd {
   flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 2px;
-  /* 展开的收纳面板挂在它下面 */
   position: relative;
 }
-/* 按钮都在这里：放不下时从最右端逐个收进收纳区（.tb-off），剩下的照旧排在这一行 */
+/* 展开收纳区：收走的按钮全部回到这一行，从右端向左铺开、把左边的信息栏压掉，绝不下弹。
+   屏太窄、这一排按钮实在排不下时（手机竖屏十几个按钮），允许让出宽度在这一条里横向滑动，
+   仍旧只有一行 —— 不能裁，裁掉的正好是右端的电源、断开，得划一下才找得回来。 */
+.tb-right.tools-open {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.tb-right.tools-open .tb-tools {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.tb-right.tools-open .tb-tools::-webkit-scrollbar {
+  display: none;
+}
+/* 按钮都在这里：放不下时从最左端逐个收进收纳区（.tb-off），右端那些照旧排在这一行
+   （学 macOS 菜单栏：右边钉住，左边让位，收起来的按钮向左铺出去） */
 .tb-tools {
   display: flex;
   align-items: center;
@@ -2193,34 +2226,8 @@ kbd {
   pointer-events: none;
   user-select: none;
 }
-/* 展开收纳区时这一行仍放不下（手机竖屏）：按钮浮成工具栏下方的一块面板，全部列出来 */
-.tb-right.tools-panel .tb-tools {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 30;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  padding: 8px;
-  gap: 4px;
-  background: var(--pop);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  border: 1px solid var(--edge-2);
-  border-radius: 14px;
-  box-shadow:
-    var(--shadow),
-    var(--sheen);
-}
-.tb-right.tools-panel .tb-tools .tb-off {
-  display: inline-flex;
-}
-.tb-right.tools-panel .tb-tools .tb-sep {
-  display: none;
-}
+/* 展开收纳区：按钮全部回到这一行、向左侧铺开挤占信息栏。永远只有这一行，不再下弹成面板
+   （宽度不够时由 useBarFit 把统计项藏到只剩帧率、延迟，并压缩设备名） */
 /* 一个按钮都没收起来、也没展开时，收纳按钮不占位置 */
 .tb-more.hide {
   display: none;
@@ -2313,6 +2320,16 @@ kbd {
   .tb-btn > span:not(.tb-dot) {
     display: none;
   }
+  /* 「1:1」这种纯文字按钮没有图标可退，窄屏也得留着字 */
+  .tb-btn > span.tb-tag {
+    display: inline;
+  }
+}
+/* 实际大小（1:1）按钮上的字样：纯文字，别让它比图标按钮宽太多 */
+.tb-tag {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.2px;
 }
 @container toolbar (max-width: 720px) {
   .popover {
@@ -2730,8 +2747,8 @@ kbd {
    两条都是常态文档流，谁在谁上面由 DOM 顺序决定，不再各自算 top，省得重叠 */
 .top-stack {
   position: absolute;
-  /* 顶部安全区：浮层工具栏（bar-overlay，见下面 .session-view.bar-overlay）出现时会盖住画面顶端，
-     提示必须整体让到它下面去，不然被压住看不见字。普通窗口模式工具栏在文档流里，不挡画面，用 14px */
+  /* 顶部安全区：浮在画面上的工具栏（bar-overlay / float-bar，见下面的覆盖规则）会盖住画面顶端，
+     提示必须整体让到它下面去，不然被压住看不见字 */
   top: var(--top-safe, 14px);
   left: 50%;
   transform: translateX(-50%);
@@ -2746,10 +2763,15 @@ kbd {
 /* 工具栏浮在画面上（全屏、专注模式）：它占住顶端一段，提示条整体下移到它之下，
    否则专注模式下正好被那条信息栏盖住。
    高度不写死：`--bar-h` 是 SessionView 量出来的工具栏实际高度（窄窗口会折成两行），
-   量不到时退回一行的 `--toolbar-h`；再留 18px 气息（专注模式工具栏 top:10px + 与栏底 8px 间距） */
+   量不到时退回一行的 `--toolbar-h`；再留 18px 气息（工具栏 top:10px + 与栏底 8px 间距） */
 .session-view.bar-overlay,
+/* 窗口模式现在也浮着（见下面的 .session-view.float-bar），提示同样要让；
+   收起时工具栏已经在画面外面，提示回到 14px，不空着一条 */
 .session-view.float-bar {
   --top-safe: calc(var(--bar-h, var(--toolbar-h)) + 18px);
+}
+.session-view.float-bar.bar-hidden {
+  --top-safe: 14px;
 }
 .top-stack > * {
   pointer-events: auto;
@@ -2880,12 +2902,11 @@ kbd {
   }
 }
 
-/* 工具栏浮在画面上（.bar-overlay / .float-bar）：
- * 全屏时鼠标碰顶端出现，专注模式时点悬浮球出现，窗口模式时点右上角齿轮旁的按钮出现。
- * 三种都浮着、不占画面高度，所以画面尺寸不随它展开 / 收起变化。
+/* 工具栏浮在画面上（全屏、专注模式、窗口模式都一样）：
+ * 全屏时鼠标碰顶端出现，专注模式时点悬浮球出现，窗口模式点右上角按钮出现。
+ * 三种模式的差别只在定位和宽度，见下面各自的覆盖规则。
  * 控制显示 / 收起的是 SessionView 的 useToolbarReveal、barOpen 和 store 的 barShown。 */
-.session-view.bar-overlay .toolbar,
-.session-view.float-bar .toolbar {
+.session-view.bar-overlay .toolbar {
   position: absolute;
   top: 8px;
   left: 50%;
@@ -2903,30 +2924,64 @@ kbd {
     transform 0.2s ease,
     box-shadow 0.2s ease;
 }
-/* 窗口模式下的那条浮层（.float-bar）：两处和全屏 / 专注不一样 */
-.session-view.float-bar .toolbar {
-  /* 1. 画面宽、按钮多，别一下子从整窗宽收窄到 1100px，否则按钮成排进「更多」 */
-  width: min(1400px, calc(100% - 24px));
-  /* 2. 它上面就是标签栏，而 .session-view 不裁溢出的内容：收起时上移出去的那一条会在标签栏上
-     露出一条边。所以真要不可见，且等动画走完（0.2s）再隐藏，展开时立刻可见 */
-  visibility: hidden;
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease,
-    visibility 0s linear 0.2s;
+
+/* 专注模式：工具栏右边站着那颗球（球 40 + 间距 8 + 离窗口边 12 = 60），
+ * 所以栏的右边界一直从窗口右边缩进 60px、左边界留 10px —— 球钉死在右侧那一条上，
+ * 窗口再窄也只是栏自己变窄，不会把球挤到下一行去；宽度不够时由 useBarFit 收按钮、
+ * 压缩左侧的实时信息（见 SessionView 的 useBarFit），始终「菜单 + 球」同一条横线。 */
+.session-view.bar-overlay:not(.immersive) .toolbar {
+  top: 10px;
+  left: 10px;
+  right: 60px;
+  width: auto;
+  max-width: none;
+  transform: translateY(calc(-100% - 16px));
 }
-.session-view.float-bar .toolbar.revealed,
-.session-view.float-bar:has(.popover) .toolbar {
+.session-view.bar-overlay:not(.immersive) .toolbar.revealed,
+.session-view.bar-overlay:not(.immersive):has(.popover) .toolbar {
+  transform: translateY(0);
+}
+
+/* 窗口模式的那一条：和专注模式一样浮在画面上（圆角玻璃条），不占高度。
+ * 左右各留 10px 贴在窗口顶端（窗口模式没有悬浮球，不用给右边让位）。
+ * 展开 / 收起只做 translateY：收起时整条平移到画面外面，画面那一块尺寸恒定，
+ * 远端不会被拉着重新适配。宽度跟着窗口走（useBarFit 量宽才不会抖），
+ * 窄了照样由 useBarFit 收按钮、压左侧实时信息（见 SessionView 的 useBarFit）。 */
+.session-view.float-bar .toolbar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  width: auto;
+  max-width: none;
+  transform: translateY(calc(-100% - 16px));
+  border: 1px solid var(--edge-2);
+  border-radius: 16px;
+  background: var(--pop);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  /* 收起态在画面外面，别让 shadow 往下渗（同 bar-overlay 的处理） */
+  box-shadow: none;
+  /* 下拉面板要能溢出这一条（所以不设 overflow: hidden） */
+  overflow: visible;
   visibility: visible;
   transition:
     transform 0.2s ease,
     box-shadow 0.2s ease,
-    visibility 0s;
+    opacity 0.15s ease;
 }
-
-/* 窗口模式的工具栏收起时，画面顶端那条提示不该还留着它让出来的高度 */
-.session-view.float-bar.bar-hidden {
-  --top-safe: 14px;
+.session-view.float-bar .toolbar.revealed,
+.session-view.float-bar:has(.popover) .toolbar {
+  transform: translateY(0);
+  box-shadow:
+    var(--shadow),
+    var(--sheen);
+}
+/* 收起的窗口模式工具栏：已经从画面上平移出去了，这里只断掉残留的透明层和点击，
+   不再动高度 —— 一旦收高度，画面就会被拽着往下缩 / 顶（见上一条注释） */
+.session-view.float-bar.bar-hidden .toolbar {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* 顶端热区：挡住远程画面，免得点到远端 */
@@ -2939,18 +2994,11 @@ kbd {
   z-index: 6;
 }
 .session-view.bar-overlay .toolbar.revealed,
-.session-view.bar-overlay:has(.popover) .toolbar,
-.session-view.float-bar .toolbar.revealed,
-.session-view.float-bar:has(.popover) .toolbar {
+.session-view.bar-overlay:has(.popover) .toolbar {
   transform: translate(-50%, 0);
   box-shadow:
     var(--shadow),
     var(--sheen);
-}
-/* 专注模式、窗口模式（不是全屏）：工具栏往下挪一点，给窗口边缘留出气息 */
-.session-view.bar-overlay:not(.immersive) .toolbar,
-.session-view.float-bar .toolbar {
-  top: 10px;
 }
 
 /* ───────── 专注模式的悬浮球 ─────────
@@ -3427,4 +3475,21 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-theme="light"] .switch::after {
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+/* 专注模式的悬浮球：底色、描边、投影原本是按「常驻在深色画面上」写死的深色，
+ * 浅色外观下图标颜色跟着 --text-2 变成深灰，压在深底上几乎看不见，整颗球也跟着不像浅色界面的一员。
+ * 这里换成同材质的浅玻璃：白底 + 一点点黑描边，落在亮画面上也不糊。 */
+:root[data-theme="light"] .orb {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 6px 18px rgba(15, 15, 20, 0.18);
+}
+:root[data-theme="light"] .orb:hover,
+:root[data-theme="light"] .orb.open {
+  color: var(--text);
+  background: #fff;
+  border-color: rgba(0, 0, 0, 0.18);
 }
