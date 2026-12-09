@@ -535,6 +535,8 @@ export interface Backend {
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */
 export interface WindowFrame {
+  /** 由界面主动发起拖动窗口：专注模式下没有标题栏，靠工具栏的抓手（Tauri 的 startDragging） */
+  startDragging(): Promise<void>;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<void>;
   isMaximized(): Promise<boolean>;

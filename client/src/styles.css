@@ -2082,6 +2082,14 @@ kbd {
   padding: 0;
   justify-content: center;
 }
+/* 抓手：专注模式下按住它拖窗口（没有标题栏可拖） */
+.tb-grip {
+  cursor: grab;
+  touch-action: none;
+}
+.tb-grip:active {
+  cursor: grabbing;
+}
 .tb-btn:hover,
 .tb-btn.on {
   color: var(--text);

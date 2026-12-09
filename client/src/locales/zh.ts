@@ -263,6 +263,7 @@ export default {
   "session.restoreBar": "退出专注模式，显示标签栏和工具栏",
   "session.showBar": "打开工具栏",
   "session.collapseBar": "收起工具栏（Esc）",
+  "session.dragWindow": "按住拖动窗口（专注模式没有标题栏，拖这里移动整个窗口）",
   "session.fullscreen": "全屏",
   "session.exitFullscreen": "退出全屏",
   "session.disconnect": "断开连接",

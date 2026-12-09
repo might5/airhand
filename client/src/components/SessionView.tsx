@@ -15,6 +15,7 @@ import {
   IconCpu,
   IconExpand,
   IconGamepad,
+  IconGrip,
   IconLock,
   IconLogout,
   IconMonitor,
@@ -1158,6 +1159,24 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button className="tb-btn icon danger" data-key="power"><IconPower size={17} /></button>
             <button className="tb-btn icon" data-key="__more"><IconChevron size={16} /></button>
           </div>
+          {/* 专注模式把标题栏也收起来了，窗口上就没有能拖的地方（画面上的按下全发给对方）：
+              按住这个抓手由 Tauri 发起一次原生拖动（见 backend/tauri.ts 的 startDragging）。
+              不带 data-tool，不参与收纳，永远留在这一行 */}
+          {compact && api.frame && (
+            <button
+              className="tb-btn icon tb-grip"
+              title={t("session.dragWindow")}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                // 别让 window 上「点外面收起工具栏」的那次判断看到这一下
+                e.stopPropagation();
+                void api.frame?.startDragging();
+              }}
+            >
+              <IconGrip size={17} />
+            </button>
+          )}
           {/* 收纳按钮：永远在最末尾（学 macOS 菜单栏），点一下把收起来的按钮放回这一行 */}
           <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
             <button

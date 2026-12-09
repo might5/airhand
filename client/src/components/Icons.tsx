@@ -232,6 +232,19 @@ export const IconRestoreBar = (p: P) =>
       <path d="M9.2 16.4l2.8-2.6 2.8 2.6" />
     </>,
   );
+/** 抓手（专注模式：按住拖窗口） */
+export const IconGrip = (p: P) =>
+  base(
+    p,
+    <g fill="currentColor" stroke="none">
+      <circle cx="9" cy="7" r="1.5" />
+      <circle cx="15" cy="7" r="1.5" />
+      <circle cx="9" cy="12" r="1.5" />
+      <circle cx="15" cy="12" r="1.5" />
+      <circle cx="9" cy="17" r="1.5" />
+      <circle cx="15" cy="17" r="1.5" />
+    </g>,
+  );
 export const IconSwap = (p: P) => base(p, <path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />);
 export const IconFit = (p: P) =>
   base(

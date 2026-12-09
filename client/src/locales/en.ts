@@ -257,6 +257,7 @@ const en: Record<MsgKey, Msg> = {
   "session.restoreBar": "Leave focus mode, show the tabs and toolbar",
   "session.showBar": "Show toolbar",
   "session.collapseBar": "Hide toolbar (Esc)",
+  "session.dragWindow": "Hold and drag to move the window (focus mode has no title bar)",
   "session.fullscreen": "Full screen",
   "session.exitFullscreen": "Exit full screen",
   "session.disconnect": "Disconnect",
