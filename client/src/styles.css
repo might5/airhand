@@ -2776,11 +2776,25 @@ kbd {
   box-shadow:
     0 0 0 1px rgba(0, 0, 0, 0.35),
     0 6px 18px rgba(0, 0, 0, 0.5);
-  z-index: 4;
+  /* 必须高过工具栏（.toolbar 是 5）：球被拖进工具栏那一块时，工具栏会把点击全吃掉，
+     球就再也点不到了。抬到它上面，任何重叠都还能抓住球。 */
+  z-index: 7;
   opacity: 0.62;
   touch-action: none;
   cursor: grab;
   transition:
+    opacity 0.15s,
+    color 0.15s,
+    background 0.15s,
+    border-color 0.15s,
+    transform 0.12s;
+}
+/* 工具栏展开时球吸附到它右端：从原来的位置滑过去，别硬跳。
+   拖动时这个类会被摘掉（见 FloatingBall 的 docked），所以不影响跟手 */
+.orb.docked {
+  transition:
+    left 0.18s ease,
+    top 0.18s ease,
     opacity 0.15s,
     color 0.15s,
     background 0.15s,

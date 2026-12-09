@@ -1367,6 +1367,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
       {compact && !immersive && (
         <FloatingBall
           open={barOpen}
+          anchor={toolbarRef}
           title={barOpen ? t("session.collapseBar") : t("session.showBar")}
           onToggle={() => {
             setBarOpen((v) => !v);

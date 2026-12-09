@@ -2,7 +2,17 @@
 //
 // 位置可以拖，拖过就记在本机（localStorage），下次打开还在那儿；窗口变小了会被拉回可视区。
 // 拖动和点击靠位移区分：按下后移动超过 DRAG 才算拖，否则松手就是点击。
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+//
+// 工具栏展开时球不待在自己记的位置，而是吸附到工具栏右端（同一行竖直居中）：
+// 工具栏是浮在画面上的一整条，球被拖进它那一块就会被完全盖住、再也点不到。
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from "react";
 import { IconClose, IconOrb } from "./Icons";
 
 const POS_KEY = "airhand.orb";
@@ -40,20 +50,62 @@ export function FloatingBall({
   open,
   onToggle,
   title,
+  anchor,
 }: {
   /** 工具栏正开着 */
   open: boolean;
   onToggle: () => void;
   title: string;
+  /** 浮层工具栏（.toolbar）。开着的时候球吸附到它右端 */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState<Pos | null>(load);
   const at = useRef<Pos | null>(pos);
+  /** 吸附位置：只在工具栏开着时有值 */
+  const [dock, setDock] = useState<Pos | null>(null);
+  /** 开着的时候用户又把球拖走了：这次展开就不再吸附 */
+  const detached = useRef(false);
 
   const move = (p: Pos) => {
     at.current = p;
     setPos(p);
   };
+
+  // 吸附到工具栏右端。量的是 offset*（布局位置，相对 .session-view，和球的 left/top 同一套坐标），
+  // 不用 getBoundingClientRect：工具栏 reveal 时有 0.2s 的 translateY 过渡，量 rect 会拿到动画中间值，
+  // 球会跟着飘一段。
+  useLayoutEffect(() => {
+    const bar = anchor?.current;
+    if (!open || !bar) {
+      setDock(null);
+      return;
+    }
+    detached.current = false;
+    const place = () => {
+      if (detached.current) return;
+      // 浮层工具栏是 left: 50% + translateX(-50%)：offsetLeft 是它的中心线，不是左边界
+      const left = bar.offsetLeft - bar.offsetWidth / 2;
+      const right = left + bar.offsetWidth;
+      const GAP = 8;
+      // 右侧还放得下一颗球就贴在同一行、竖直居中；窗口太窄（球会被挤出屏幕）就贴到工具栏右下角外侧
+      const sameRow = right + GAP + SIZE <= window.innerWidth - 2;
+      setDock(
+        sameRow
+          ? { x: right + GAP, y: bar.offsetTop + (bar.offsetHeight - SIZE) / 2 }
+          : { x: Math.max(EDGE, right - SIZE - GAP), y: bar.offsetTop + bar.offsetHeight + GAP },
+      );
+    };
+    place();
+    // 窗口变宽变窄、工具栏折行 / 收起，都得重新算
+    const ro = new ResizeObserver(place);
+    ro.observe(bar);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [open, anchor]);
 
   // 窗口大小变了：位置还在记录里，但要保证看得见
   useEffect(() => {
@@ -78,6 +130,11 @@ export function FloatingBall({
       const dx = ev.clientX - start.x;
       const dy = ev.clientY - start.y;
       if (!dragged && Math.abs(dx) < DRAG && Math.abs(dy) < DRAG) return;
+      if (!dragged) {
+        // 真拖起来了：脱离工具栏吸附，从当前视觉位置接着走
+        detached.current = true;
+        setDock(null);
+      }
       dragged = true;
       move({ x: within(start.left + dx, window.innerWidth), y: within(start.top + dy, window.innerHeight) });
     };
@@ -96,11 +153,15 @@ export function FloatingBall({
     el.addEventListener("pointercancel", onUp);
   };
 
+  // 工具栏开着就待在吸附点，收起 / 被拖走就回到自己记的位置（没记过就是右下角，靠 CSS 的 right/bottom）
+  const docked = open && dock !== null;
+  const shown = docked ? dock : pos;
+
   return (
     <button
       ref={ref}
-      className={`orb ${open ? "open" : ""} ${pos ? "placed" : ""}`}
-      style={pos ? { left: pos.x, top: pos.y } : undefined}
+      className={`orb ${open ? "open" : ""} ${shown ? "placed" : ""} ${docked ? "docked" : ""}`}
+      style={shown ? { left: shown.x, top: shown.y } : undefined}
       title={title}
       aria-label={title}
       aria-expanded={open}
