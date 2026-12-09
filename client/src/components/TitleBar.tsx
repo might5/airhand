@@ -17,9 +17,11 @@ import { showGrid, store, useSession, useSessionTitle, useStore } from "../lib/s
 import { ServerIndicator, SettingsButton } from "./AppMenu";
 import {
   IconClose,
+  IconCompact,
   IconGrid,
   IconMonitor,
   IconPlus,
+  IconRestoreBar,
   IconWarn,
   IconWinClose,
   IconWinMaximize,
@@ -41,10 +43,36 @@ export function TitleBar() {
       <TabStrip />
       <div className="title-actions">
         <ServerIndicator />
+        <BarToggleButton />
         <SettingsButton />
       </div>
       {api.frame && !NATIVE_WINDOW_BUTTONS && <WindowButtons />}
     </header>
+  );
+}
+
+/**
+ * 工具栏（信息栏）展开 / 收起：只在窗口模式出现（专注模式、全屏时这一条已经换成悬浮球 / 顶端热区）。
+ * 工具栏浮在画面上，收起不改画面尺寸 —— 见 SessionView 的 floatBar 与 store 的 barShown。
+ */
+function BarToggleButton() {
+  const t = useT();
+  const shown = useStore((s) => s.barShown);
+  // 没有会话时工具栏本来就不存在（新建连接页、多屏总览），别放一个点了没反应的按钮
+  const hasSession = useStore((s) => s.sessions.some((x) => x.id === s.view));
+  if (!hasSession) return null;
+  const title = t(shown ? "session.collapseBar" : "session.showBar");
+  return (
+    <button
+      // 不用 .title-btn 的 on（那条会把图标转 45°，是给齿轮「设置打开中」用的）
+      className="title-btn"
+      title={title}
+      aria-label={title}
+      aria-pressed={shown}
+      onClick={() => store.setBarShown(!shown)}
+    >
+      {shown ? <IconCompact size={17} /> : <IconRestoreBar size={17} />}
+    </button>
   );
 }
 

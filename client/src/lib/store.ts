@@ -77,6 +77,8 @@ interface State {
   immersive: boolean;
   /** 会话里的界面密度：记在本地，下次打开还是上次选的 */
   chrome: Chrome;
+  /** 窗口模式的工具栏有没有展开：记在本地（浮在画面上，不占画面尺寸） */
+  barShown: boolean;
   /** 画面增强（所有会话通用，见 enhance.ts） */
   enhance: EnhanceLevel;
   /** 触摸方式：所有会话通用，记在本机（和手机端一样，见 store 的 setTouchMode） */
@@ -111,6 +113,7 @@ const MAX_RECENT = 8;
 const ENHANCE_KEY = "airhand.enhance";
 const LOCAL_CURSOR_KEY = "airhand.localCursor";
 const CHROME_KEY = "airhand.chrome";
+const BAR_SHOWN_KEY = "airhand.barShown";
 const TOUCH_MODE_KEY = "airhand.touchMode";
 const AV_SYNC_KEY = "airhand.avSync";
 const AV_BUFFER_KEY = "airhand.avBuffer";
@@ -124,6 +127,19 @@ export function loadChrome(): Chrome {
     return globalThis.localStorage?.getItem(CHROME_KEY) === "compact" ? "compact" : "full";
   } catch {
     return "full";
+  }
+}
+
+/**
+ * 窗口模式的工具栏这次打不打开（读不到就是打开）。
+ * 它浮在画面上面、不占画面高度，所以收起 / 展开都不会让画面重新适配 —— 画面尺寸照旧是
+ * 「没有工具栏」时的那一块。见 SessionView 的 floatBar、styles.css 的 .float-bar。
+ */
+export function loadBarShown(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(BAR_SHOWN_KEY) !== "0";
+  } catch {
+    return true;
   }
 }
 
@@ -252,6 +268,7 @@ let state: State = {
   decoders: ["h264"],
   immersive: false,
   chrome: loadChrome(),
+  barShown: loadBarShown(),
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
   adaptiveMode: loadAdaptiveMode(),
@@ -343,6 +360,12 @@ export const store = {
     if (chrome === state.chrome) return;
     saveLocal(CHROME_KEY, chrome);
     set({ chrome });
+  },
+  /** 窗口模式的工具栏展开 / 收起：只改可见性，不碰画面尺寸 */
+  setBarShown: (barShown: boolean) => {
+    if (barShown === state.barShown) return;
+    saveLocal(BAR_SHOWN_KEY, barShown ? "1" : "0");
+    set({ barShown });
   },
   /** 自适应分辨率：记下来，所有会话马上把开关状态发给被控端 */
   setAdaptiveMode: (adaptiveMode: AdaptiveMode) => {

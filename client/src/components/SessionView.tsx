@@ -409,15 +409,19 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const compact = useStore((st) => st.chrome === "compact");
   /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
   const touchable = useTouchable();
-  // 两种情况下工具栏都浮在画面上：全屏、专注模式
+  // 工具栏浮在画面上：全屏、专注模式，以及窗口模式（窗口模式由右上角齿轮旁的按钮控制展开 / 收起）。
+  // 窗口模式也浮起来，画面那一块就永远是「没有工具栏」时的尺寸 —— 展开 / 收起只是把工具栏平移进出，
+  // 不占高度，远端不会被拉着重新适配（见 store 的 barShown 与 styles.css 的 .float-bar）
   const overlay = immersive || compact;
+  const floatBar = !overlay;
+  const barShown = useStore((st) => st.barShown);
   // 浮在画面上的工具栏到底多高：宽窗口是一行（46px），窄窗口折成两行就更高。
   // 画面顶部的提示列按这个实测值往下让（见 styles.css 的 `--top-safe`），
   // 写死 46px 的话窄窗口一折行，提示又被那条信息栏压住
   const [barHeight, setBarHeight] = useState(0);
   useLayoutEffect(() => {
     const el = toolbarRef.current;
-    if (!overlay || !el) {
+    if (!el) {
       setBarHeight(0);
       return;
     }
@@ -427,9 +431,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [overlay]);
+  }, [overlay, floatBar]);
   const [barOpen, setBarOpen] = useState(false);
-  const shown = overlay ? (immersive ? reveal : barOpen) : true;
+  // 窗口模式看设置里的偏好（右上角按钮切换）；全屏看鼠标有没有碰到顶端；专注模式看悬浮球
+  const shown = overlay ? (immersive ? reveal : barOpen) : barShown;
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -581,7 +586,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   return (
     <div
-      className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : ""}`}
+      className={`session-view ${immersive ? "immersive" : ""} ${overlay ? "bar-overlay" : "float-bar"} ${floatBar && !barShown ? "bar-hidden" : ""}`}
       style={barHeight > 0 ? ({ "--bar-h": `${barHeight}px` } as CSSProperties) : undefined}
     >
       {immersive && <div className="hot-edge" />}

@@ -11,6 +11,8 @@
    * 这是全 App 唯一的地色——卡片、弹层、菜单都在它上面用白光透明度做层次，
    * 不再出现 #252a36 / #20242f 这类偏蓝的独立色板。 */
   --bg: #1c1c1c;
+  /* 信息栏（工具栏）的底色：深色下是压在画面上的那层墨，浅色下换成浅玻璃（见文件末尾的 light 覆盖） */
+  --bar-bg: rgba(13, 13, 14, 0.62);
   /* 面：由浅到深三档填充（不用半透明玻璃，用实色叠出来的层次） */
   --glass-1: rgba(255, 255, 255, 0.03);
   --glass-2: rgba(255, 255, 255, 0.05);
@@ -1919,7 +1921,7 @@ kbd {
   flex-wrap: nowrap;
   gap: 10px;
   padding: 0 8px;
-  background: rgba(13, 13, 14, 0.62);
+  background: var(--bar-bg);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   position: relative;
@@ -2745,7 +2747,8 @@ kbd {
    否则专注模式下正好被那条信息栏盖住。
    高度不写死：`--bar-h` 是 SessionView 量出来的工具栏实际高度（窄窗口会折成两行），
    量不到时退回一行的 `--toolbar-h`；再留 18px 气息（专注模式工具栏 top:10px + 与栏底 8px 间距） */
-.session-view.bar-overlay {
+.session-view.bar-overlay,
+.session-view.float-bar {
   --top-safe: calc(var(--bar-h, var(--toolbar-h)) + 18px);
 }
 .top-stack > * {
@@ -2877,9 +2880,12 @@ kbd {
   }
 }
 
-/* 工具栏浮在画面上（.bar-overlay）：全屏时鼠标碰顶端出现，专注模式时点悬浮球出现。
- * 控制显示 / 收起的是 SessionView 的 useToolbarReveal 和 barOpen。 */
-.session-view.bar-overlay .toolbar {
+/* 工具栏浮在画面上（.bar-overlay / .float-bar）：
+ * 全屏时鼠标碰顶端出现，专注模式时点悬浮球出现，窗口模式时点右上角齿轮旁的按钮出现。
+ * 三种都浮着、不占画面高度，所以画面尺寸不随它展开 / 收起变化。
+ * 控制显示 / 收起的是 SessionView 的 useToolbarReveal、barOpen 和 store 的 barShown。 */
+.session-view.bar-overlay .toolbar,
+.session-view.float-bar .toolbar {
   position: absolute;
   top: 8px;
   left: 50%;
@@ -2897,6 +2903,32 @@ kbd {
     transform 0.2s ease,
     box-shadow 0.2s ease;
 }
+/* 窗口模式下的那条浮层（.float-bar）：两处和全屏 / 专注不一样 */
+.session-view.float-bar .toolbar {
+  /* 1. 画面宽、按钮多，别一下子从整窗宽收窄到 1100px，否则按钮成排进「更多」 */
+  width: min(1400px, calc(100% - 24px));
+  /* 2. 它上面就是标签栏，而 .session-view 不裁溢出的内容：收起时上移出去的那一条会在标签栏上
+     露出一条边。所以真要不可见，且等动画走完（0.2s）再隐藏，展开时立刻可见 */
+  visibility: hidden;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    visibility 0s linear 0.2s;
+}
+.session-view.float-bar .toolbar.revealed,
+.session-view.float-bar:has(.popover) .toolbar {
+  visibility: visible;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    visibility 0s;
+}
+
+/* 窗口模式的工具栏收起时，画面顶端那条提示不该还留着它让出来的高度 */
+.session-view.float-bar.bar-hidden {
+  --top-safe: 14px;
+}
+
 /* 顶端热区：挡住远程画面，免得点到远端 */
 .hot-edge {
   position: absolute;
@@ -2907,14 +2939,17 @@ kbd {
   z-index: 6;
 }
 .session-view.bar-overlay .toolbar.revealed,
-.session-view.bar-overlay:has(.popover) .toolbar {
+.session-view.bar-overlay:has(.popover) .toolbar,
+.session-view.float-bar .toolbar.revealed,
+.session-view.float-bar:has(.popover) .toolbar {
   transform: translate(-50%, 0);
   box-shadow:
     var(--shadow),
     var(--sheen);
 }
-/* 专注模式（不是全屏）：工具栏往下挪一点，给窗口边缘留出气息 */
-.session-view.bar-overlay:not(.immersive) .toolbar {
+/* 专注模式、窗口模式（不是全屏）：工具栏往下挪一点，给窗口边缘留出气息 */
+.session-view.bar-overlay:not(.immersive) .toolbar,
+.session-view.float-bar .toolbar {
   top: 10px;
 }
 
@@ -3310,6 +3345,7 @@ input[type="range"]::-webkit-slider-thumb {
  */
 :root[data-theme="light"] {
   --bg: #f7f7f8;
+  --bar-bg: rgba(255, 255, 255, 0.72);
   --glass-1: rgba(255, 255, 255, 0.55);
   --glass-2: rgba(255, 255, 255, 0.75);
   --glass-3: rgba(255, 255, 255, 0.92);
