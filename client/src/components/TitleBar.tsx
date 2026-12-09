@@ -16,6 +16,7 @@ import type { RemoteSession } from "../lib/session";
 import { showGrid, store, useSession, useSessionTitle, useStore } from "../lib/store";
 import { ServerIndicator, SettingsButton } from "./AppMenu";
 import {
+  DeviceThumb,
   IconClose,
   IconCompact,
   IconGrid,
@@ -27,7 +28,6 @@ import {
   IconWinMaximize,
   IconWinMinimize,
   IconWinRestore,
-  OsIcon,
 } from "./Icons";
 import { Logo } from "./Logo";
 
@@ -228,9 +228,10 @@ function SessionTab({
         ) : s.state === "closed" ? (
           <IconWarn size={14} className="tab-warn" />
         ) : (
-          // 图标跟设备列表保持一致：按对端上报的系统用品牌图标（不在连接中/已关闭时上面已经换成转圈和警告）
+          // 图标跟设备列表保持一致：不用系统的单色 logo，改用列表左侧那种「机身 + 标志性壁纸」的彩色缩略图
+          // （不在连接中/已关闭时上面已经换成转圈和警告）
           <span className={`avatar tiny ${s.state}`} aria-hidden>
-            <OsIcon os={s.hostOs} size={11} />
+            <DeviceThumb os={s.hostOs} size={18} />
           </span>
         )}
       </span>
