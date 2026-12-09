@@ -48,6 +48,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # 自动更新：客户端编译进这个仓库，从它的 Releases 检查新版本（-rc 版本也是一次发布）
+  AIRHAND_UPDATE_REPO: ${{ github.repository }}
   # 仓库没配 Variables 时回退到线上中继（本 fork 专用；上游要求 Variables 必须配置）
   AIRHAND_SERVER: ${{ vars.AIRHAND_SERVER || '39.105.40.56:4433' }}
   AIRHAND_SERVER_FP: ${{ vars.AIRHAND_SERVER_FP || '5c1e5ad85089bfa938b8b7f5008076c42ad6dfe3aee5e623300ef93d0efa8fbe' }}

@@ -15,6 +15,8 @@ on:
   workflow_call:
 
 env:
+  # 自动更新：客户端编译进这个仓库，从它的 Releases 检查新版本（-rc 版本也是一次发布）
+  AIRHAND_UPDATE_REPO: ${{ github.repository }}
   CARGO_TERM_COLOR: always
 
 jobs:

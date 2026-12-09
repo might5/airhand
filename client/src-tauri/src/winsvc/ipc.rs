@@ -101,6 +101,12 @@ pub enum ToAgent {
     /// 托盘菜单里的"重启 Airhand"：把被控端整份停下来再启动（断开所有会话、向服务器发关闭帧，然后重新连上）。
     /// 服务进程本身不动，所以没人会去拉起它之外的东西（见 `crate::on_menu` 的 `restart`）
     RestartHost,
+    /// 托盘菜单、控制台里选的更新通道和要不要自动检查更新（见 `crate::update`）：写进 config.toml。
+    /// 检查和安装由托盘做，服务里的被控端只管记下来
+    SetUpdate {
+        channel: crate::update::Channel,
+        check: bool,
+    },
 }
 
 async fn send_line<W: AsyncWrite + Unpin>(w: &mut W, msg: &impl Serialize) -> Result<()> {
@@ -322,6 +328,14 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
             let hub = hub.clone();
             let _ =
                 tokio::task::spawn_blocking(move || crate::host::set_auto_unlock(&hub, on)).await;
+        ToAgent::SetUpdate { channel, check } => {
+            let r = tokio::task::spawn_blocking(move || crate::config::save_update(channel, check))
+                .await;
+            match r {
+                Ok(Ok(())) => info!(channel = channel.code(), check, "update settings saved"),
+                Ok(Err(e)) => warn!("can't save the update settings: {e:#}"),
+                Err(e) => warn!("can't save the update settings: {e}"),
+            }
         }
         ToAgent::SetAutostart { on } => {
             let r = tokio::task::spawn_blocking(move || {
@@ -387,12 +401,14 @@ async fn run(
 ) {
     let name = pipe_name(my_session());
     let mut seen_running = false;
-    // 断开期间选的界面语言：连上之后先发它，不然就没记进配置文件
+    // 断开期间选的界面语言、更新的设置：连上之后先发，不然就没记进配置文件
     let mut lang = None;
+    let mut update = None;
     loop {
         match open(&name) {
             Ok(pipe) => {
-                if let Err(e) = talk(pipe, &hub, &mut rx, &mut seen_running, lang.take()).await {
+                let first = [lang.take(), update.take()];
+                if let Err(e) = talk(pipe, &hub, &mut rx, &mut seen_running, first).await {
                     debug!("lost the connection to the host: {e:#}");
                 }
                 hub.send_modify(|s| {
@@ -408,10 +424,12 @@ async fn run(
             }
             Err(_) => {}
         }
-        // 断开期间的命令作废，选的界面语言除外（只留最后一次）
+        // 断开期间的命令作废，选的界面语言、更新的设置除外（只留最后一次）
         while let Ok(msg) = rx.try_recv() {
-            if matches!(msg, ToAgent::SetLanguage { .. }) {
-                lang = Some(msg);
+            match msg {
+                ToAgent::SetLanguage { .. } => lang = Some(msg),
+                ToAgent::SetUpdate { .. } => update = Some(msg),
+                _ => {}
             }
         }
         let (state, console) = tokio::task::spawn_blocking(|| {
@@ -498,11 +516,11 @@ async fn talk(
     hub: &StatusHub,
     rx: &mut mpsc::UnboundedReceiver<ToAgent>,
     seen_running: &mut bool,
-    first: Option<ToAgent>,
+    first: [Option<ToAgent>; 2],
 ) -> Result<()> {
     let (r, mut w) = tokio::io::split(pipe);
     let mut lines = BufReader::new(r).lines();
-    if let Some(msg) = first {
+    for msg in first.into_iter().flatten() {
         send_line(&mut w, &msg).await?;
     }
     loop {
