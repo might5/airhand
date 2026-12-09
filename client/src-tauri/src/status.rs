@@ -11,16 +11,17 @@ use tokio::sync::watch;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
-    /// 被控端（默认）：控制台没有打开。Windows 上被控端一直在运行（见 [`HOST_WITH_CONSOLE`]），这里只表示控制台没有打开
+    /// 被控端（默认）：控制台没有打开。被控端一直在运行（见 [`HOST_WITH_CONSOLE`]），这里只表示控制台没有打开
     Host,
     /// 控制端（控制台打开着）
     Controller,
 }
 
-/// 打开控制台（控制端模式）时被控端照常运行，本机照样能被控制：Windows 上被控端不管在系统服务里
-/// （为所有用户安装）还是在本进程里（仅为当前用户安装、调试构建）都一直运行，模式只表示控制台开没开。
-/// macOS / Linux 上本进程里的被控端和控制端轮流运行：打开控制台时被控端停下，关掉控制台再启动
-pub const HOST_WITH_CONSOLE: bool = cfg!(windows);
+/// 打开控制台（控制端模式）时被控端照常运行，本机照样能被控制：被控端不管在系统服务里
+/// （Windows 为所有用户安装）还是在本进程里（仅为当前用户安装、调试构建、macOS / Linux）都一直运行，
+/// 模式只表示控制台开没开。以前 macOS / Linux 上打开控制台会把本进程里的被控端停下，
+/// 忘了关控制台本机就从服务器上掉线，也把虚拟显示器一起撤掉了
+pub const HOST_WITH_CONSOLE: bool = true;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppStatus {

@@ -9,7 +9,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, Tray
 use tauri::{AppHandle, Wry};
 
 use crate::i18n::{self, Lang};
-use crate::status::{AppStatus, HOST_WITH_CONSOLE, Mode, ServiceStatus};
+use crate::status::{AppStatus, Mode, ServiceStatus};
 use crate::update::{Channel, UpdateProblem, UpdateState, UpdateStatus};
 use airhand_link::{Problem, ServerState};
 
@@ -213,8 +213,9 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
 
     match st.service {
         Some(svc) => service_items(app, &menu, &settings, &more, st, svc)?,
-        // Windows 仅为当前用户安装、调试构建：被控端在本进程里，和服务里的一样一直运行，打开控制台也不停
-        None if HOST_WITH_CONSOLE => {
+        // 被控端在本进程里（Windows 仅为当前用户安装、调试构建，macOS，Linux）：
+        // 和服务里的一样一直运行，打开控制台也不停
+        None => {
             host_items(app, &menu, &more, st)?;
             menu.append(&PredefinedMenuItem::separator(app)?)?;
             menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
@@ -228,37 +229,6 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
                     on,
                     None::<&str>,
                 )?)?;
-            }
-        }
-        // macOS / Linux：被控端和控制端轮流运行
-        None => {
-            let mode = match st.mode {
-                Mode::Host => tr!("当前模式：被控端", "Mode: Host"),
-                Mode::Controller => tr!("当前模式：控制端", "Mode: Controller"),
-            };
-            menu.append(&label(app, mode)?)?;
-            if st.mode == Mode::Host {
-                host_items(app, &menu, &more, st)?;
-            } else {
-                menu.append(&label(app, server_line(&st.controller))?)?;
-            }
-            menu.append(&PredefinedMenuItem::separator(app)?)?;
-            match st.mode {
-                Mode::Host => {
-                    menu.append(&item(
-                        app,
-                        "to_controller",
-                        tr!("切换为控制端", "Switch to controller"),
-                    )?)?;
-                }
-                Mode::Controller => {
-                    menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
-                    menu.append(&item(
-                        app,
-                        "to_host",
-                        tr!("切换为被控端", "Switch to host"),
-                    )?)?;
-                }
             }
             #[cfg(target_os = "macos")]
             if let Some(s) = st.login_item {
