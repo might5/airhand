@@ -324,22 +324,49 @@ fn open_console(app: &AppHandle) {
             .center()
             .incognito(true)
             .disable_drag_drop_handler()
-            .background_color(theme::background(theme.dark().unwrap_or(true)))
             .theme(theme.native());
+        // 窗口底色：Windows / Linux 的窗口不透明，先铺一层和界面的 --bg 一样的实色，界面画出来之前不闪白。
+        // macOS 的窗口是透明的（见下面的 windowEffects），底色交给最底下的系统材质
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.background_color(theme::background(theme.dark().unwrap_or(true)));
         // 无边框：标题栏就是控制台顶部的标签栏（拖动、双击最大化、窗口按钮都由界面处理）。
         // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 40px 高的标签栏）
         #[cfg(target_os = "macos")]
         let builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            // 16 = 标签栏左侧留白，14 = (40px 标签栏 - 12px 按钮) / 2，红绿灯正好垂直居中
-            .traffic_light_position(tauri::LogicalPosition::new(16.0, 14.0));
+            // 窗口透明：玻璃/材质铺在窗口最底层，网页只在内容层铺厚底，标签栏那一层让材质透出来
+            .transparent(true)
+            // 窗口最底下铺系统的材质（Apple HIG《Materials》）：
+            // * macOS 26 起用 Liquid Glass 的 regular 变体。按 HIG，Liquid Glass 只用于功能层（导航、控件），
+            //   这里就是标签栏这一层——它会模糊背后的内容并调整明暗，保证上面的文字可读；clear 变体才需要
+            //   额外加深色遮罩，regular 不需要；
+            // * macOS 26 以下没有 Liquid Glass，Tauri 会自动退回到同一语义的标准材质
+            //   （UnderWindowBackground：窗口背面，正是 HIG 说内容层该用的那一类材料）；
+            // 不传 radius：玻璃铺满整个窗口，圆角由窗口本身决定（传了会多插一层实色底把玻璃盖住）；
+            // 不传 color：那是 Windows 的 tint，macOS 上不用。
+            .effects(
+                tauri::window::EffectsBuilder::new()
+                    .effect(tauri::window::Effect::LiquidGlassRegular)
+                    .effect(tauri::window::Effect::UnderWindowBackground)
+                    .state(tauri::window::EffectState::FollowsWindowActiveState)
+                    .build(),
+            )
+            // 按 macOS 26/27 的实测标准：按钮直径 14pt、间距 9pt、关闭按钮距窗口前缘 14pt。
+            // x=14 是关闭按钮左边缘到窗口前缘的距离（实测吻合）。
+            // y 不是按钮上边距：tao 会把标题栏容器高度设为「按钮高 + y」，按钮在容器内垂直居中。
+            // 实测按钮圆心（相对窗口顶）= y - 2.5，要让圆心落在 40px 标签栏的视觉中心 20px 处，
+            // 取 y = 22.5。
+            // 整组占宽 = 14 + 3×14 + 2×9 = 74px（样式里的 ::after 遮罩按这个宽度对齐）。
+            .traffic_light_position(tauri::LogicalPosition::new(14.0, 22.5));
         #[cfg(not(target_os = "macos"))]
         let builder = builder.decorations(false);
         let built = builder.build();
         match built {
             Ok(w) => {
-                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色
+                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色。
+                // macOS 的窗口是透明的（底层是系统材质），不铺底色，否则会把玻璃盖住
+                #[cfg(not(target_os = "macos"))]
                 if theme.dark().is_none()
                     && let Ok(t) = w.theme()
                 {
@@ -1027,10 +1054,14 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
     *app.state::<AppState>().theme.lock().unwrap() = theme;
     if let Some(w) = app.get_webview_window(CONSOLE) {
         let _ = w.set_theme(theme.native());
-        let dark = theme
-            .dark()
-            .or_else(|| w.theme().ok().map(|t| t == tauri::Theme::Dark));
-        let _ = w.set_background_color(dark.map(|d| theme::background(d)));
+        // 窗口底色跟着外观换。macOS 的窗口是透明的，底层铺的是系统材质，不能铺底色
+        #[cfg(not(target_os = "macos"))]
+        {
+            let dark = theme
+                .dark()
+                .or_else(|| w.theme().ok().map(|t| t == tauri::Theme::Dark));
+            let _ = w.set_background_color(dark.map(|d| theme::background(d)));
+        }
     }
     if let Err(e) = config::save_theme(theme) {
         warn!("can't save the theme: {e:#}");

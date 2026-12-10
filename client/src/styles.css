@@ -184,9 +184,11 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
   position: relative;
   z-index: 20;
 }
-/* macOS：给系统的红绿灯按钮留出位置（按钮在 x=16，三个一共约 52px 宽） */
+/* macOS：给系统的红绿灯按钮留出位置。
+   红绿灯从 x=14 起、按钮 14pt、间距 9pt，整组末端 = 14 + 3×14 + 2×9 = 74px，
+   其后留 20px 内容间隙，所以左内边距 = 74 + 20 = 94px */
 .titlebar.native-buttons {
-  padding-left: 80px;
+  padding-left: 94px;
 }
 /* Windows / Linux / 网页版最左边的 Logo：只是标识，不能点 */
 .brand {
@@ -3589,10 +3591,10 @@ input[type="range"]::-webkit-slider-thumb {
 /* ───── macOS ───── */
 
 /* 红绿灯（系统的交通灯按钮）叠在标签栏左侧：位置由 src-tauri/src/lib.rs 的
-   traffic_light_position 定（16, 14），这里保证标签栏给它们留够位置，
+   traffic_light_position 定（14, 22.5），这里保证标签栏给它们留够位置，
    并且「红绿灯那一片空白」照样能拖窗口（它属于 .titlebar 的拖动区域） */
 html.os-mac .titlebar.native-buttons {
-  padding-left: 80px;
+  padding-left: 94px;
 }
 /* 红绿灯系统自己会按窗口焦点变色，界面里不要在上面盖任何东西：
    滚动标签时标签滑到左边要停住，别钻到红绿灯底下去 */
@@ -3600,7 +3602,9 @@ html.os-mac .titlebar.native-buttons .tabstrip {
   padding-left: 2px;
   overflow: hidden;
 }
-/* 窗口失焦（红绿灯变灰）时，标签栏当前标签的强调色跟着退一档，和系统一致 */
+/* 窗口失焦（红绿灯变灰）时，标签栏当前标签的强调色跟着退一档，和系统一致。
+   遮罩宽度 = 红绿灯整组占宽 74px（14 + 3×14 + 2×9），正好盖到最后一颗按钮的右边缘，
+   不多盖 1px：玻璃栏的边缘模糊只作用在红绿灯这一片，后面的标签不受影响 */
 html.os-mac .titlebar.native-buttons::after {
   content: "";
   position: absolute;
@@ -3610,6 +3614,35 @@ html.os-mac .titlebar.native-buttons::after {
   height: 100%;
   /* 不吃点击：下面就是系统的红绿灯，鼠标要能直接按到 */
   pointer-events: none;
+}
+
+/* 窗口底色的分层（窗口层的材质见 src-tauri/src/lib.rs 的 windowEffects）：
+   窗口最底下铺的是系统的材质——macOS 26 起是 Liquid Glass 的 regular 变体，更早的系统是
+   「窗口背面」（UnderWindowBackground）。按 Apple HIG《Materials》，Liquid Glass 只用在功能层：
+   * 功能层 = 顶部标签栏这一条，保持透明，让玻璃连着桌面/背后的窗口透出来（玻璃自己会模糊、调明暗）；
+   * 内容层不用 Liquid Glass（HIG 明确说内容层不该用，会打乱层次、压不住内容），
+     换成一层厚的等效材质：实色 --bg + 原来那层很淡的顶光，保证列表和远程画面上的字有足够对比度。
+   窗口本身是透明的（lib.rs 里的 transparent(true)），所以 html/body 不能铺底色，
+   否则会把最底下的玻璃整个盖住 */
+html.os-mac,
+html.os-mac body {
+  background: transparent;
+}
+html.os-mac .app:not(.immersive) {
+  background: transparent;
+}
+/* 内容层的厚底从标签栏下沿开始铺。顶光相对内容层定位，紧凑模式（没有标签栏）时仍落在窗口顶部 */
+html.os-mac .app:not(.immersive) > .main {
+  background:
+    radial-gradient(880px 400px at 50% -12%, rgba(255, 255, 255, 0.04), transparent 72%),
+    var(--bg);
+}
+/* 系统开了「降低透明度」：不让玻璃透出来，整窗铺实色（内容层本来就是实色，这里连标签栏一起） */
+@media (prefers-reduced-transparency: reduce) {
+  html.os-mac .app:not(.immersive),
+  html.os-mac .app:not(.immersive) > .main {
+    background: var(--bg);
+  }
 }
 
 /* ───── Windows / Linux ───── */
