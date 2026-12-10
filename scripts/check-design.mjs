@@ -191,10 +191,32 @@ const tinyText = fontTiers.filter((v) => v < 11).map((v) => ({ px: v, count: fon
 /* ---------------- 检查 3：媒体查询与平台兜底 ---------------- */
 
 const has = (re) => re.test(css);
+
+/**
+ * 跟随系统外观本项目由脚本实现，不在 CSS 里写 prefers-color-scheme 媒体查询：
+ * lib/theme.ts 用 matchMedia('(prefers-color-scheme: dark)') 取系统当前值，写 <html data-theme>，
+ * 并监听 change 事件实时跟随；选择结果另存 config.toml / localStorage。两种实现等效，
+ * 只要脚本层命中就判定通过，避免把已实现的能力误报成缺失。
+ */
+function hasScriptColorScheme(dir) {
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith('.')) continue;
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) {
+      if (hasScriptColorScheme(p)) return true;
+    } else if (/\.(ts|tsx)$/.test(name)) {
+      // 兼容 matchMedia(...) 与可选链写法 matchMedia?.(...)
+      if (/matchMedia\s*\??\.?\(\s*['"`]\(prefers-color-scheme/.test(readFileSync(p, 'utf8'))) return true;
+    }
+  }
+  return false;
+}
+
+const scriptColorScheme = hasScriptColorScheme(SRC);
 const mediaQueries = [...css.matchAll(/@media[^{]+/g)].map((m) => m[0].replace(/\s+/g, ' ').trim());
 const flags = {
   prefersReducedMotion: has(/prefers-reduced-motion/),
-  prefersColorScheme: has(/prefers-color-scheme/),
+  prefersColorScheme: has(/prefers-color-scheme/) || scriptColorScheme,
   prefersContrast: has(/prefers-contrast/),
   prefersReducedTransparency: has(/prefers-reduced-transparency/),
   safeAreaInset: has(/env\(\s*safe-area-inset/),
