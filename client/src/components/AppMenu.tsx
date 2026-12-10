@@ -395,7 +395,7 @@ export function ServerIndicator() {
     <div className="menu-anchor">
       <button
         className={`server-ind ${status} ${server.state === "connecting" ? "trying" : ""} ${open ? "on" : ""}`}
-        title={`${t("server.title")} · ${label}${app && server.state === "connected" ? ` · ${app.server}` : ""}`}
+        title={`${t("server.title")} · ${label}${app && server.state === "connected" ? ` · ${app.server}` : ""}`} aria-label={`${t("server.title")} · ${label}${app && server.state === "connected" ? ` · ${app.server}` : ""}`}
         aria-expanded={open}
         onClick={toggle}
       >
@@ -463,7 +463,7 @@ function ServerPanel({ onClose }: { onClose: () => void }) {
                   </span>
                 )}
                 {api.serverSettings && (
-                  <button className="chip-btn" title={t("server.editHint")} onClick={() => setEditing(true)}>
+                  <button className="chip-btn" title={t("server.editHint")} aria-label={t("server.editHint")} onClick={() => setEditing(true)}>
                     <IconPencil size={12} />
                     <span>{t("server.edit")}</span>
                   </button>
@@ -627,7 +627,7 @@ function ServerForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: (cfg
           <button
             type="button"
             className="text-btn"
-            title={t("server.useDefaultHint")}
+            title={t("server.useDefaultHint")} aria-label={t("server.useDefaultHint")}
             disabled={busy}
             onClick={() => {
               setAddress(cfg.defaultServer);

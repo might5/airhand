@@ -623,7 +623,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <div className="menu-anchor addr-switch">
               <button
                 className={`addr-title switcher ${menu === "sessions" ? "on" : ""}`}
-                title={t("session.switchSession")}
+                title={t("session.switchSession")} aria-label={t("session.switchSession")}
                 onClick={() => toggleMenu("sessions")}
               >
                 <span className={`dot ${s.state}`} />
@@ -677,7 +677,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
           <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
             <button
               className={`tb-btn icon ${toolsOpen ? "on" : ""}`}
-              title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
+              title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })} aria-label={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
               onClick={() => {
                 setMenu(null);
                 setToolsOpen((v) => !v);
@@ -689,7 +689,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
           <div className="tb-tools" ref={toolsRef}>
             {s.displays.length > 1 && (
               <div className={`menu-anchor ${toolOff("display")}`} data-tool="display">
-                <button className="tb-btn" onClick={() => toggleMenu("display")} title={t("session.switchDisplay")}>
+                <button className="tb-btn" onClick={() => toggleMenu("display")} title={t("session.switchDisplay")} aria-label={t("session.switchDisplay")}>
                   <IconMonitor size={17} />
                   <span>
                     {showingAll ? t("session.allDisplays") : t("session.display", { n: s.currentDisplay + 1 })}
@@ -729,7 +729,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                             // 放到单独的窗口里 / 放回来（要在点击里开窗口：浏览器只在用户操作里让开）
                             <button
                               className="dd-icon"
-                              title={popped ? t("session.popIn") : t("session.popOut")}
+                              title={popped ? t("session.popIn") : t("session.popOut")} aria-label={popped ? t("session.popIn") : t("session.popOut")}
                               onClick={() => {
                                 if (popped) {
                                   s.dockDisplay(d.index);
@@ -778,7 +778,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <div className={`menu-anchor ${toolOff("clipboard")}`} data-tool="clipboard">
               <button
                 className={`tb-btn icon ${menu === "clipboard" ? "on" : ""}`}
-                title={t("session.clipboard")}
+                title={t("session.clipboard")} aria-label={t("session.clipboard")}
                 onClick={() => toggleMenu("clipboard")}
               >
                 <IconClipboard size={17} />
@@ -823,6 +823,10 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <button
                 className={`tb-btn icon ${menu === "audio" ? "on" : ""}`}
                 title={
+                  s.micEnabled
+                    ? `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
+                    : `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")}`
+                } aria-label={
                   s.micEnabled
                     ? `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")} · ${t("session.micOn")}`
                     : `${t("session.av")} · ${s.audioEnabled ? t("session.sound") : t("session.soundMuted")}`
@@ -916,7 +920,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <div className={`menu-anchor ${toolOff("privacy")}`} data-tool="privacy">
                 <button
                   className={`tb-btn icon ${menu === "privacy" || privacyActive(s) ? "on" : ""}`}
-                  title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
+                  title={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")} aria-label={s.privacyState === "on" ? t("session.privacyOn") : t("session.privacy")}
                   onClick={() => toggleMenu("privacy")}
                 >
                   {privacyActive(s) ? <IconShield size={17} /> : <IconShieldOff size={17} />}
@@ -956,7 +960,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <div className={`menu-anchor ${toolOff("input")}`} data-tool="input">
                 <button
                   className={`tb-btn icon ${menu === "input" || s.mouseMode === "game" ? "on" : ""}`}
-                  title={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })}
+                  title={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })} aria-label={t("session.input", { mode: t(`mouse.${s.mouseMode}`) })}
                   onClick={() => toggleMenu("input")}
                 >
                   <MouseIcon size={17} />
@@ -1074,7 +1078,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button
               className={`tb-btn icon ${toolOff("focus")} ${viewMode === "focus" ? "on" : ""}`}
               data-tool="focus"
-              title={t("view.focus")}
+              title={t("view.focus")} aria-label={t("view.focus")}
               onClick={() => void setViewMode("focus")}
             >
               <IconCompact size={17} />
@@ -1082,7 +1086,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button
               className={`tb-btn icon ${toolOff("window")} ${viewMode === "window" ? "on" : ""}`}
               data-tool="window"
-              title={t("view.window")}
+              title={t("view.window")} aria-label={t("view.window")}
               onClick={() => void setViewMode("window")}
             >
               <IconRestoreBar size={17} />
@@ -1090,7 +1094,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button
               className={`tb-btn icon ${toolOff("fullscreen")} ${viewMode === "fullscreen" ? "on" : ""}`}
               data-tool="fullscreen"
-              title={t("session.fullscreen")}
+              title={t("session.fullscreen")} aria-label={t("session.fullscreen")}
               onClick={() => void setViewMode("fullscreen")}
             >
               <IconExpand size={17} />
@@ -1098,7 +1102,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button
               className={`tb-btn ${toolOff("native")} ${s.scaleMode === "native" ? "on" : ""}`}
               data-tool="native"
-              title={t("view.native")}
+              title={t("view.native")} aria-label={t("view.native")}
               onClick={() => {
                 s.setScaleMode(s.scaleMode === "native" ? "fit" : "native");
                 s.focus();
@@ -1111,7 +1115,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <div className={`menu-anchor ${toolOff("power")}`} data-tool="power">
               <button
                 className={`tb-btn icon danger ${menu === "power" ? "on" : ""}`}
-                title={t("session.power")}
+                title={t("session.power")} aria-label={t("session.power")}
                 onClick={() => toggleMenu("power")}
               >
                 <IconPower size={17} />
@@ -1188,7 +1192,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
           {compact && api.frame && (
             <button
               className="tb-btn icon tb-grip"
-              title={t("session.dragWindow")}
+              title={t("session.dragWindow")} aria-label={t("session.dragWindow")}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 e.preventDefault();

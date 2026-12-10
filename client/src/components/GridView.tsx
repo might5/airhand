@@ -55,7 +55,7 @@ function Tile({ s }: { s: RemoteSession }) {
         {(s.hostPlatform === "mac" || s.hostPlatform === "windows" || s.hostPlatform === "linux") && (
           <button
             className="icon-btn subtle"
-            title={t("session.restartCapture")}
+            title={t("session.restartCapture")} aria-label={t("session.restartCapture")}
             onClick={(e) => {
               e.stopPropagation();
               s.sendSystem("restartCapture");
@@ -66,7 +66,7 @@ function Tile({ s }: { s: RemoteSession }) {
         )}
         <button
           className="icon-btn subtle"
-          title={t("common.disconnect")}
+          title={t("common.disconnect")} aria-label={t("common.disconnect")}
           onClick={(e) => {
             e.stopPropagation();
             closeTab(s.id);

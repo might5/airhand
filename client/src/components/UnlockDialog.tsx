@@ -51,7 +51,7 @@ export function UnlockStatus({
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const hide = (key: string) => setHidden((prev) => new Set(prev).add(key));
   const closeBtn = (key: string) => (
-    <button className="unlock-close" title={t("unlock.dismiss")} onClick={() => hide(key)}>
+    <button className="unlock-close" title={t("unlock.dismiss")} aria-label={t("unlock.dismiss")} onClick={() => hide(key)}>
       ✕
     </button>
   );

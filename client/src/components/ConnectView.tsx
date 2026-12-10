@@ -397,7 +397,7 @@ function DeviceItem({
         <span className="device-actions">
           <button
             className="icon-btn subtle"
-            title={t("devices.rename")}
+            title={t("devices.rename")} aria-label={t("devices.rename")}
             onClick={(e) => {
               e.stopPropagation();
               onEdit(true);
@@ -407,7 +407,7 @@ function DeviceItem({
           </button>
           <button
             className="icon-btn subtle"
-            title={t("devices.forget")}
+            title={t("devices.forget")} aria-label={t("devices.forget")}
             onClick={(e) => {
               e.stopPropagation();
               onForget();

@@ -191,7 +191,7 @@ function TabStrip() {
           {sessions.length > 0 && <CloseButton view="new" title={t("tabs.closeDraft")} />}
         </div>
       )}
-      <button className="tab-add" title={t("tabs.newTip")} onMouseDown={keepFocus} onClick={store.newTab}>
+      <button className="tab-add" title={t("tabs.newTip")} aria-label={t("tabs.newTip")} onMouseDown={keepFocus} onClick={store.newTab}>
         <IconPlus size={16} />
       </button>
     </div>
@@ -245,7 +245,7 @@ function CloseButton({ view, title }: { view: string; title: string }) {
   return (
     <button
       className="tab-close"
-      title={title}
+      title={title} aria-label={title}
       // 不要触发标签的切换和拖动
       onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={keepFocus}
@@ -291,19 +291,19 @@ function WindowButtons() {
   }, [frame]);
   return (
     <div className="win-buttons">
-      <button className="win-btn" title={t("window.minimize")} onMouseDown={keepFocus} onClick={() => void frame.minimize()}>
+      <button className="win-btn" title={t("window.minimize")} aria-label={t("window.minimize")} onMouseDown={keepFocus} onClick={() => void frame.minimize()}>
         <IconWinMinimize />
       </button>
       <button
         className="win-btn"
-        title={maximized ? t("window.restore") : t("window.maximize")}
+        title={maximized ? t("window.restore") : t("window.maximize")} aria-label={maximized ? t("window.restore") : t("window.maximize")}
         onMouseDown={keepFocus}
         onClick={() => void frame.toggleMaximize()}
       >
         {maximized ? <IconWinRestore /> : <IconWinMaximize />}
       </button>
       {/* 和系统的关闭按钮一样：有会话时先确认（见 App 里的 onCloseRequested） */}
-      <button className="win-btn close" title={t("window.close")} onClick={() => void frame.close()}>
+      <button className="win-btn close" title={t("window.close")} aria-label={t("window.close")} onClick={() => void frame.close()}>
         <IconWinClose />
       </button>
     </div>

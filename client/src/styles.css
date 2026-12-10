@@ -40,7 +40,7 @@
   /* 文字：暖白 / 暖灰，纯中性，不用偏冷的蓝白 */
   --text: #f1f0ed;
   --text-2: #a2a19c;
-  --text-3: #6b6a65;
+  --text-3: #8e8d89;
   /* 品牌色收敛成一层「白金属」：主按钮、图标底用它，不再是紫蓝青渐变 */
   --brand-1: #faf9f6;
   --brand-2: #dedcd6;
@@ -53,7 +53,7 @@
   --good: #4fb98a;
   --ok: #e0a94a;
   --bad: #f26574;
-  --danger: #e5484d;
+  --danger: #e86064;
   --shadow: 0 22px 56px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.28);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -342,7 +342,7 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
   container-type: normal;
 }
 .tab-count {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--text-3);
@@ -663,7 +663,7 @@ kbd {
   border-bottom-width: 2px;
   background: rgba(255, 255, 255, 0.05);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: center;
   color: var(--text);
 }
@@ -929,7 +929,7 @@ kbd {
 }
 .badge {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 7px;
   border-radius: 6px;
   white-space: nowrap;
@@ -986,7 +986,7 @@ kbd {
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 .avatar.waiting {
   animation: pulse 1.6s infinite;
@@ -3412,16 +3412,16 @@ input[type="range"]::-webkit-slider-thumb {
   --hover-2: rgba(0, 0, 0, 0.09);
   --text: #1b1b1e;
   --text-2: #55555c;
-  --text-3: #8b8b93;
+  --text-3: #717177;
   /* 主按钮、图标底在浅色下是深墨色，字反过来用浅色 */
   --brand-1: #2c2c31;
   --brand-2: #1a1a1d;
   --brand-3: #3d3d44;
   --on-brand: #fbfbfc;
-  --accent: #9b7b3f;
+  --accent: #8a6d38;
   --good: #12805c;
-  --ok: #a4680f;
-  --bad: #cf3b4a;
+  --ok: #9f650f;
+  --bad: #cd3a49;
   --danger: #c62b31;
   --shadow: 0 22px 56px rgba(15, 15, 20, 0.16), 0 2px 8px rgba(15, 15, 20, 0.08);
   --shadow-soft: 0 10px 30px rgba(15, 15, 20, 0.1);
@@ -3449,7 +3449,7 @@ input[type="range"]::-webkit-slider-thumb {
   --hover-2: rgba(255, 255, 255, 0.09);
   --text: #f1f0ed;
   --text-2: #a2a19c;
-  --text-3: #6b6a65;
+  --text-3: #8e8d89;
   --shadow: 0 22px 56px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.28);
   color-scheme: dark;
@@ -3492,4 +3492,91 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text);
   background: #fff;
   border-color: rgba(0, 0, 0, 0.18);
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   L0 通用可访问性兜底层
+   五端共享、不含任何平台判断；系统未开启对应偏好时这些规则全部不生效。
+   条款编号见 docs/standards/common-a11y.md
+   ═══════════════════════════════════════════════════════════════ */
+
+/* A11Y-10 减弱动态：系统开启「减少动态效果」时，动画收敛为瞬时完成 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* A11Y-11 高对比：系统要求更多对比时，弱化文字提亮、描边加深 */
+@media (prefers-contrast: more) {
+  :root {
+    --text-2: #d8d7d3;
+    --text-3: #b3b2ad;
+    --line: rgba(255, 255, 255, 0.3);
+    --line-2: rgba(255, 255, 255, 0.44);
+    --line-3: rgba(255, 255, 255, 0.6);
+  }
+  :root[data-theme="light"] {
+    --text-2: #3a3a3f;
+    --text-3: #4a4a50;
+    --line: rgba(0, 0, 0, 0.26);
+    --line-2: rgba(0, 0, 0, 0.4);
+    --line-3: rgba(0, 0, 0, 0.58);
+  }
+}
+
+/* A11Y-12 减弱透明：毛玻璃全部关掉，遮罩改不透明，保证前后景分离 */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --blur: none;
+  }
+  *,
+  *::before,
+  *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .modal-backdrop {
+    background: rgba(4, 5, 9, 0.86);
+  }
+  .stage-overlay {
+    background: rgba(0, 0, 0, 0.86);
+  }
+}
+
+/* A11Y-13 刘海与圆角避让
+   桌面端 env() 恒为 0，等于不加；移动端由系统给出真实安全区。
+   全屏模式（.immersive）不参与：macOS 刘海的留边由 src-tauri/src/fullscreen.rs 计算，避免双重留边。 */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+.app:not(.immersive) {
+  padding-top: var(--safe-top);
+  padding-right: var(--safe-right);
+  padding-bottom: var(--safe-bottom);
+  padding-left: var(--safe-left);
+}
+
+/* A11Y-14 Windows 高对比模式（forced-colors）：交还系统调色，只保底焦点可见 */
+@media (forced-colors: active) {
+  .btn,
+  button,
+  input,
+  select,
+  textarea {
+    forced-color-adjust: auto;
+  }
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

@@ -95,7 +95,7 @@ export function QualityPanel({
             <button
               key={p.id}
               className={preset === p.id ? "active" : ""}
-              title={presetDesc(p.id)}
+              title={presetDesc(p.id)} aria-label={presetDesc(p.id)}
               onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
             >
               {presetName(p.id)}
@@ -122,14 +122,14 @@ export function QualityPanel({
           <div className="segmented" id={adaptiveResId} role="group" aria-label={t("quality.adaptiveRes")}>
             <button
               className={adaptiveMode === "auto" ? "active" : ""}
-              title={t("quality.adaptiveResHint")}
+              title={t("quality.adaptiveResHint")} aria-label={t("quality.adaptiveResHint")}
               onClick={() => store.setAdaptiveMode("auto")}
             >
               {t("quality.adaptiveAuto")}
             </button>
             <button
               className={adaptiveMode === "manual" ? "active" : ""}
-              title={t("quality.adaptiveResHint")}
+              title={t("quality.adaptiveResHint")} aria-label={t("quality.adaptiveResHint")}
               onClick={() => store.setAdaptiveMode("manual")}
             >
               {t("quality.adaptiveManual")}
@@ -144,7 +144,7 @@ export function QualityPanel({
               <span />
               <button
                 className="qp-fit-btn"
-                title={t("quality.fitWindowHint")}
+                title={t("quality.fitWindowHint")} aria-label={t("quality.fitWindowHint")}
                 disabled={s.state !== "live"}
                 onClick={() => s.fitWindow()}
               >
@@ -203,7 +203,7 @@ export function QualityPanel({
                   className={activeCodec === c ? "active" : ""}
                   disabled={!ok}
                   onClick={() => apply({ codec: c, manualCodec: true })}
-                  title={ok ? codecHint(c) : why}
+                  title={ok ? codecHint(c) : why} aria-label={ok ? codecHint(c) : why}
                 >
                   {CODEC_LABEL[c]}
                 </button>
