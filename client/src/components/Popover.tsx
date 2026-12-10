@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { fitPopover } from "../lib/popoverFit";
 
 /**
@@ -13,21 +14,18 @@ import { fitPopover } from "../lib/popoverFit";
  */
 export function Popover({ className, onClose, children }: { className: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Esc / 返回键：交给统一栈（见 lib/dismiss.ts），一层一层关，不会连带关掉下面的面板
+  useDismiss(`popover-${useId()}`, true, DismissLevel.popover, onClose);
   useEffect(() => {
     const close = (e: PointerEvent) => {
       const anchor = ref.current?.parentElement;
       if (anchor && !anchor.contains(e.target as Node)) onClose();
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
     // 推迟到下一轮再开始监听：打开弹出层的那次点击不算"点击外面"
     const timer = window.setTimeout(() => window.addEventListener("pointerdown", close), 0);
-    window.addEventListener("keydown", esc);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", esc);
     };
   }, [onClose]);
   useLayoutEffect(() => {

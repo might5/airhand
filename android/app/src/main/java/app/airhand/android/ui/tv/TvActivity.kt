@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,6 +72,9 @@ import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
 import app.airhand.android.core.Native
 import app.airhand.android.data.SavedDevice
+import app.airhand.android.ui.BackToDismiss
+import app.airhand.android.ui.DismissLayer
+import app.airhand.android.ui.DismissStack
 import app.airhand.android.ui.Logo
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.OsAvatar
@@ -173,12 +175,17 @@ private fun TvHome(onSettings: () -> Unit) {
         if (code.length == 6) connect(code)
     }
 
-    BackHandler(enabled = session != null && (busy || waitingCode != null)) { app.endSession() }
-    // 在输配对码：返回键放弃，变回输控制码
-    BackHandler(enabled = pairingFor != null && session == null) {
+    // 连接中 / 等它上线：占一层，返回键停掉这次连接
+    DismissLayer(enabled = session != null && (busy || waitingCode != null), level = DismissStack.Level.SCREEN) {
+        app.endSession()
+        true
+    }
+    // 在输配对码：占一层，返回键放弃，变回输控制码
+    DismissLayer(enabled = pairingFor != null && session == null, level = DismissStack.Level.PANEL) {
         pairingFor = null
         code = ""
         error = null
+        true
     }
 
     fun delete(d: SavedDevice) {
@@ -480,7 +487,8 @@ private fun TvSettings(onBack: () -> Unit) {
     val fpError = Native.checkFingerprint(fp)
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    BackHandler(onBack = onBack)
+    // 设置页是一整屏：它本身占最低层级，里面若还开着面板由 DismissStack 先关内层
+    BackToDismiss(onEmpty = { onBack(); true })
 
     Column(
         Modifier

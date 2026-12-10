@@ -1,7 +1,6 @@
 package app.airhand.android.ui.phone
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -89,6 +88,8 @@ import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
 import app.airhand.android.ui.ChoiceDialog
 import app.airhand.android.ui.ConfirmDialog
+import app.airhand.android.ui.DismissLayer
+import app.airhand.android.ui.DismissStack
 import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.SectionTitle
@@ -128,7 +129,8 @@ fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState) {
     var dialog by remember { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
 
-    BackHandler(enabled = category != null) { category = null }
+    // 进了分类页就占一层：返回键先回设置主列表（由 DismissStack 统一调度）
+    DismissLayer(enabled = category != null, level = DismissStack.Level.PANEL) { category = null; true }
     LaunchedEffect(category) { scroll.scrollTo(0) }
 
     Column(

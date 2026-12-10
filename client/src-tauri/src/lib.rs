@@ -33,6 +33,8 @@ pub mod host;
 mod keychain;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "macos")]
+mod menu;
 mod popout;
 mod single_instance;
 pub mod status;
@@ -330,7 +332,8 @@ fn open_console(app: &AppHandle) {
         let builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+            // 16 = 标签栏左侧留白，14 = (40px 标签栏 - 12px 按钮) / 2，红绿灯正好垂直居中
+            .traffic_light_position(tauri::LogicalPosition::new(16.0, 14.0));
         #[cfg(not(target_os = "macos"))]
         let builder = builder.decorations(false);
         let built = builder.build();
@@ -367,6 +370,11 @@ fn set_lang(app: &AppHandle, lang: Lang) {
     save_language(&state, lang);
     // 总是通知状态循环刷新托盘菜单：勾选项被点击时系统会自动翻转勾选状态，需要重建菜单恢复
     state.hub.send_modify(|_| {});
+    // 菜单栏的文字也按语言来（macOS）
+    #[cfg(target_os = "macos")]
+    if let Err(e) = menu::install(app) {
+        warn!("can't rebuild the menu bar: {e:#}");
+    }
 }
 
 /// 把选的界面语言记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
@@ -487,8 +495,37 @@ fn shutdown(app: &AppHandle, stop_service: bool) {
     sv.controller = None;
 }
 
+/// 菜单栏「帮助 → 项目主页」：交给系统默认浏览器，别在控制台里跳走（跳走就回不来了）
+#[cfg(target_os = "macos")]
+fn open_home() {
+    let repo = update::REPO.unwrap_or("sqlpxc/airhand");
+    update::open_url(&format!("https://github.com/{repo}"));
+}
+
 pub(crate) fn on_menu(app: &AppHandle, id: &str) {
+    // 和界面状态打交道的项（见 menu.rs 的 UI_ITEMS）：只有控制台知道现在有几个标签、选的是哪个，
+    // 这里只负责把它转给界面；窗口自己不在的话（还没切到控制端）就当没点
+    #[cfg(target_os = "macos")]
+    if menu::UI_ITEMS.contains(&id) {
+        if let Some(w) = app.get_webview_window(CONSOLE) {
+            let _ = w.emit("menu", id);
+        }
+        return;
+    }
     match id {
+        // 菜单栏「窗口 → 缩放」：绿灯的双击效果（最大化 / 还原）
+        #[cfg(target_os = "macos")]
+        "zoom_window" => {
+            if let Some(w) = app.get_webview_window(CONSOLE) {
+                if let Ok(max) = w.is_maximized() {
+                    let _ = if max { w.unmaximize() } else { w.maximize() };
+                }
+            }
+        }
+        // 菜单栏「帮助 → 项目主页」：用系统默认浏览器打开，不在控制台里跳走
+        #[cfg(target_os = "macos")]
+        "open_home" => open_home(),
+
         // Windows 安装版从被控端模式打开控制台时，也要启动控制端服务，不能只创建窗口。
         "to_controller" | "console" => set_mode(app, Mode::Controller),
         "to_host" => set_mode(app, Mode::Host),
@@ -1152,6 +1189,11 @@ pub fn run() {
             let handle = app.handle().clone();
             if tray::available() {
                 tray::create(&handle)?;
+            }
+            // macOS 的菜单栏（Command+, / Command+W / Command+M 这些系统习惯由它接着，见 menu.rs）
+            #[cfg(target_os = "macos")]
+            if let Err(e) = menu::install(&handle) {
+                warn!("can't install the menu bar: {e:#}");
             }
             #[cfg(target_os = "linux")]
             exit_on_signals(handle.clone());

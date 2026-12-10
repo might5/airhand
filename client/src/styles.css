@@ -3580,3 +3580,96 @@ input[type="range"]::-webkit-slider-thumb {
     outline-offset: 2px;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   L1 平台约定层：各端「按自己的系统习惯」的地方。上层 L0 通用层已经处理无障碍、
+   对比度、焦点、动效、字号、安全区；这里只管平台之间的差异，改一处不影响别的端。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ───── macOS ───── */
+
+/* 红绿灯（系统的交通灯按钮）叠在标签栏左侧：位置由 src-tauri/src/lib.rs 的
+   traffic_light_position 定（16, 14），这里保证标签栏给它们留够位置，
+   并且「红绿灯那一片空白」照样能拖窗口（它属于 .titlebar 的拖动区域） */
+html.os-mac .titlebar.native-buttons {
+  padding-left: 80px;
+}
+/* 红绿灯系统自己会按窗口焦点变色，界面里不要在上面盖任何东西：
+   滚动标签时标签滑到左边要停住，别钻到红绿灯底下去 */
+html.os-mac .titlebar.native-buttons .tabstrip {
+  padding-left: 2px;
+  overflow: hidden;
+}
+/* 窗口失焦（红绿灯变灰）时，标签栏当前标签的强调色跟着退一档，和系统一致 */
+html.os-mac .titlebar.native-buttons::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 74px;
+  height: 100%;
+  /* 不吃点击：下面就是系统的红绿灯，鼠标要能直接按到 */
+  pointer-events: none;
+}
+
+/* ───── Windows / Linux ───── */
+
+/* 标题栏高度按系统的来：Windows 11 是 32px。
+   非 macOS 的窗口按钮由界面自己画（.win-btn，46px 宽），和系统标题栏按钮同尺寸 */
+html.os-win {
+  --titlebar-h: 32px;
+}
+/* Windows：没有 macOS 那种左内边距，Logo 贴左边，右边是自绘的三颗按钮 */
+html.os-win .titlebar {
+  padding-left: 8px;
+}
+/* 自绘窗口按钮：高对比模式下系统会把它们的颜色接过去（见下面的 forced-colors 段） */
+html.os-win .win-btn,
+html.os-linux .win-btn {
+  border-radius: 0;
+}
+
+/* A11Y-14 补充（Windows 高对比模式）：
+   上面 L0 段只交了基础控件，标题栏、窗口按钮、标签这些自绘元素在高对比下会糊成一片，
+   这里按系统配色重新分层：底色用 Canvas、文字用 CanvasText、选中用 Highlight + HighlightText */
+@media (forced-colors: active) {
+  /* 无边框窗口没有系统的标题栏描边，高对比下自己画一条，不然窗口和桌面糊在一起 */
+  .titlebar {
+    background: Canvas;
+    border-bottom: 1px solid CanvasText;
+  }
+  /* 窗口按钮：高对比下 hover 的红色会被系统改写成 ButtonText，统一按系统按钮来 */
+  .win-btn {
+    color: ButtonText;
+    forced-color-adjust: none;
+  }
+  .win-btn:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .win-btn.close:hover {
+    background: Highlight;
+    color: HighlightText;
+  }
+  /* 当前标签：系统强调色描边，不用背景色（高对比下背景色可能被忽略） */
+  .tab.active,
+  .tab.pinned.active {
+    border: 2px solid Highlight;
+  }
+  /* 图标都带投影，高对比下投影会让边缘发虚 */
+  .brand,
+  .tab-icon,
+  .orb {
+    filter: none;
+  }
+  /* 悬浮球、工具栏这些半透明底在高对比下要变成实底色，否则文字压不住 */
+  .orb {
+    background: ButtonFace;
+    border: 1px solid ButtonText;
+    opacity: 1;
+  }
+  .toolbar {
+    background: Canvas;
+    border-bottom: 1px solid CanvasText;
+  }
+}

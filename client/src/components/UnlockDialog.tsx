@@ -13,6 +13,7 @@
 // 密码只在提交那一刻从输入框读一次，投完不在会话里留着；主密码同理，派生完密钥就从状态里清掉
 // （见 RemoteSession.sendUnlock 与 backend/web.ts 的 vaultEnable）。
 import { useEffect, useRef, useState } from "react";
+import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { useT } from "../lib/i18n";
 import type { RemoteSession } from "../lib/session";
 import { useSession } from "../lib/store";
@@ -156,16 +157,14 @@ export function UnlockDialog({ s }: { s: RemoteSession }) {
       setPassword(saved);
       setReused(true);
     });
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") s.cancelUnlock();
-    };
-    window.addEventListener("keydown", esc);
     return () => {
       live = false;
       window.clearTimeout(timer);
-      window.removeEventListener("keydown", esc);
     };
   }, [asking, s]);
+
+  // Esc / 返回键：和别的弹窗一样交给统一栈（见 lib/dismiss.ts）
+  useDismiss("unlock", asking, DismissLevel.dialog, () => s.cancelUnlock());
 
   // 网页版：查一下这台浏览器里有没有开自动解锁、本页解出主密码没有
   useEffect(() => {

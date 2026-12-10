@@ -1426,7 +1426,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 点球：开着就收起，没开就展开到球旁边（球一直贴在画面边上的原位置）
     private func toggleOrb() {
-        if orbHost != nil { closeOrb() } else { openOrb() }
+        if orbHost != nil {
+            // 点球收起：面板 / 下拉开着时先关它，和点空白、桌面端 Esc、Android 返回键同一顺序
+            if DismissStack.shared.dismissTop() { return }
+            closeOrb()
+        } else { openOrb() }
     }
 
     private func openOrb() {
@@ -1492,6 +1496,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         orbAnchor.right = f.midX > view.bounds.midX
         orbAnchor.top = view.safeAreaInsets.top
         orbAnchor.bottom = view.safeAreaInsets.bottom
+        // 横屏刘海那一侧的安全区（竖屏时左右都是 0）：状态条左右端按它让开
+        orbAnchor.leading = view.safeAreaInsets.left
+        orbAnchor.trailing = view.safeAreaInsets.right
     }
 
     /// 浮层里点完一个动作：先收起浮层，再做（键盘、文件这类会自己弹东西的，别叠在浮层上）

@@ -79,6 +79,8 @@ interface State {
   chrome: Chrome;
   /** 窗口模式的工具栏有没有展开：记在本地（浮在画面上，不占画面尺寸） */
   barShown: boolean;
+  /** 原生菜单 / Command+, 要求打开设置面板：每次加一，设置按钮看到变了就展开 */
+  settingsSignal: number;
   /** 画面增强（所有会话通用，见 enhance.ts） */
   enhance: EnhanceLevel;
   /** 触摸方式：所有会话通用，记在本机（和手机端一样，见 store 的 setTouchMode） */
@@ -269,6 +271,7 @@ let state: State = {
   immersive: false,
   chrome: loadChrome(),
   barShown: loadBarShown(),
+  settingsSignal: 0,
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
   adaptiveMode: loadAdaptiveMode(),
@@ -361,6 +364,8 @@ export const store = {
     saveLocal(CHROME_KEY, chrome);
     set({ chrome });
   },
+  /** 要求打开设置面板（原生菜单的「设置…」、Command+,）：设置按钮自己听着 */
+  askSettings: () => set({ settingsSignal: state.settingsSignal + 1 }),
   /** 窗口模式的工具栏展开 / 收起：只改可见性，不碰画面尺寸 */
   setBarShown: (barShown: boolean) => {
     if (barShown === state.barShown) return;

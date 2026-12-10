@@ -9,7 +9,9 @@ import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
 import { api } from "./lib/api";
 import { supportedDecoders } from "./lib/codec";
+import { installDismissKey } from "./lib/dismiss";
 import { setLang, useLang } from "./lib/i18n";
+import { mod } from "./lib/keys";
 import { markPlatform } from "./lib/platform";
 import { store, useStore } from "./lib/store";
 
@@ -25,10 +27,11 @@ export function App() {
 
 /**
  * 标签页的快捷键（桌面版；网页版里浏览器自己要用这些键）。
+ * macOS 上是 Command，其它平台是 Ctrl（见 lib/keys.ts）。
  * 正在看一台连着的电脑时一律不处理：键盘归对方（远程画面有焦点时按键根本到不了这里）。
  */
 function shortcut(e: KeyboardEvent): boolean {
-  if (api.kind !== "desktop" || !e.ctrlKey || e.altKey || e.metaKey) return false;
+  if (api.kind !== "desktop" || !mod(e) || e.altKey) return false;
   const st = store.get();
   if (st.confirm || st.sessions.find((s) => s.id === st.view)?.state === "live") return false;
   const key = e.key.toLowerCase();
@@ -45,6 +48,52 @@ function shortcut(e: KeyboardEvent): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * 原生菜单栏（macOS 的「文件 / 显示 / 窗口」、Windows 的窗口菜单）点了哪一项，
+ * 见 src-tauri/src/menu.rs。菜单项自己处理得了的（退出、隐藏、最小化、全屏）不进这里。
+ * 返回 false 表示这一项此刻没有可执行的对象（例如没有会话时点「关闭标签」）。
+ */
+function menuAction(id: string): boolean {
+  const st = store.get();
+  switch (id) {
+    case "new_connection":
+      store.newTab();
+      return true;
+    case "close_tab":
+      if (st.view === "new" && !st.draft) return false;
+      closeTab(st.view);
+      return true;
+    case "reopen_tab":
+      reopenLast();
+      return true;
+    case "overview":
+      if (st.sessions.length === 0) return false;
+      store.setView("grid");
+      return true;
+    case "next_tab":
+      store.cycle(1);
+      return true;
+    case "prev_tab":
+      store.cycle(-1);
+      return true;
+    case "toggle_bar":
+      store.setBarShown(!st.barShown);
+      return true;
+    case "toggle_immersive": {
+      if (!st.sessions.some((s) => s.id === st.view)) return false;
+      const on = !st.immersive;
+      store.setImmersive(on);
+      void applyFullscreen(on);
+      return true;
+    }
+    case "settings":
+      store.askSettings();
+      return true;
+    default:
+      return false;
+  }
 }
 
 function Console() {
@@ -67,6 +116,10 @@ function Console() {
     void supportedDecoders().then(store.setDecoders);
     const unStatus = api.onServerStatus(store.setServer);
     const unOnline = api.onHostOnline(store.hostOnline);
+    // 原生菜单栏点了哪一项（见 src-tauri/src/menu.rs）
+    const unMenu = api.onMenu(menuAction);
+    // Esc / 返回键的唯一入口：只关最上面那一层（见 lib/dismiss.ts）
+    const unDismiss = installDismissKey();
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
     const unClose = api.frame?.onCloseRequested(allowClose);
     const onKey = (e: KeyboardEvent) => {
@@ -99,6 +152,8 @@ function Console() {
     return () => {
       unStatus();
       unOnline();
+      unMenu();
+      unDismiss();
       unLang();
       unUpdate?.();
       unClose?.();

@@ -576,6 +576,11 @@ class WebConsole extends ConsoleLink implements Backend {
   onLangChanged() {
     return () => {};
   }
+
+  // 网页版没有原生菜单栏
+  onMenu() {
+    return () => {};
+  }
   async setWindowFullscreen() {}
   onWindowFullscreenExit() {
     return () => {};

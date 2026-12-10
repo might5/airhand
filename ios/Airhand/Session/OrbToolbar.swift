@@ -39,10 +39,12 @@ struct OrbToolbar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
-                // 点画面空白处收起（下层的远程画面这一下不响应，和桌面端点球收起一致）
+                // 点画面空白处收起（下层的远程画面这一下不响应，和桌面端点球收起一致）。
+                // 先交给统一的 dismiss 栈：面板 / 下拉开着就先关它（和桌面端、Android 的返回键同一顺序），
+                // 栈空了才真的收起浮层
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { actions.close() }
+                    .onTapGesture { if !DismissStack.shared.dismissTop() { actions.close() } }
 
                 // 状态条与二级面板是同屏相邻的两块玻璃：放进同一个容器由系统统一采样，
                 // 并由 glassEffectID 负责状态条 → 面板的形变过渡（morph）
@@ -59,9 +61,17 @@ struct OrbToolbar: View {
                 .frame(maxWidth: .infinity, alignment: .top)
                 .padding(.top, anchor.top + 6)
                 .padding(.horizontal, margin)
+                // 横屏时再让开刘海 / 圆角那一段（同一份安全区，宽度已经在 `barWidth` 里扣过了）
+                .padding(.leading, anchor.leading)
+                .padding(.trailing, anchor.trailing)
             }
         }
         .ignoresSafeArea()
+        // 浮层本身是「退一层」的最后一层：面板 / 下拉开着时，先关的是它们（dismissTop 按层级挑）
+        .dismissLayer(DismissStack.Level.bar) {
+            actions.close()
+            return true
+        }
         .preferredColorScheme(.dark)
         .animation(.snappy(duration: 0.26, extraBounce: 0.06), value: page)
         .animation(.snappy(duration: 0.26, extraBounce: 0.06), value: expanded)
@@ -93,7 +103,9 @@ struct OrbToolbar: View {
     /// 不再给 220 的下限：窗口比 236 还窄时（iPad 分屏 / 台前调度拖到最窄）下限会让整条比屏幕还宽，
     /// 宁可窄一点也必须在屏幕里；正常手机的可用宽度都远大于 220。
     private func barWidth(_ geo: GeometryProxy) -> CGFloat {
-        min(barMax, max(0, geo.size.width - margin * 2))
+        // 横屏时左右两侧还有刘海 / 圆角那一段安全区（`anchor.leading/trailing`）：整条 `.ignoresSafeArea()`，
+        // 不扣掉的话胶囊两端会压到刘海底下，设备名第一个字被切掉
+        min(barMax, max(0, geo.size.width - margin * 2 - anchor.leading - anchor.trailing))
     }
 
     /// 窄屏（和 Web 端 `@container addr (max-width: 460px)` 同一个阈值）：窄了先藏码率、直连/中转、
@@ -348,6 +360,11 @@ struct OrbToolbar: View {
         // 撑到提议给它的大小（横屏时父级 HStack 提议的就是整屏高度），于是卡片高度 = 可用高度、
         // 内容被顶到上部、底下留一大片空白。预算封顶只放在 `OrbFitScroll` 里做（内容真超高才封顶滚动）。
         .orbGlassMorph(RoundedRectangle(cornerRadius: 22, style: .continuous), id: "panel", namespace: glassNS)
+        // 二级面板占一层：点空白 / 手势「退一层」时先关它，浮层留着（和桌面端 Esc、Android 返回键同一顺序）
+        .dismissLayer(DismissStack.Level.panel) {
+            page = nil
+            return true
+        }
     }
 
     private func title(_ p: OrbPage) -> String {
@@ -756,4 +773,7 @@ final class OrbAnchor: ObservableObject {
     @Published var right = true
     @Published var top: CGFloat = 0
     @Published var bottom: CGFloat = 0
+    /// 横屏时的左右安全区（刘海 / 圆角那一侧）：浮层整体 `.ignoresSafeArea()`，胶囊两端要按它让开
+    @Published var leading: CGFloat = 0
+    @Published var trailing: CGFloat = 0
 }

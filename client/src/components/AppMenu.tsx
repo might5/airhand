@@ -5,7 +5,7 @@
 //   找到了新版本时齿轮上有个小点。
 //
 // 以前主菜单在最左边的 Logo 上：macOS 上和系统的红绿灯按钮挤在一起，点服务器状态也会在最左边弹出菜单。
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type Problem, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { focusActive, requestToHost } from "../lib/actions";
 import { setLang, t, useLang, useT, type Lang } from "../lib/i18n";
@@ -36,14 +36,22 @@ function useMenu() {
     focusActive();
   }, []);
   const toggle = useCallback(() => setOpen((o) => !o), []);
-  return { open, close, toggle };
+  return { open, close, toggle, setOpen };
 }
 
 // ───────────────────────── 设置 ─────────────────────────
 
 export function SettingsButton() {
   const t = useT();
-  const { open, close, toggle } = useMenu();
+  const { open, close, toggle, setOpen } = useMenu();
+  // 原生菜单的「设置…」和 Command+,：展开面板（已经展开就保持，别来回切）
+  const settingsSignal = useStore((s) => s.settingsSignal);
+  const seen = useRef(settingsSignal);
+  useEffect(() => {
+    if (settingsSignal === seen.current) return;
+    seen.current = settingsSignal;
+    setOpen(true);
+  }, [settingsSignal, setOpen]);
   // 找到了新版本：齿轮上一个小点，提示里写着版本号
   const update = useStore((s) => (s.update?.enabled && s.update.state === "available" ? s.update.release.version : null));
   const title = update ? `${t("menu.title")} · ${t("update.badge", { version: update })}` : t("menu.title");

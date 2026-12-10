@@ -2,7 +2,6 @@ package app.airhand.android.ui.session
 
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -88,6 +87,9 @@ import app.airhand.android.core.Codec
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Preset
 import app.airhand.android.data.ScaleMode
+import app.airhand.android.ui.BackToDismiss
+import app.airhand.android.ui.DismissLayer
+import app.airhand.android.ui.DismissStack
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.phone.presetName
 import app.airhand.android.ui.theme.Brand
@@ -207,9 +209,9 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
         toast = ctx.getString(R.string.display_n, displays[i].index + 1)
     }
 
-    BackHandler {
-        if (menu) menu = false else confirmExit = true
-    }
+    // 菜单占一层，返回键先收菜单；菜单没开时返回键问「是否断开」（和手机端同一套语义）
+    DismissLayer(enabled = menu, level = DismissStack.Level.PANEL) { menu = false; true }
+    BackToDismiss(onEmpty = { confirmExit = true; true })
 
     Box(
         Modifier

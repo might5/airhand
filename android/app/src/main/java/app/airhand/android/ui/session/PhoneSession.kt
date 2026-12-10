@@ -2,7 +2,6 @@ package app.airhand.android.ui.session
 
 import android.content.Context
 import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -160,7 +159,10 @@ import app.airhand.android.core.UnlockState
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
+import app.airhand.android.ui.BackToDismiss
 import app.airhand.android.ui.ConfirmDialog
+import app.airhand.android.ui.DismissLayer
+import app.airhand.android.ui.DismissStack
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.OsAvatar
 import app.airhand.android.ui.phone.presetDesc
@@ -303,7 +305,9 @@ fun PhoneSession(
         imeWasVisible = imeVisible
     }
 
-    BackHandler(enabled = !menu && editor == null) { confirmExit = true }
+    // 返回键只有一个入口（见 DismissStack）：菜单、编辑器、确认框各自登记自己的层，
+    // 都关完了才轮到「是否断开」
+    BackToDismiss(onEmpty = { confirmExit = true; true })
 
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val keysBar = if (imeVisible) (if (landscape) 36.dp else 44.dp) else 0.dp
@@ -602,6 +606,16 @@ fun PhoneSession(
             )
         }
 
+        // 菜单自己占一层：面板里「更多」展开着先收起来、各分类页回主菜单、主菜单关掉菜单
+        // （一次只退一级，不一步跳回主菜单）。菜单没开就不占层，返回键直接落到下面
+        DismissLayer(enabled = menu, level = DismissStack.Level.PANEL) {
+            when {
+                page != Page.MAIN -> page = Page.MAIN
+                moreOpen -> moreOpen = false
+                else -> menu = false
+            }
+            true
+        }
         // 菜单：贴在球旁边的一列，不整页盖住画面（和 iOS 的悬浮球一样）；点画面上空闲处、拖动球都收起
         if (menu) {
             val scrim = remember { MutableInteractionSource() }
@@ -631,14 +645,6 @@ fun PhoneSession(
                     else (maxHeight - ballBottom - gapBall).coerceAtLeast(maxHeight * 0.34f),
                 )
                 val menuScroll = rememberScrollState()
-                // 返回：「更多」展开着先收起来，各分类页回主菜单，主菜单关掉菜单（只退一级，不一步跳回主菜单）
-                BackHandler {
-                    when {
-                        page != Page.MAIN -> page = Page.MAIN
-                        moreOpen -> moreOpen = false
-                        else -> menu = false
-                    }
-                }
                 LaunchedEffect(page) { menuScroll.scrollTo(0) }
                 // 展开「更多」后三项接在下面：超过面板高度时往下滚，把新露出来的行带到眼前（等展开的高度稳定了再滚）
                 LaunchedEffect(moreOpen) {

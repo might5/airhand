@@ -3,6 +3,7 @@ import { applyFullscreen, closeTab, fmtCode } from "../lib/actions";
 import { BUFFER_LEVELS } from "../lib/avsync";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
+import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { LocalFiles } from "../lib/files";
 import { errorText, noticeText, problemText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL, codecMark } from "../lib/presets";
@@ -394,18 +395,15 @@ export function SessionView({ s }: { s: RemoteSession }) {
       const box = toolsRightRef.current;
       if (box && !box.contains(e.target as Node)) setToolsOpen(false);
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setToolsOpen(false);
-    };
     // 推迟一轮：点收纳按钮的那次点击不算「点外面」
     const timer = window.setTimeout(() => window.addEventListener("pointerdown", out), 0);
-    window.addEventListener("keydown", esc);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("pointerdown", out);
-      window.removeEventListener("keydown", esc);
     };
   }, [toolsOpen]);
+  // Esc / 返回键先收收纳区（它比上面的弹出层浅，见 lib/dismiss.ts）
+  useDismiss("session-tools", toolsOpen, DismissLevel.bar, () => setToolsOpen(false));
   // 专注模式：工具栏默认收着，点悬浮球才出来；菜单开着的时候不收起（见下面的 CSS :has(.popover)）
   const compact = useStore((st) => st.chrome === "compact");
   /** 手指点过屏幕的会话里，鼠标菜单里还有触摸方式（见 lib/touchable.ts），手机被控端也要留着这个入口 */
@@ -449,18 +447,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
   };
 
   // 专注模式：按 Esc 收起工具栏，接着就能直接操作远程画面
-  useEffect(() => {
-    if (!compact || !barOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setBarOpen(false);
-      closeMenu();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [compact, barOpen, closeMenu]);
+  // 专注模式：Esc 收起工具栏，接着就能直接操作远程画面（键盘还给远程，见 closeMenu）
+  useDismiss("session-focus-bar", compact && barOpen, DismissLevel.bar, () => {
+    setBarOpen(false);
+    closeMenu();
+  });
 
   useEffect(() => {
     if (!toast) return;

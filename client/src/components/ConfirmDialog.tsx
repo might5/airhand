@@ -1,6 +1,6 @@
 // 关闭控制台 / 切换为被控端之前的确认：这两个操作会断开所有会话。
-import { useEffect } from "react";
 import { quit } from "../lib/actions";
+import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { useT } from "../lib/i18n";
 import { store, useStore } from "../lib/store";
 import { IconPower } from "./Icons";
@@ -9,14 +9,8 @@ export function ConfirmDialog() {
   const t = useT();
   const c = useStore((s) => s.confirm);
 
-  useEffect(() => {
-    if (!c) return;
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") store.setConfirm(null);
-    };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [c]);
+  // 最上面那一层：Esc / 返回键先关它（见 lib/dismiss.ts）
+  useDismiss("confirm", c !== null, DismissLevel.dialog, () => store.setConfirm(null));
 
   if (!c) return null;
   const cancel = () => store.setConfirm(null);

@@ -119,6 +119,12 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return unlistenLater(listen<Lang>("lang-changed", (e) => cb(e.payload)));
   }
 
+  // 原生菜单栏（src-tauri/src/menu.rs）：菜单项自己处理得了的（退出、隐藏、全屏）在 Rust 里就地处理，
+  // 和界面状态有关的（新标签、关标签、多屏总览、工具栏）转成这个事件
+  onMenu(cb: (id: string) => void) {
+    return unlistenLater(listen<string>("menu", (e) => cb(e.payload)));
+  }
+
   // 不直接用 setFullscreen：无边框窗口全屏时还要停用拖动边缘改大小（见 src-tauri/src/fullscreen.rs）
   setWindowFullscreen(on: boolean) {
     return invoke<void>("set_fullscreen", { on });

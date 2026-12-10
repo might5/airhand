@@ -1,6 +1,5 @@
 package app.airhand.android.ui.session
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -96,6 +95,8 @@ import app.airhand.android.data.GameStick
 import app.airhand.android.data.GameTemplate
 import app.airhand.android.data.KeyMode
 import app.airhand.android.ui.ConfirmDialog
+import app.airhand.android.ui.DismissLayer
+import app.airhand.android.ui.DismissStack
 import app.airhand.android.ui.EditTextDialog
 import kotlin.math.ln
 import kotlin.math.pow
@@ -312,7 +313,8 @@ fun GameEditOverlay(ed: LayoutEditor, onCancel: () -> Unit, onDone: () -> Unit) 
     var pick by remember { mutableStateOf<Pick?>(null) }
     var discard by remember { mutableStateOf(false) }
     val cancel = { if (ed.dirty) discard = true else onCancel() }
-    BackHandler { cancel() }
+    // 编辑器是模态的：占对话层（比菜单、工具栏都高），有未保存的改动时自己弹确认框
+    DismissLayer(level = DismissStack.Level.DIALOG) { cancel(); true }
 
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         val sel = ed.selected?.let { ed.layout.control(it) }

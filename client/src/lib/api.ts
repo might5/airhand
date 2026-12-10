@@ -557,6 +557,11 @@ export interface Backend {
   setTheme(theme: ThemePref): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
   onLangChanged(cb: (lang: Lang) => void): () => void;
+  /**
+   * 点了原生菜单栏的一项（macOS / Windows 的窗口菜单，见 src-tauri/src/menu.rs）。
+   * 参数是菜单项的 id（"new_connection"、"close_tab"、"overview"……）；网页版没有菜单，返回空函数
+   */
+  onMenu(cb: (id: string) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */
   setWindowFullscreen(on: boolean): Promise<void>;
   /** 窗口退出了全屏（例如按了系统快捷键） */
