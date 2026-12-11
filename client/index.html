@@ -12,9 +12,40 @@
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <!-- 语言与标题在加载时按当前界面语言设置，见 src/lib/i18n.ts -->
     <title>Airhand</title>
+    <style>
+      /* 启动底色（见 body 里的 #boot）。样式表加载前就得有，所以写在这里 */
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        pointer-events: none;
+        opacity: 1;
+        transition: opacity 0.16s ease;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <!-- 启动底色：窗口在 macOS 上是透明的，最底下铺的是系统材质（见 src-tauri/src/lib.rs 的 windowEffects），
+         网页还没画出第一帧时，露出来的就是那层玻璃——「先闪一整片玻璃、再跳出内容」就是这么来的。
+         这里先按当前主题铺一层和 --bg 同色的实底：任何时刻窗口出现都不会是空洞的玻璃，
+         控制台画好第一帧后由 src/main.tsx 淡出移除。 -->
+    <div id="boot"></div>
+    <script>
+      (function () {
+        var t = window.__AIRHAND_THEME__;
+        // 只有明确选了浅色 / 深色时才直接用，其余（"system"，以及没注入时）一律去问系统，
+        // 和 src/lib/theme.ts 的 systemTheme() 同一个口径。
+        // 原先写成 t ? t === "dark" : ...："system" 被当成浅色，系统是深色时先铺一层浅白底、
+        // 再切成深色，看上去就是「打开控制台闪一下白」（选深色不闪、选跟随系统闪，即由此而来）。
+        var dark =
+          t === "dark" || t === "light"
+            ? t === "dark"
+            : window.matchMedia("(prefers-color-scheme: dark)").matches;
+        // 和 src/styles.css 的 --bg 同色（深 #1c1c1c / 浅 #f7f7f8）
+        document.getElementById("boot").style.background = dark ? "#1c1c1c" : "#f7f7f8";
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -4,7 +4,6 @@
 //! 窗口刚打开、网页还没画出来时的底色和界面的背景一样，不会闪一下白 / 黑。
 
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_os = "macos"))]
 use tauri::window::Color;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,9 +42,7 @@ impl Theme {
         }
     }
 
-    /// 实际是不是深色。跟随系统时问系统，问不到（macOS、Linux）时为 `None`：窗口建好之后再按窗口的外观定。
-    /// macOS 的窗口是透明的（底色由系统材质给，见 lib.rs 的 windowEffects），没有"窗口底色"要定，用不到它
-    #[cfg(not(target_os = "macos"))]
+    /// 实际是不是深色。跟随系统时问系统，问不到（macOS、Linux）时为 `None`：窗口建好之后再按窗口的外观定
     pub fn dark(self) -> Option<bool> {
         match self {
             Theme::System => system_dark(),
@@ -55,10 +52,9 @@ impl Theme {
     }
 }
 
-/// 窗口的底色：和界面的 `--bg` 一样（见 styles.css）。
-/// macOS 不用：那边的窗口是透明的，底色由系统材质给（见 lib.rs 的 windowEffects），
-/// 内容层的实色底由网页自己铺（见 styles.css 的 html.os-mac 段）
-#[cfg(not(target_os = "macos"))]
+/// 窗口的底色：和界面的 `--bg` 一样（见 styles.css），三个平台都用。
+/// 窗口必须是不透明的：网页首帧画出来之前，用户看到的就是这层深色底，
+/// 而不是 WKWebView 默认的白色 under-page（那是"打开控制台闪一下白"的来源）
 pub fn background(dark: bool) -> Color {
     // 与 styles.css 的 --bg 一致：窗口建好之前先铺这个色，界面画出来时不会闪一下
     if dark {
@@ -80,7 +76,7 @@ fn system_dark() -> Option<bool> {
     Some(light == 0)
 }
 
-#[cfg(all(not(windows), not(target_os = "macos")))]
+#[cfg(not(windows))]
 fn system_dark() -> Option<bool> {
     None
 }

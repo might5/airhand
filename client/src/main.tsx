@@ -1,3 +1,4 @@
+import { isTauri, invoke } from "@tauri-apps/api/core";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
@@ -13,3 +14,35 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
+
+/**
+ * 桌面版：控制台窗口在创建时是隐藏的（见 src-tauri/src/lib.rs 的 visible(false)）。
+ *
+ * macOS 上窗口一出现，最底下那层系统 Liquid Glass 就已经铺满整窗了，而网页还要过一会儿才画出
+ * 第一帧——先显示窗口就会"先闪一整片玻璃、再跳出内容"。所以等这里画好首帧再让后端把窗口显示出来。
+ *
+ * 两帧 rAF：第一帧 React 已经提交 DOM，第二帧样式与合成就绪，这时显示出来不会看到半成品。
+ * 但窗口还没 order front，WebKit 的遮挡检测有可能把 rAF 一起挂起——那样就只剩后端的超时兜底，
+ * 每次打开都得干等一秒多。所以另起一个定时器当保险：rAF 不走也一定会去请求显示。
+ *
+ * 「字体就绪」也等一等：文字换成最终字形的那一下同样是一次内容跳变；等不到就照样显示，别拖。
+ */
+if (isTauri()) {
+  const show = () => {
+    // 启动底色（index.html 里的 #boot）先撤掉：后端在收到 console_ready 的那一帧才把窗口从
+    // alpha 0 拨到 1，露出来必须是最终画面，不能再盖着一层要淡出的底
+    document.getElementById("boot")?.remove();
+    void invoke("console_ready").catch(() => {});
+  };
+  const withFonts = () => {
+    const fonts = document.fonts;
+    if (!fonts) return show();
+    // 字体加载卡住时不能陪它卡（最多等 500 毫秒）
+    void Promise.race([
+      fonts.ready.catch(() => undefined),
+      new Promise((r) => setTimeout(r, 500)),
+    ]).then(show);
+  };
+  requestAnimationFrame(() => requestAnimationFrame(withFonts));
+  setTimeout(withFonts, 300);
+}

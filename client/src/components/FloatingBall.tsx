@@ -6,6 +6,11 @@
 // 工具栏展开时球不待在自己记的位置，而是吸附到工具栏右端（同一行竖直居中）：
 // 工具栏是浮在画面上的一整条，球被拖进它那一块就会被完全盖住、再也点不到。
 // 工具栏的右边界会一直为它让出那一列（见 styles.css），所以二者始终是同一条横线。
+//
+// 当前阶段「先不做任何玻璃」：球由网页自己画——实色圆 + 描边 + 投影，不模糊不透光。
+// macOS 的原生玻璃后端（NSGlassEffectView，见 src-tauri/src/glass.rs）仍然留在仓库里，
+// 但由下面 GLASS_ENABLED 关掉，不建视图、不报位置、不接管点击。
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useEffect,
   useLayoutEffect,
@@ -14,16 +19,23 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
+import { OS } from "../lib/platform";
 import { IconClose, IconOrb } from "./Icons";
 
 const POS_KEY = "airhand.orb";
 /** 球的直径、离窗口边缘至少留多少（和 styles.css 的 .orb 一致） */
 const SIZE = 40;
 const EDGE = 12; // 和 styles.css 里 .orb 的 right/bottom 保持一致
-/** 球和工具栏之间的间距 */
+/** 球和工具栏之间的间距（吸附时贴在栏右侧外面，不压在栏上） */
 const GAP = 8;
 /** 移动超过这么多像素才算拖动 */
 const DRAG = 3;
+/** 「先不做任何玻璃」总开关：关掉后原生玻璃球不建、不报位置，
+ *  球回到网页自己画的实色圆（材质见 styles.css 的 .orb）。
+ *  恢复玻璃时把它改回 true 即可，glass.rs 的后端一直留着。 */
+const GLASS_ENABLED = false;
+/** macOS 桌面版：球由原生玻璃视图画，网页只算位置 */
+const NATIVE_ORB = GLASS_ENABLED && isTauri() && OS === "mac";
 
 type Pos = { x: number; y: number };
 
@@ -75,9 +87,13 @@ export function FloatingBall({
     setPos(p);
   };
 
-  // 吸附到工具栏右端。量的是 offset*（布局位置，相对 .session-view，和球的 left/top 同一套坐标），
+  // 吸附到工具栏右端。竖直方向量 offset*（布局位置，相对 .session-view，和球的 left/top 同一套坐标），
   // 不用 getBoundingClientRect：工具栏 reveal 时有 0.2s 的 translateY 过渡，量 rect 会拿到动画中间值，
   // 球会跟着飘一段。
+  // 横向反过来必须量 rect：三个模式的栏都用 `left: 50% + translateX(-50%)` 居中，
+  // offsetLeft 拿到的是「包含块的一半」（布局位置），不含 translate 的 -50%，
+  // 于是 offsetLeft + offsetWidth 会比真实右边界多出半个栏宽，球被算到窗口外面去（专注模式球消失的原因）。
+  // 展开动画只做竖直方向，横向 rect 一直是最终值，可以放心用。
   useLayoutEffect(() => {
     const bar = anchor?.current;
     if (!open || !bar) {
@@ -87,10 +103,17 @@ export function FloatingBall({
     detached.current = false;
     const place = () => {
       if (detached.current) return;
-      // 专注模式的工具栏右边界固定从窗口右边缩进「球 + 间距 + 边距」，所以球永远钉在右侧那一条上，
-      // 竖直方向对齐工具栏中线 —— 窗口再窄也只是工具栏自己变窄（见 styles.css），不会把球挤到第二行。
+      // 专注模式的工具栏和全屏、窗口模式一样长（居中的同一条公式，见 styles.css），
+      // 右边界为球留出了 60 宽的一列：球吸附在栏的**右侧外面**（0.4.7 的行为），
+      // 不是压在栏里。栏右 + GAP 起算，球右边缘正好落在距窗口右 EDGE 处。
+      const host = (bar.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+      const rect = bar.getBoundingClientRect();
+      const right = rect.right - (host?.left ?? 0);
       setDock({
-        x: Math.min(bar.offsetLeft + bar.offsetWidth + GAP, window.innerWidth - SIZE - EDGE),
+        x: Math.max(
+          EDGE,
+          Math.min(right + GAP, window.innerWidth - SIZE - EDGE),
+        ),
         y: bar.offsetTop + (bar.offsetHeight - SIZE) / 2,
       });
     };
@@ -155,19 +178,77 @@ export function FloatingBall({
   const docked = open && dock !== null;
   const shown = docked ? dock : pos;
 
+  // ── macOS：把位置报给原生玻璃球，并接收原生的点击 / 拖动回调 ──
+  // 网页坐标相对 .session-view（球的 offsetParent），原生要的是窗口坐标，加上包含块偏移。
+  const report = useRef<() => void>(() => {});
+  report.current = () => {
+    if (!NATIVE_ORB) return;
+    const host = ref.current?.parentElement?.getBoundingClientRect();
+    const x = shown ? (host?.left ?? 0) + shown.x : window.innerWidth - SIZE - EDGE;
+    const y = shown ? (host?.top ?? 0) + shown.y : window.innerHeight - SIZE - EDGE;
+    void invokeOrbSync(x, y, open, true);
+  };
+
+  useLayoutEffect(() => {
+    report.current();
+  }, [shown?.x, shown?.y, open]);
+
+  useEffect(() => {
+    if (!NATIVE_ORB) return;
+    const fit = () => report.current();
+    window.addEventListener("resize", fit);
+    const click = () => onToggle();
+    const moved = (wx: number, wy: number) => {
+      const host = ref.current?.parentElement?.getBoundingClientRect();
+      // 球已经在原生那边挪到新位置了：这次展开不再吸附，位置记在本机
+      detached.current = true;
+      setDock(null);
+      const p = {
+        x: within(wx - (host?.left ?? 0), window.innerWidth),
+        y: within(wy - (host?.top ?? 0), window.innerHeight),
+      };
+      move(p);
+      save(p);
+    };
+    const w = window as unknown as Record<string, unknown>;
+    w.__airhandOrbClick = click;
+    w.__airhandOrbMoved = moved;
+    return () => {
+      window.removeEventListener("resize", fit);
+      delete w.__airhandOrbClick;
+      delete w.__airhandOrbMoved;
+      // 切出专注模式 / 关窗：原生那颗球一起收掉
+      void invokeOrbSync(0, 0, false, false);
+    };
+  }, [onToggle]);
+
   return (
     <button
       ref={ref}
-      className={`orb ${open ? "open" : ""} ${shown ? "placed" : ""} ${docked ? "docked" : ""}`}
+      className={`orb ${open ? "open" : ""} ${shown ? "placed" : ""} ${docked ? "docked" : ""} ${
+        NATIVE_ORB ? "native" : ""
+      }`}
       style={shown ? { left: shown.x, top: shown.y } : undefined}
       title={title}
       aria-label={title}
       aria-expanded={open}
-      onPointerDown={press}
+      // 原生球自己处理鼠标；这里只剩占位，别让它挡住画面
+      onPointerDown={NATIVE_ORB ? undefined : press}
       // 按下时不抢走远程画面的键盘焦点
       onMouseDown={(e) => e.preventDefault()}
+      tabIndex={NATIVE_ORB ? -1 : undefined}
+      aria-hidden={NATIVE_ORB || undefined}
     >
-      {open ? <IconClose size={17} /> : <IconOrb size={18} />}
+      {NATIVE_ORB ? null : open ? <IconClose size={17} /> : <IconOrb size={18} />}
     </button>
   );
+}
+
+/** 报位置给原生玻璃球（见 src-tauri/src/glass.rs） */
+async function invokeOrbSync(x: number, y: number, open: boolean, visible: boolean) {
+  try {
+    await invoke("orb_sync", { x, y, size: SIZE, open, visible });
+  } catch {
+    // 老版本 / 非 macOS：没有这个命令，网页自己画
+  }
 }

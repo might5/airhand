@@ -212,24 +212,19 @@ export const IconOrb = (p: P) =>
       <circle cx="14.8" cy="14.8" r="1.85" />
     </>,
   );
-/** 收起顶栏，只看画面（专注模式） */
+/** 只看画面（专注模式）：就是「窗口」那个框去掉上方标题栏，再整体压扁一截 —— 一块矮而宽的矩形，
+ *  和窗口模式（带标题栏 + 红绿灯）一眼分得开。 */
 export const IconCompact = (p: P) =>
-  base(
-    p,
-    <>
-      <rect x="3" y="4.5" width="18" height="15" rx="2.4" />
-      <path d="M3 9.5h18" opacity="0.4" />
-      <path d="M9.2 14.4l2.8 2.6 2.8-2.6" />
-    </>,
-  );
-/** 重新显示顶栏（退出专注模式） */
+  base(p, <rect x="3" y="5.5" width="18" height="13" rx="2.2" />);
+/** 窗口模式：macOS 那种「窗口」—— 一整块圆角矩形 + 标题栏 + 两颗红绿灯 */
 export const IconRestoreBar = (p: P) =>
   base(
     p,
     <>
       <rect x="3" y="4.5" width="18" height="15" rx="2.4" />
-      <path d="M3 9.5h18" />
-      <path d="M9.2 16.4l2.8-2.6 2.8 2.6" />
+      <path d="M3 9h18" />
+      <circle cx="6.2" cy="6.8" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="6.8" r="0.95" fill="currentColor" stroke="none" />
     </>,
   );
 /** 抓手（专注模式：按住拖窗口） */

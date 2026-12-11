@@ -29,6 +29,9 @@ mod devices;
 mod e2e;
 mod ephemeral;
 mod fullscreen;
+// 原生玻璃后端：当前「先不做任何玻璃」，暂不启用（见下方 glass::init 的注释）。
+#[allow(dead_code)]
+mod glass;
 pub mod host;
 mod keychain;
 #[cfg(target_os = "macos")]
@@ -324,55 +327,49 @@ fn open_console(app: &AppHandle) {
             .center()
             .incognito(true)
             .disable_drag_drop_handler()
-            .theme(theme.native());
-        // 窗口底色：Windows / Linux 的窗口不透明，先铺一层和界面的 --bg 一样的实色，界面画出来之前不闪白。
-        // macOS 的窗口是透明的（见下面的 windowEffects），底色交给最底下的系统材质
-        #[cfg(not(target_os = "macos"))]
-        let builder = builder.background_color(theme::background(theme.dark().unwrap_or(true)));
+            .theme(theme.native())
+            // 窗口不透明，先铺一层和界面 --bg 完全一样的实色：网页首帧画出来之前，用户看到的是这层
+            // 深色底，而不是 WKWebView 默认的白色 under-page（0.4.7 就是这么做的，所以它开窗不闪白）。
+            // 窗口也不再 visible(false)：WKWebView 在没 order front 的窗口里会挂起渲染，
+            // 首帧被拖到显示之后才画，闪白只会更明显。
+            .background_color(theme::background(theme.dark().unwrap_or(true)));
         // 无边框：标题栏就是控制台顶部的标签栏（拖动、双击最大化、窗口按钮都由界面处理）。
-        // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 40px 高的标签栏）
+        // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 52px 高的标签栏）
         #[cfg(target_os = "macos")]
         let builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            // 窗口透明：玻璃/材质铺在窗口最底层，网页只在内容层铺厚底，标签栏那一层让材质透出来
-            .transparent(true)
-            // 窗口最底下铺系统的材质（Apple HIG《Materials》）：
-            // * macOS 26 起用 Liquid Glass 的 regular 变体。按 HIG，Liquid Glass 只用于功能层（导航、控件），
-            //   这里就是标签栏这一层——它会模糊背后的内容并调整明暗，保证上面的文字可读；clear 变体才需要
-            //   额外加深色遮罩，regular 不需要；
-            // * macOS 26 以下没有 Liquid Glass，Tauri 会自动退回到同一语义的标准材质
-            //   （UnderWindowBackground：窗口背面，正是 HIG 说内容层该用的那一类材料）；
-            // 不传 radius：玻璃铺满整个窗口，圆角由窗口本身决定（传了会多插一层实色底把玻璃盖住）；
-            // 不传 color：那是 Windows 的 tint，macOS 上不用。
-            .effects(
-                tauri::window::EffectsBuilder::new()
-                    .effect(tauri::window::Effect::LiquidGlassRegular)
-                    .effect(tauri::window::Effect::UnderWindowBackground)
-                    .state(tauri::window::EffectState::FollowsWindowActiveState)
-                    .build(),
-            )
-            // 按 macOS 26/27 的实测标准：按钮直径 14pt、间距 9pt、关闭按钮距窗口前缘 14pt。
-            // x=14 是关闭按钮左边缘到窗口前缘的距离（实测吻合）。
-            // y 不是按钮上边距：tao 会把标题栏容器高度设为「按钮高 + y」，按钮在容器内垂直居中。
-            // 实测按钮圆心（相对窗口顶）= y - 2.5，要让圆心落在 40px 标签栏的视觉中心 20px 处，
-            // 取 y = 22.5。
-            // 整组占宽 = 14 + 3×14 + 2×9 = 74px（样式里的 ::after 遮罩按这个宽度对齐）。
-            .traffic_light_position(tauri::LogicalPosition::new(14.0, 22.5));
+            // 窗口本身是实底的（见上面的 background_color），【不在窗口层铺任何系统材质】。
+            // 按 Apple HIG《材质》的原文：Liquid Glass 是给「控制和导览元素」的功能层用的，
+            // 「不要在内容层中使用 Liquid Glass」；而窗口背景恰恰属于内容层，
+            // 之前把 Liquid Glass 铺成整窗最底层，等于让内容层坐在玻璃上，既违反规范，
+            // 又因为窗口变透明、露出 WKWebView 的白色 under-page，开窗时闪得更厉害。
+            // 玻璃只出现在功能层（标签栏、工具栏浮条、悬浮球、弹出层），由客户端自己控制，
+            // 见下面的 glass（原生 NSGlassEffectView）/ 样式里的 --glass-* 。
+            // 对齐系统原生窗口（标尺是 macOS 27 上的 Safari，实测于 1920×1020@1x）：
+            // 统一标题栏高 52pt、红绿灯直径 14pt、圆心距窗口左边 26pt、距窗口顶 26pt、圆心间距 23pt。
+            // tao 的 y 不是按钮位置，它只把标题栏容器高度设成「按钮高 + y」
+            // （tao-0.37.2 view.rs inset_traffic_lights），所以两个值都得靠截图量像素回归：
+            //   x：量到的关闭按钮左边缘 = x（目标左边缘 19 → x = 19）；
+            //   y：圆心 = y - 3（y = 18 → 圆心 15.5、y = 22.5 → 19.5、y = 27 → 24.5，三次截图同一个斜率），
+            //      目标圆心 26 → y 取 29，正落在 52px 标签栏（--titlebar-h）的中线上。
+            // 整组占宽 = 左边缘 19 + 3×14 + 2×9 = 79px（样式里的 ::after 遮罩按这个宽度对齐）。
+            .traffic_light_position(tauri::LogicalPosition::new(19.0, 29.0));
         #[cfg(not(target_os = "macos"))]
         let builder = builder.decorations(false);
         let built = builder.build();
         match built {
             Ok(w) => {
-                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色。
-                // macOS 的窗口是透明的（底层是系统材质），不铺底色，否则会把玻璃盖住
-                #[cfg(not(target_os = "macos"))]
+                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色
                 if theme.dark().is_none()
                     && let Ok(t) = w.theme()
                 {
                     let _ =
                         w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
                 }
+                // 窗口一建好就显示（不透明、实底）：网页还没画的时候看到的是 --bg 深色，
+                // 不再有「白底闪一下」这一段。
+                let _ = w.show();
                 let _ = w.set_focus();
             }
             Err(e) => warn!("can't open the console: {e}"),
@@ -385,6 +382,17 @@ fn open_console(app: &AppHandle) {
 
 fn console_title() -> String {
     tr!("Airhand 控制台", "Airhand Console")
+}
+
+/// 前端画好首帧了。窗口现在是不透明实底、建好即显示（见 open_console），
+/// 这里只做一次兜底的显示 + 聚焦，保证点托盘打开时窗口一定在最前面。
+#[tauri::command]
+fn console_ready(window: tauri::WebviewWindow) {
+    if window.label() != CONSOLE {
+        return;
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 /// 切换界面语言（托盘菜单或控制台），记进配置文件：选过一次之后不再跟随系统语言。
@@ -1191,6 +1199,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             console_url,
+            console_ready,
+            glass::orb_sync,
             set_language,
             clipboard_text,
             set_fullscreen,
@@ -1254,6 +1264,10 @@ pub fn run() {
             if dev_controller {
                 set_mode(&handle, Mode::Controller);
             }
+            // 功能层的原生材质控件（悬浮球的玻璃球，见 glass.rs）：点击 / 拖动要回调网页。
+            // 当前阶段「先不做任何玻璃」：这里不建视图（玻璃后端 glass.rs 保留，命令 orb_sync 也还注册着），
+            // 悬浮球回到网页自己画的实色圆。恢复玻璃时把下面一行取消注释，并打开 FloatingBall.tsx 的 GLASS_ENABLED。
+            // glass::init(handle.clone());
             #[cfg(target_os = "macos")]
             {
                 // 直接进入控制端时用不到被控端的权限，切回被控端时再请求
