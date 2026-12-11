@@ -1007,13 +1007,11 @@ fn popout_focus(app: AppHandle, label: String) -> Result<(), Problem> {
     Ok(())
 }
 
-/// 关掉弹出窗口
+/// 关掉弹出窗口（先藏起来再销毁，见 `popout::close`：直接销毁会撞上网页还在提交的图层）
 #[tauri::command]
 fn popout_close(app: AppHandle, label: String) -> Result<(), Problem> {
-    match popout::window(&app, &label) {
-        Some(w) => w.destroy().map_err(Problem::failed),
-        None => Ok(()),
-    }
+    popout::close(&app, &label);
+    Ok(())
 }
 
 /// 自动更新的状态（控制台的设置里显示；之后的变化是 `update-changed` 事件）

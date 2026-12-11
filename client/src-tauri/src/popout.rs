@@ -12,10 +12,12 @@
 //! 弹出的窗口带系统的标题栏（不像控制台是无边框的），全屏就是窗口本身的全屏：没有控制台那样被拖动边缘
 //! 改大小拦住顶端的问题（见 [`crate::fullscreen`]）。macOS 上是系统全屏（单独的桌面空间）。
 
+use std::time::Duration;
+
 use tauri::webview::{Color, NewWindowFeatures, NewWindowResponse};
 use tauri::{
     AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tracing::warn;
 
@@ -23,6 +25,8 @@ use tracing::warn;
 const PREFIX: &str = "popout-";
 /// 新窗口占它所在显示器可用区域的多少
 const SHARE: f64 = 0.8;
+/// 关掉窗口之前先藏起来等这么久（见 [`close`]）
+const CLOSE_GRACE: Duration = Duration::from_millis(160);
 
 /// 控制台窗口里的网页要开新窗口：只认界面开的弹出窗口（`about:blank#popout-…`），别的一律不开
 pub fn on_new_window(
@@ -58,6 +62,14 @@ pub fn on_new_window(
     match builder.build() {
         Ok(window) => {
             place(app, &window);
+            // 点标题栏的关闭按钮也走软关闭（见 [`close`]）：直接销毁会撞上网页还在提交的图层
+            let target = window.clone();
+            window.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    close(target.app_handle(), target.label());
+                }
+            });
             let _ = window.show();
             let _ = window.set_focus();
             NewWindowResponse::Create { window }
@@ -94,6 +106,32 @@ pub fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
         return None;
     }
     app.get_webview_window(label)
+}
+
+/// 关掉弹出窗口：先藏起来，让 WebKit 把这个页面手上的图层提交处理完，再销毁窗口。
+///
+/// 直接 `destroy()` 会在网页还在提交图层的时候把 WebPage 拆掉：UI 进程紧接着收到那一批
+/// `RemoteLayerTreeDrawingAreaProxyMac::didCommitLayerTree`，里面拿到的对象已经释放，主线程在
+/// `0x10` 上野指针崩溃（0.4.8-rc.4 上崩过一次：EXC_BAD_ACCESS / SIGSEGV，12:09:22，见
+/// `~/Library/Logs/DiagnosticReports/airhand-2026-12-11-120932.ips`）。藏起来会让 WebKit 结束这个
+/// 页面的前台活动、停下图层提交，隔一会儿再销毁就撞不上了。
+pub fn close(app: &AppHandle, label: &str) {
+    let Some(window) = window(app, label) else {
+        return;
+    };
+    let _ = window.hide();
+    let app = app.clone();
+    let label = label.to_owned();
+    // 等一会儿再销毁：不能在处理这次调用的主线程上原地睡，也不能从别的线程直接动窗口
+    std::thread::spawn(move || {
+        std::thread::sleep(CLOSE_GRACE);
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = main.get_webview_window(&label) {
+                let _ = window.destroy();
+            }
+        });
+    });
 }
 
 /// 关掉所有弹出窗口（控制台关掉了、程序退出）
