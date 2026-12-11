@@ -13,6 +13,22 @@ PROFILE="${2:-release}"
 
 # Xcode 的构建环境里没有用户的 PATH
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+# 选对 Rust：CI 的 macOS 镜像里 /usr/local/bin 下的 cargo/rustc 是 Homebrew 单独装的
+# rust 1.98.0（只有 host 的 std，没有 iOS 的），rustup 管着的 stable 1.100.1 才有。
+# 镜像上 $HOME/.cargo/bin 里没有 cargo，只有 rustup 自己，于是以前这里直接落到 Homebrew
+# 那套，cargo 编到第一个 crate 才报 can't find crate for `core`
+# （v0.4.8、v0.4.9-rc.1 的 iOS 包都是这么挂的，job 里那句 rustup target add 根本管不到它）。
+# 所以先问 rustup 要 toolchain 真正的 bin，前置到 PATH，cargo / rustc / target 三者才对得上。
+if command -v rustup >/dev/null 2>&1; then
+  export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}"
+  if tc_cargo="$(rustup which cargo 2>/dev/null)" && [ -n "$tc_cargo" ]; then
+    tc_bin="$(dirname "$tc_cargo")"
+    if [ -x "$tc_bin/cargo" ]; then
+      export PATH="$tc_bin:$PATH"
+      echo "用 rustup 的 toolchain：$tc_bin（$("$tc_bin/rustc" --version 2>/dev/null || echo '版本未知')）" >&2
+    fi
+  fi
+fi
 # Xcode 会设置这些，影响 cargo 给 Mac 编译构建脚本（build.rs）
 unset SDKROOT IPHONEOS_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET TARGET_DEVICE_PLATFORM_NAME || true
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
