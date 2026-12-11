@@ -413,45 +413,69 @@ const TRAFFIC_LIGHT_INSET: (f64, f64) = (19.0, 29.0);
 /// 这里照 tao 的 `inset_traffic_lights` 直接重放一遍：拿不到 tao 的私有 view，用项目已有的 objc2 绑定。
 #[cfg(target_os = "macos")]
 fn reapply_traffic_lights(window: &tauri::WebviewWindow) {
+    traffic_lights(window, None);
+}
+
+/// 摆放红绿灯，顺便可要求藏起来 / 放出来（macOS）。
+///
+/// `visible`：`None` = 只摆位置；`Some(false)` = 藏起来再摆（重建菜单栏之前）；
+/// `Some(true)` = 摆好再放出来（复位过去之后）。
+///
+/// 为什么需要"藏"：重建菜单栏之后 AppKit 的复位不是同步完成的——`set_menu` 返回时窗口还没动，
+/// 几十毫秒之内才把标题栏容器的布局刷回默认值。我们只能在复位"之前"和"之后"各摆一次，
+/// 中间那一帧按钮就停在系统默认位置（左上角），也就是用户看到的"弹一下再弹回去"。
+/// 藏着的这段时间里连着摆几次，等复位真的落定了再放出来，视觉上就是原地不动。
+#[cfg(target_os = "macos")]
+fn traffic_lights(window: &tauri::WebviewWindow, visible: Option<bool>) {
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || traffic_lights_now(&w, visible));
+}
+
+/// [`traffic_lights`] 的本体，必须在主线程上调（读的是 NSWindow 的视图树）。
+#[cfg(target_os = "macos")]
+fn traffic_lights_now(window: &tauri::WebviewWindow, visible: Option<bool>) {
     use objc2_app_kit::{NSWindow, NSWindowButton};
 
-    let w = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        let Ok(ptr) = w.ns_window() else {
-            return;
-        };
-        // SAFETY: 主线程上，Tauri 给的就是这个窗口的 NSWindow
-        let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
-            return;
-        };
-        let (x, y) = TRAFFIC_LIGHT_INSET;
-        let (Some(close), Some(miniaturize), Some(zoom)) = (
-            ns.standardWindowButton(NSWindowButton::CloseButton),
-            ns.standardWindowButton(NSWindowButton::MiniaturizeButton),
-            ns.standardWindowButton(NSWindowButton::ZoomButton),
-        ) else {
-            return;
-        };
-        // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层；系统结构变了就什么都不做）
-        // SAFETY: 主线程上读窗口自己的视图树，`superview` 只在视图被释放后才是野指针，
-        // 窗口还在、按钮从窗口里取出来，视图树此刻有效
-        let Some(container) = (unsafe { close.superview().and_then(|b| b.superview()) }) else {
-            return;
-        };
-        let close_rect = close.frame();
-        let title_bar_height = close_rect.size.height + y;
-        let mut title_bar = container.frame();
-        title_bar.size.height = title_bar_height;
-        title_bar.origin.y = ns.frame().size.height - title_bar_height;
-        container.setFrame(title_bar);
-        // 间距按系统当前的样子算（不同系统版本的红绿灯间距不一样，不写死）
-        let space = miniaturize.frame().origin.x - close_rect.origin.x;
-        for (i, button) in [close, miniaturize, zoom].into_iter().enumerate() {
-            let mut rect = button.frame();
-            rect.origin.x = x + i as f64 * space;
-            button.setFrameOrigin(rect.origin);
-        }
-    });
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: 主线程上，Tauri 给的就是这个窗口的 NSWindow
+    let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    let (x, y) = TRAFFIC_LIGHT_INSET;
+    let (Some(close), Some(miniaturize), Some(zoom)) = (
+        ns.standardWindowButton(NSWindowButton::CloseButton),
+        ns.standardWindowButton(NSWindowButton::MiniaturizeButton),
+        ns.standardWindowButton(NSWindowButton::ZoomButton),
+    ) else {
+        return;
+    };
+    // 三个一起藏 / 一起放：只藏一个的话另外两个还在默认位置，看得出是"断开的"
+    if let Some(visible) = visible {
+        close.setHidden(!visible);
+        miniaturize.setHidden(!visible);
+        zoom.setHidden(!visible);
+    }
+    // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层；系统结构变了就什么都不做）
+    // SAFETY: 主线程上读窗口自己的视图树，`superview` 只在视图被释放后才是野指针，
+    // 窗口还在、按钮从窗口里取出来，视图树此刻有效
+    let Some(container) = (unsafe { close.superview().and_then(|b| b.superview()) }) else {
+        return;
+    };
+    let close_rect = close.frame();
+    let title_bar_height = close_rect.size.height + y;
+    let mut title_bar = container.frame();
+    title_bar.size.height = title_bar_height;
+    title_bar.origin.y = ns.frame().size.height - title_bar_height;
+    container.setFrame(title_bar);
+    // 间距按系统当前的样子算（不同系统版本的红绿灯间距不一样，不写死）
+    let space = miniaturize.frame().origin.x - close_rect.origin.x;
+    for (i, button) in [close, miniaturize, zoom].into_iter().enumerate() {
+        let mut rect = button.frame();
+        rect.origin.x = x + i as f64 * space;
+        button.setFrameOrigin(rect.origin);
+    }
 }
 
 /// 切换界面语言（托盘菜单或控制台），记进配置文件：选过一次之后不再跟随系统语言。
@@ -467,17 +491,44 @@ fn set_lang(app: &AppHandle, lang: Lang) {
     // 菜单栏的文字也按语言来（macOS）
     #[cfg(target_os = "macos")]
     {
-        if let Err(e) = menu::install(app) {
-            warn!("can't rebuild the menu bar: {e:#}");
-        }
-        // 重建菜单栏会把标题栏容器复位、红绿灯回到系统默认位置：放回去（见 reapply_traffic_lights）。
-        // 复位可能落在本轮 runloop 之后，所以过一会儿再补一次
-        if let Some(w) = app.get_webview_window(CONSOLE) {
-            reapply_traffic_lights(&w);
+        // 重建菜单栏会把标题栏容器复位、红绿灯先跳到系统默认位置（左上角）：先藏起来，
+        // 重建 + 连着重放几次、等布局定下来了再放出来（见 `traffic_lights`）。
+        // 藏灯 / 重建 / 摆位置必须在同一次主线程调用里：`run_on_main_thread` 是投递，
+        // 分几次调顺序不保证，藏灯落到重建之后就等于白藏（看到的还是原来那一下弹跳）。
+        let handle = app.clone();
+        if let Err(e) = app.run_on_main_thread(move || {
+            let console = handle.get_webview_window(CONSOLE);
+            if let Some(w) = &console {
+                traffic_lights_now(w, Some(false));
+            }
+            if let Err(e) = menu::install(&handle) {
+                warn!("can't rebuild the menu bar: {e:#}");
+            }
+            let Some(w) = console else {
+                return;
+            };
+            traffic_lights_now(&w, Some(true));
+            // 复位落点不是同步的：`set_menu` 返回之后还得几十毫秒才把布局刷回去（60~80ms 补一次
+            // 仍然能看到"先跳到左上角、再弹回来"）。前五步一直藏着，第六步才放出来；
+            // 最后两步不藏，只当兜底——万一复位比预想的更晚，位置也是立刻被纠正的
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-                reapply_traffic_lights(&w);
+                let mut elapsed = 0u64;
+                for (ms, visible) in [
+                    (16u64, false),
+                    (33, false),
+                    (66, false),
+                    (110, false),
+                    (180, true),
+                    (300, true),
+                    (450, true),
+                ] {
+                    tokio::time::sleep(Duration::from_millis(ms - elapsed)).await;
+                    elapsed = ms;
+                    traffic_lights(&w, Some(visible));
+                }
             });
+        }) {
+            warn!("can't rebuild the menu bar: {e:#}");
         }
     }
 }

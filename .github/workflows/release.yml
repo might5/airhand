@@ -503,6 +503,15 @@ jobs:
         with:
           targets: aarch64-apple-ios
 
+      # 上面那行在「镜像里的 stable 已经是最新」时会静默跳过 target 安装（rustup 认为 channel
+      # unchanged，就不再处理 --target），后面的 cargo 只会报一句 can't find crate for `core`。
+      # 2026-12-11 的 v0.4.8-rc.6 / rc.7 两个 iOS 包都是这么挂的（镜像预装了 1.100.1 之后，
+      # rc.5 因为顺带把 channel 从 1.98.0 升级上来才编过）。这里显式补一次，缺了就当场失败在这一步。
+      - name: Ensure iOS Rust target
+        run: |
+          rustup target add aarch64-apple-ios
+          rustup target list --installed
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

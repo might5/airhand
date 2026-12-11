@@ -21,9 +21,30 @@ build() {
   local target="$1" out="$2"
   local flag=""
   [ "$PROFILE" = "release" ] && flag="--release"
+  ensure_target "$target"
   (cd "$HERE/native" && cargo build $flag --lib --target "$target")
   mkdir -p "$HERE/build/rust/$out"
   cp "$HERE/native/target/$target/$PROFILE/libairhand_ios.a" "$HERE/build/rust/$out/libairhand_ios.a"
+}
+
+# 确认装了这个 target 的 std 再编：CI 镜像上 rustup 有时认为 stable 已经是最新，
+# 把 `rustup toolchain install --target …` 里的 target 静默跳过掉，然后 cargo 只报一句
+# 看不懂的 “can't find crate for `core`”（v0.4.8-rc.6 / rc.7 的 iOS 包就是这么挂的）。
+# 缺了就补装，补不上就当场说清楚，别把错误留到 cargo 那一层。
+ensure_target() {
+  local target="$1"
+  if ! command -v rustup >/dev/null 2>&1; then
+    echo "找不到 rustup：先装 Rust（https://rustup.rs）才能编 iOS 的 Rust 核心" >&2
+    exit 1
+  fi
+  if rustup target list --installed 2>/dev/null | grep -qx "$target"; then
+    return 0
+  fi
+  echo "补装 Rust target：$target" >&2
+  if ! rustup target add "$target" >&2; then
+    echo "装不上 Rust target $target，iOS 的 Rust 核心编不了" >&2
+    exit 1
+  fi
 }
 
 case "$PLATFORM" in
