@@ -674,7 +674,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 setToolsOpen((v) => !v);
               }}
             >
-              <IconChevron size={16} style={{ transform: toolsOpen ? "rotate(180deg)" : undefined }} />
+              {/* 箭头指的就是展开方向：收着时朝左（提示「向左铺开」），铺开后朝右（提示「收回右侧」）。
+                  原来朝下 / 朝上，看着像会向下弹出一块面板，其实这一排永远只在同一行里向左铺 */}
+              <IconChevron size={16} style={{ transform: toolsOpen ? "rotate(-90deg)" : "rotate(90deg)" }} />
             </button>
           </div>
           <div className="tb-tools" ref={toolsRef}>

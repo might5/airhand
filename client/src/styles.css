@@ -2094,6 +2094,15 @@ kbd {
 .addr-stats > span {
   flex: 0 0 auto;
 }
+/* 窄屏兜底（手机竖屏）：统计区改成贴左排布。靠右收口时，内容只要比可用宽多出十几像素
+   （字体异步加载、语言文案长短、设备名让位误差都会带来这点偏差），多出来的部分就从左侧被
+   overflow:hidden 切掉 —— 被切的正好是最左端「帧率」的数字，屏幕上只剩一个 "fps"。
+   改成贴左后溢出落在最右侧，先牺牲的永远是码率、分辨率这些次要项，帧率与延迟必定完整。 */
+@container addr (max-width: 480px) {
+  .addr-stats {
+    justify-content: flex-start;
+  }
+}
 /* 非 live 时里面只有一个状态文字（"正在连接…"/"对方已断开"），让它占满并自己省略，
    否则被上面的 flex:0 0 auto 顶出去，右边会被 overflow:hidden 生硬地切掉 */
 .addr-stats > span:only-child {
