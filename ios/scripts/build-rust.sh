@@ -25,7 +25,7 @@ if command -v rustup >/dev/null 2>&1; then
     tc_bin="$(dirname "$tc_cargo")"
     if [ -x "$tc_bin/cargo" ]; then
       export PATH="$tc_bin:$PATH"
-      echo "用 rustup 的 toolchain：$tc_bin（$("$tc_bin/rustc" --version 2>/dev/null || echo '版本未知')）" >&2
+      echo "用 rustup 的 toolchain：${tc_bin}（$("$tc_bin/rustc" --version 2>/dev/null || echo '版本未知')）" >&2
     fi
   fi
 fi
