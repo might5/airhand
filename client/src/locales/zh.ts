@@ -199,6 +199,8 @@ export default {
   "quality.adaptiveRes": "自适应分辨率",
   "quality.adaptiveResHint":
     "对方是电脑时，补屏用的虚拟显示器按这里窗口的大小建，画面不用再缩放。自动：窗口一变就跟着重排；手动：点「适配当前窗口」才重排。记在本机，所有连接通用",
+  "quality.adaptiveResUnsupported":
+    "对方不是 macOS：只有 macOS 被控端才会按这边窗口的大小重建虚拟显示器，这一项对它不起作用",
   "quality.adaptiveAuto": "自动",
   "quality.adaptiveManual": "手动",
   "quality.fitWindow": "适配当前窗口",

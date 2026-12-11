@@ -1955,15 +1955,31 @@ export class RemoteSession {
   };
 
   /**
+   * 对端会不会按这边的窗口重建显示器：只有 macOS 的补屏虚拟显示器跟着控制端视口走
+   * （`wanted_size`，见被控端 `virtual_display`）。Windows 的补屏只在本机无显示器 / 防窥模式时出现，
+   * 尺寸跟它自己的主显示器（`topology::primary_mode`）；Linux 压根没有补屏——报过去的尺寸它们都不采纳。
+   *
+   * hello 之前不知道平台，按系统名称猜（与 SessionView 的 `combosFor` 同一个口径）；猜不出来当作不支持。
+   */
+  get adaptiveHost(): boolean {
+    if (this.hostPlatform) return this.hostPlatform === "mac";
+    const os = this.hostOs;
+    if (!os) return false;
+    if (/windows/i.test(os)) return false;
+    return /^mac\s?os/i.test(os);
+  }
+
+  /**
    * 窗口尺寸变了（拖边框、最大化、换到另一块屏）要重报时，过场要不要一起挂上（见 pushViewport）：
    *
-   * 只有"自适应分辨率开着、并且是自动模式"才挂——这两样都满足时窗口尺寸变了就等于让对方重建显示器，
+   * 只有"自适应分辨率开着、对端是 macOS、并且是自动模式"才挂——这几样都满足时窗口尺寸变了就等于让对方重建显示器，
    * 画面会整个换一遍尺寸，得盖着过场；手动模式只在点「适配当前窗口」时换（那次由 showResizeHint 自己挂），
-   * 自适应关着时画面只是本机缩放，都不该挂。
+   * 自适应关着、或者对端根本不会重建屏（连的是 Windows / Linux）时画面只是本机缩放，都不该挂——
+   * 以前只看本机开关，连 Windows 时拖窗口也会糊上一层毛玻璃转圈，可对面尺寸一点没变，纯空转。
    */
   private resizeHintNeeded(): boolean {
     const { adaptiveRes, adaptiveMode } = store.get();
-    return adaptiveRes && adaptiveMode !== "manual";
+    return adaptiveRes && adaptiveMode !== "manual" && this.adaptiveHost;
   }
 
   /**
@@ -2089,9 +2105,10 @@ export class RemoteSession {
     }, RESIZE_SLOW_MS);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
     clearTimeout(this.resizeLocalTimer);
-    if (!store.get().adaptiveRes) {
-      // 自适应分辨率关着：对方不重建那块屏，本机只是把同一幅画面缩放到新窗口里，
-      // 没有"新尺寸的画面"可以等（和 iOS `sizeMoved = !adaptiveRes || …` 一个道理）
+    if (!store.get().adaptiveRes || !this.adaptiveHost) {
+      // 自适应分辨率关着、或对端不是 macOS（见 `adaptiveHost`）：对方不重建那块屏，
+      // 本机只是把同一幅画面缩放到新窗口里，没有"新尺寸的画面"可以等
+      // （和 iOS `sizeMoved = !adaptiveRes || …` 一个道理）
       this.resizeLocalTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_LOCAL_MS);
     }
     this.emit();

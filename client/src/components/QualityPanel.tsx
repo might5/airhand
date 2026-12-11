@@ -68,6 +68,10 @@ export function QualityPanel({
   const hidpiId = useId();
   const adaptiveMode = useStore((st) => st.adaptiveMode);
   const hidpiRes = useStore((st) => st.hidpiRes);
+  // 对端会不会按这边窗口重建显示器（见 session 的 `adaptiveHost`）：只有 macOS 会。
+  // 连 Windows / Linux 时这一行置灰——调它对面尺寸一点不变，留着能点只会让人以为功能坏了
+  const canAdaptive = s.adaptiveHost;
+  const adaptiveHint = canAdaptive ? t("quality.adaptiveResHint") : t("quality.adaptiveResUnsupported");
   const cur = s.settings;
   const preset = matchPreset(cur);
 
@@ -117,19 +121,22 @@ export function QualityPanel({
           </div>
 
           {/* 控制端的选择（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建。
-              自动：窗口一变就重排；手动：点右边这个按钮才重排 */}
-          <Label text={t("quality.adaptiveRes")} hint={t("quality.adaptiveResHint")} htmlFor={adaptiveResId} />
+              自动：窗口一变就重排；手动：点右边这个按钮才重排。
+              对端不是 macOS 时整行置灰（见 `adaptiveHost`）：对面不会按它重建屏 */}
+          <Label text={t("quality.adaptiveRes")} hint={adaptiveHint} htmlFor={adaptiveResId} />
           <div className="segmented" id={adaptiveResId} role="group" aria-label={t("quality.adaptiveRes")}>
             <button
               className={adaptiveMode === "auto" ? "active" : ""}
-              title={t("quality.adaptiveResHint")} aria-label={t("quality.adaptiveResHint")}
+              title={adaptiveHint} aria-label={adaptiveHint}
+              disabled={!canAdaptive}
               onClick={() => store.setAdaptiveMode("auto")}
             >
               {t("quality.adaptiveAuto")}
             </button>
             <button
               className={adaptiveMode === "manual" ? "active" : ""}
-              title={t("quality.adaptiveResHint")} aria-label={t("quality.adaptiveResHint")}
+              title={adaptiveHint} aria-label={adaptiveHint}
+              disabled={!canAdaptive}
               onClick={() => store.setAdaptiveMode("manual")}
             >
               {t("quality.adaptiveManual")}
@@ -138,8 +145,9 @@ export function QualityPanel({
 
           {/* 手动模式专用的那一行：点一下才按当前窗口重排对方的虚拟屏。
               过场进行中也不锁死（以前 `s.resizing` 时会禁用）：点了没反应反而让人以为按钮坏了，
-              连点最多是把同一个尺寸再报一遍，被控端认得出来 */}
-          {adaptiveMode === "manual" && (
+              连点最多是把同一个尺寸再报一遍，被控端认得出来。
+              对端不会重建屏时这一行不出现（见 `adaptiveHost`） */}
+          {canAdaptive && adaptiveMode === "manual" && (
             <>
               <span />
               <button
