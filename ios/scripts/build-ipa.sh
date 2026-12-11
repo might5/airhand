@@ -46,10 +46,21 @@ EOF
 fi
 
 rm -rf build/dd-release build/Payload build/Airhand.ipa
-xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
+mkdir -p build
+# 失败时不能只丢一句 ** BUILD FAILED **：把全量日志留在 build/xcodebuild.log，
+# 并且把 error: 行和末尾上下文回显到 CI 日志里，否则还得为看错误再跑一轮
+if ! xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build/dd-release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" build 2>&1 | grep -E "error:|BUILD (SUCCEEDED|FAILED)"
+  AIRHAND_SERVER="$SERVER" AIRHAND_SERVER_FP="$FP" build > build/xcodebuild.log 2>&1; then
+  echo "---- error: 行 ----" >&2
+  grep -E "error:" build/xcodebuild.log | head -40 >&2 || true
+  echo "---- 日志末尾 ----" >&2
+  tail -60 build/xcodebuild.log >&2 || true
+  echo "::error::xcodebuild 失败，完整日志见 build/xcodebuild.log" >&2
+  exit 1
+fi
+grep -E "BUILD (SUCCEEDED|FAILED)" build/xcodebuild.log | tail -1
 
 APP=build/dd-release/Build/Products/Release-iphoneos/Airhand.app
 mkdir -p build/Payload
