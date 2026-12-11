@@ -2168,21 +2168,45 @@ kbd {
   gap: 2px;
   position: relative;
 }
-/* 展开收纳区：收走的按钮全部回到这一行，从右端向左铺开、把左边的信息栏压掉，绝不下弹。
-   屏太窄、这一排按钮实在排不下时（手机竖屏十几个按钮），允许让出宽度在这一条里横向滑动，
-   仍旧只有一行 —— 不能裁，裁掉的正好是右端的电源、断开，得划一下才找得回来。 */
+/* 展开收纳区：收走的按钮全部回到这一行、把左边的信息栏整段压掉，绝不下弹。
+   手机竖屏十几个图标一排排不下时，靠下面 @container 的两档缩紧（32 → 28 → 26）挤进去，
+   不靠横向滑动 —— 这一条一旦成为滚动容器，挂在按钮上的弹出层会被一起裁掉，点开也看不见。 */
+/* 展开时按钮区必须拿到自己需要的全部宽度，不许被 flex 压窄。
+   原来这里是 flex: 0 1 auto（可收缩）：手机竖屏上地址栏和按钮区按内容宽度一起分摊收缩，
+   按钮区被压到内容宽度的一大半，右端几个按钮被裁进 .tb-tools 的横向滚动区外面 ——
+   屏幕上看着按钮还在（画在滚动区外），点下去命中的是底下的画面，表现就是「所有按钮都点不开」。 */
 .tb-right.tools-open {
+  /* 直接占满整条工具栏：宽度必须是「说好的数」，让浏览器去按内容固有宽度算
+     （flex: 0 0 auto / width: max-content 都会被里面那个可横向滑动的按钮条带偏，
+     算出来比真实内容窄一截，右端的电源、断开就落在可点区域外面 —— 点下去命中的是画面） */
+  flex: 0 0 100%;
+  min-width: 0;
+}
+/* 展开时地址栏整段让位：它自己还有 13px 上下内边距 + 1px 边框（共 28px）靠 flex 收缩压不掉，
+   手机竖屏上差的就是这二十几像素，按钮区一挤又挤出可点区域。整条让出来，按钮才铺得开。 */
+.toolbar:has(.tb-right.tools-open) .addr {
+  flex: 0 0 0;
+  min-width: 0;
+  padding: 0;
+  border-width: 0;
+  gap: 0;
+  overflow: hidden;
+}
+/* 地址栏让位后这一行的 gap 也是白占的宽度，一并让出来给按钮 */
+.toolbar:has(.tb-right.tools-open) {
+  gap: 0;
+}
+/*
+ * 这里千万不能有 overflow（原来是 overflow-x: auto + 隐藏滚动条）。
+ * 弹出层（Popover）不是 portal，就挂在按钮外面的 .menu-anchor 里、绝对定位展开；
+ * 盒子一旦成了滚动容器，另一个方向也被算成 auto，于是所有菜单都被裁在这条按钮之外 ——
+ * 手机上「收起再展开」之后点哪个按钮都没反应，正是这个原因。
+ * 宽度则靠下面 @container 的几档缩紧把一排图标排进这一行，不靠横向滑动。
+ */
+.tb-right.tools-open .tb-tools {
   flex: 0 1 auto;
   min-width: 0;
-}
-.tb-right.tools-open .tb-tools {
-  min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-.tb-right.tools-open .tb-tools::-webkit-scrollbar {
-  display: none;
+  overflow: visible;
 }
 /* 按钮都在这里：放不下时从最左端逐个收进收纳区（.tb-off），右端那些照旧排在这一行
    （学 macOS 菜单栏：右边钉住，左边让位，收起来的按钮向左铺出去） */
@@ -2319,6 +2343,33 @@ kbd {
 @container toolbar (max-width: 720px) {
   .popover {
     max-width: calc(100vw - 16px);
+  }
+}
+/* 手机竖屏这种极窄的工具栏：展开收纳区时把所有按钮再缩紧一档（32 → 28、间距 2 → 0、
+   分隔线也给窄）。十几个图标本来就差这二十几像素，缩一档一排就排进去了；
+   排不进去就得横向滑动，那正是"看着按钮在那儿、点下去没反应"的来源 */
+@container toolbar (max-width: 430px) {
+  .tb-right.tools-open {
+    gap: 0;
+  }
+  .tb-right.tools-open .tb-btn {
+    width: 28px;
+  }
+  .tb-right.tools-open .tb-tools {
+    gap: 0;
+  }
+  .tb-right.tools-open .tb-sep {
+    margin: 0 2px;
+  }
+}
+/* 再窄一档（iPhone SE 竖屏、iPad 分屏、很窄的桌面窗口）：26px 就是最后的地板了，
+   低于这个宽度手指按着就不舒服，宁可提示用户拉宽窗口，也不能让按钮跑到屏幕外面点不着 */
+@container toolbar (max-width: 350px) {
+  .tb-right.tools-open .tb-btn {
+    width: 26px;
+  }
+  .tb-right.tools-open .tb-sep {
+    margin: 0;
   }
 }
 /* 工具栏按钮上的状态小圆点 */
