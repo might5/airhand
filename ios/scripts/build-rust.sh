@@ -48,11 +48,11 @@ ensure_target() {
   libdir="$(rustc --print target-libdir --target "$target" 2>/dev/null || true)"
   have_core && return 0
 
-  echo "补装 Rust target：$target（libdir: ${libdir:-<取不到>}）" >&2
+  echo "补装 Rust target：${target}（libdir: ${libdir:-<取不到>}）" >&2
   rustup component remove "rust-std-$target" >/dev/null 2>&1 || true
   rustup target remove "$target" >/dev/null 2>&1 || true
   if ! rustup target add "$target" >&2; then
-    echo "装不上 Rust target $target，iOS 的 Rust 核心编不了" >&2
+    echo "装不上 Rust target ${target}，iOS 的 Rust 核心编不了" >&2
     exit 1
   fi
   libdir="$(rustc --print target-libdir --target "$target" 2>/dev/null || true)"
