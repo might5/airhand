@@ -292,3 +292,33 @@ jobs:
           ls -l dist
           gh release upload "$TAG" dist/* --clobber
           echo "已覆盖上传到 $TAG"
+
+      # 补包只重传自己那一个平台，SHA256SUMS.txt 得跟着改：
+      # 先拿旧清单，算 dist/ 里这几个新包的校验和，同名的行替换掉，其余平台的行原样留着，
+      # 否则补一次包就会把其它平台的校验和抹掉（v0.4.9-rc.1 补 iOS 后清单里就少了 ipa）。
+      - name: 更新 SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          old=$(mktemp)
+          if gh release download "$TAG" -p SHA256SUMS.txt -O "$old" 2>/dev/null; then
+            echo "拿到旧清单：$(wc -l < "$old") 行"
+          else
+            echo "没有旧清单，重新生成一份" >&2
+            : > "$old"
+          fi
+          new=$(mktemp)
+          cp "$old" "$new"
+          for f in dist/*; do
+            name=$(basename "$f")
+            sum=$(shasum -a 256 "$f" | awk '{print $1}')
+            grep -v -F "  $name" "$new" > "$new.tmp" || true
+            mv "$new.tmp" "$new"
+            printf '%s  %s\n' "$sum" "$name" >> "$new"
+          done
+          sort -k2 "$new" -o "$new"
+          cat "$new"
+          gh release upload "$TAG" "$new" --clobber
+          echo "SHA256SUMS.txt 已更新（$(wc -l < "$new") 行）"
