@@ -61,7 +61,7 @@ use airhand_link::{Problem, ServerState};
 use serde::Serialize;
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use host::{HostCmd, HostCode, HostService};
 use i18n::Lang;
@@ -372,8 +372,28 @@ fn open_console(app: &AppHandle) {
                 }
                 // 窗口一建好就显示（不透明、实底）：网页还没画的时候看到的是 --bg 深色，
                 // 不再有「白底闪一下」这一段。
-                let _ = w.show();
-                let _ = w.set_focus();
+                //
+                // macOS：建窗是在异步任务里做的（Windows 上主线程同步建 WebView2 会死锁，见上面），
+                // 而 `-layoutIfNeeded` 和摆红绿灯都要碰主线程的视图树，所以把「先排完标题栏 → 摆好
+                // 三个按钮 → 显示 → 聚焦 → 连帧重放」整段回主线程一次做完：既保证在主线程碰视图，
+                // 又保证顺序上红绿灯在窗口露出来之前就已经在设计位置（不会先看到系统默认位置再回位）。
+                #[cfg(target_os = "macos")]
+                {
+                    let target = w.clone();
+                    let handle = w.clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        layout_title_bar(&target);
+                        traffic_lights_now(&target);
+                        let _ = target.show();
+                        let _ = target.set_focus();
+                        settle_traffic_lights(&target);
+                    });
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
             }
             Err(e) => warn!("can't open the console: {e}"),
         }
@@ -396,6 +416,10 @@ fn console_ready(window: tauri::WebviewWindow) {
     }
     let _ = window.show();
     let _ = window.set_focus();
+    // 网页挂上之后标题栏还会再布局一次（WKWebView 加进视图树、首帧提交都会触发），
+    // 这里再摆一次 + 连帧重放，把开窗这一段的重排全部覆盖掉
+    #[cfg(target_os = "macos")]
+    settle_traffic_lights(&window);
 }
 
 /// 控制台红绿灯整组的位置（macOS）：x = 关闭按钮左边缘，y = 标题栏容器高度 - 按钮高度
@@ -403,20 +427,81 @@ fn console_ready(window: tauri::WebviewWindow) {
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHT_INSET: (f64, f64) = (19.0, 29.0);
 
+/// 系统默认的圆心间距（关闭 → 最小化）。只在按钮当前间距量不出来时兜底用。
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_GAP: f64 = 23.0;
+
+/// 已经有一条 [`settle_traffic_lights`] 的重放线程在跑：同一批事件（拖窗口时的连串 resize）
+/// 只跑一条线程，免得几十条线程一起往主线程塞同样的重放。
+#[cfg(target_os = "macos")]
+static TRAFFIC_LIGHT_SETTLING: AtomicBool = AtomicBool::new(false);
+
+/// 让 AppKit 现在就把标题栏布局一遍，不等下一帧（macOS）。
+///
+/// 刚建好的窗口里三个按钮还停在系统默认位置，标题栏容器的首次布局是异步的；不先逼它布局一次就摆 x，
+/// 随后的首次布局会把 x 又盖回 9pt。`-layoutIfNeeded` 是 AppKit 的公开时机，等价于"现在就排完"。
+#[cfg(target_os = "macos")]
+fn layout_title_bar(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::NSWindow;
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    ns.layoutIfNeeded();
+}
+
 /// 把红绿灯放回 [`TRAFFIC_LIGHT_INSET`]（macOS）。
 ///
-/// 有两条路径会把三个按钮顶回系统默认位置（实测关闭按钮左边缘 9pt、圆心 15.5pt）：重建菜单栏
-/// （`set_menu` 之后 AppKit 会重新布局标题栏容器，晚几十毫秒才落定）、以及改窗口标题等零星操作。
-/// tao 只在 webview 的 `drawRect:`、退出系统全屏等少数几个地方重放缓存下来的 `traffic_light_inset`
-/// （tao-0.37.2 src/platform_impl/macos/view.rs），换语言这类操作走不到那条重放路径。
-/// 这里照 tao 的 `inset_traffic_lights` 直接重放一遍：拿不到 tao 的私有 view，用项目已有的 objc2 绑定。
+/// 建窗时传的 `traffic_light_position` 走的是 wry：值囤在 wry 的 parent view 里，只在它的
+/// `drawRect:` 里重放（wry-0.57.1 `wkwebview/class/wry_web_view_parent.rs`）；tao 自己 view 上
+/// 那份 inset 也只在 tao 的 `drawRect:`、`setTitle:`、退出全屏等少数地方重放
+/// （tao-0.37.2 `platform_impl/macos/view.rs`），而 wry 的窗口里 contentView 是 wry 的 parent view，
+/// tao 那条路径基本跑不到。于是 AppKit 任何一次"只重新布局、不重绘"的标题栏重排（窗口 order front、
+/// 改标题、改尺寸、退出全屏）都会把三个按钮留在系统默认位置（实测关闭按钮左边缘 9pt、圆心 16pt），
+/// 没有人再摆回来。
 ///
-/// 切语言的主路径已经改成只改菜单文字（[`menu::retitle`]，不碰 `set_menu`），不再需要藏灯；
-/// 这个函数现在只当兜底（重新获得焦点、不得已重建菜单时）。
+/// 这里照 tao 的 `inset_traffic_lights` 直接重放一遍：拿不到 tao 的私有 view，用项目已有的 objc2 绑定。
 #[cfg(target_os = "macos")]
 fn reapply_traffic_lights(window: &tauri::WebviewWindow) {
     let w = window.clone();
     let _ = window.run_on_main_thread(move || traffic_lights_now(&w));
+}
+
+/// 摆一次之后连着重放几帧（macOS）：窗口刚建好、刚显示、刚改过尺寸、刚切换过语言时用。
+///
+/// 建窗时传的 `traffic_light_position` 只在 wry 的 parent view `drawRect:` 里生效（wry-0.57
+/// `wkwebview/class/wry_web_view_parent.rs`），而 AppKit 还有几条路径会把三个按钮顶回系统默认位置
+/// （实测关闭按钮左边缘 9pt、圆心 16pt）：窗口 order front 时的标题栏首次布局、`setTitle:`、
+/// 退出全屏、窗口尺寸变化后标题栏容器按新高度重新对齐。这几次都是"只重新布局、不重绘 parent view"，
+/// wry 囤的那次重放跑不到，所以必须在布局落定之后自己再摆一遍。
+///
+/// 这些重排都是异步的（窗口显示之后几十毫秒才落定），落在哪一帧不确定，所以显示之前先摆一次，
+/// 显示之后再按 8/8/16/32/56/80/120/160/240ms 连着重放（约 720ms，覆盖全屏切换约 350ms 的动画）：每帧都是幂等的
+/// "只在真的偏了才 setFrame"，AppKit 一异步重排，下一帧就跟着纠正回去。
+#[cfg(target_os = "macos")]
+fn settle_traffic_lights(window: &tauri::WebviewWindow) {
+    // 本帧先摆一次：窗口还没显示的话，显示出来第一帧就是设计位置
+    reapply_traffic_lights(window);
+    if TRAFFIC_LIGHT_SETTLING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let w = window.clone();
+    std::thread::spawn(move || {
+        for delay in [8u64, 8, 16, 32, 56, 80, 120, 160, 240] {
+            std::thread::sleep(Duration::from_millis(delay));
+            let handle = w.clone();
+            let target = w.clone();
+            if handle
+                .run_on_main_thread(move || traffic_lights_now(&target))
+                .is_err()
+            {
+                break;
+            }
+        }
+        TRAFFIC_LIGHT_SETTLING.store(false, Ordering::Release);
+    });
 }
 
 /// [`reapply_traffic_lights`] 的本体，必须在主线程上调（读的是 NSWindow 的视图树）。
@@ -439,25 +524,61 @@ fn traffic_lights_now(window: &tauri::WebviewWindow) {
     ) else {
         return;
     };
-    // 三个一起摆：只摆一个的话另外两个还在默认位置，看得出是"断开的"
-    // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层；系统结构变了就什么都不做）
+    let close_rect = close.frame();
+    let window_height = ns.frame().size.height;
+    // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层）。
     // SAFETY: 主线程上读窗口自己的视图树，`superview` 只在视图被释放后才是野指针，
     // 窗口还在、按钮从窗口里取出来，视图树此刻有效
-    let Some(container) = (unsafe { close.superview().and_then(|b| b.superview()) }) else {
-        return;
-    };
-    let close_rect = close.frame();
-    let title_bar_height = close_rect.size.height + y;
-    let mut title_bar = container.frame();
-    title_bar.size.height = title_bar_height;
-    title_bar.origin.y = ns.frame().size.height - title_bar_height;
-    container.setFrame(title_bar);
+    let container = unsafe { close.superview().and_then(|b| b.superview()) };
+    // 纵坐标只能靠容器：tao 的 y 不是按钮坐标，而是"容器高度 - 按钮高度"，容器的顶部贴在窗口顶边上。
+    // 容器真取不到（系统改了标题栏结构）就只摆横向——横向是直接写按钮的 frame，不依赖容器，
+    // 绝不能因为容器取不到就整段放弃，那等于把三个按钮留在系统默认的 9pt 上。
+    if let Some(container) = &container {
+        let title_bar_height = close_rect.size.height + y;
+        let title_bar_origin_y = window_height - title_bar_height;
+        let mut title_bar = container.frame();
+        // 只在真的偏了才 setFrame：每次布局都会走到这里，无谓的 setFrame 会让标题栏反复重排
+        if (title_bar.size.height - title_bar_height).abs() > 0.01
+            || (title_bar.origin.y - title_bar_origin_y).abs() > 0.01
+        {
+            title_bar.size.height = title_bar_height;
+            title_bar.origin.y = title_bar_origin_y;
+            container.setFrame(title_bar);
+        }
+    }
     // 间距按系统当前的样子算（不同系统版本的红绿灯间距不一样，不写死）
-    let space = miniaturize.frame().origin.x - close_rect.origin.x;
+    let space = {
+        let space = miniaturize.frame().origin.x - close_rect.origin.x;
+        if space > 0.0 {
+            space
+        } else {
+            TRAFFIC_LIGHT_GAP
+        }
+    };
+    // 三个一起摆：只摆一个的话另外两个还在默认位置，看得出是"断开的"。
+    // 先摆容器再摆 x：改容器高度会让 AppKit 顺手重排一遍按钮，顺序反过来 x 会被它盖掉。
+    let mut was = [f64::NAN; 3];
+    let mut now = [(f64::NAN, f64::NAN); 3];
     for (i, button) in [close, miniaturize, zoom].into_iter().enumerate() {
         let mut rect = button.frame();
-        rect.origin.x = x + i as f64 * space;
-        button.setFrameOrigin(rect.origin);
+        let target = x + i as f64 * space;
+        if (rect.origin.x - target).abs() > 0.01 {
+            was[i] = rect.origin.x;
+            rect.origin.x = target;
+            button.setFrameOrigin(rect.origin);
+        }
+        now[i] = (rect.origin.x, rect.origin.y);
+    }
+    // 只在真的被顶回去了才打日志：AIRHAND_LOG=debug 时能看到"谁在什么时候把灯顶回去"
+    if was.iter().any(|v| !v.is_nan()) {
+        debug!(
+            "traffic lights put back: x {:?} -> {now:?} (gap {space}), title bar height {}",
+            was,
+            container
+                .as_ref()
+                .map(|c| c.frame().size.height)
+                .unwrap_or(f64::NAN)
+        );
     }
 }
 
@@ -1367,6 +1488,10 @@ pub fn run() {
                     if lang.replace(cur) != Some(cur) {
                         if let Some(w) = handle.get_webview_window(CONSOLE) {
                             let _ = w.set_title(&console_title());
+                            // `setTitle:` 会把红绿灯顶回系统默认位置（tao 只重放了它自己 view 上
+                            // 囤的那份 inset，wry 的 parent view 不在那条路径上），标题改完立刻摆回来
+                            #[cfg(target_os = "macos")]
+                            settle_traffic_lights(&w);
                         }
                         let _ = handle.emit_to(CONSOLE, "lang-changed", cur);
                     }
@@ -1387,12 +1512,20 @@ pub fn run() {
             }
             match event {
                 WindowEvent::Destroyed => on_console_destroyed(window.app_handle()),
-                // AppKit 有几条路径（重建菜单栏、改标题等）会把红绿灯复位却不走 drawRect:，
-                // 窗口重新获得焦点时顺手放回去，用户下次点回窗口就能自己恢复
+                // AppKit 有几条路径（重建菜单栏、改标题、order front、退出全屏等）会把红绿灯复位
+                // 却不走 drawRect:，焦点变化和尺寸变化之后都顺手摆回去，见 [`settle_traffic_lights`]
                 #[cfg(target_os = "macos")]
                 WindowEvent::Focused(true) => {
                     if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
-                        reapply_traffic_lights(&w);
+                        settle_traffic_lights(&w);
+                    }
+                }
+                // 改尺寸、缩放比例变化、进出全屏：标题栏容器按新窗口高度重新对齐一遍，
+                // 容器高度一改 AppKit 就顺手重排红绿灯，这里重建一次
+                #[cfg(target_os = "macos")]
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                    if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
+                        settle_traffic_lights(&w);
                     }
                 }
                 _ => {}
