@@ -62,6 +62,8 @@ const PERMISSION_CHECK: Duration = Duration::from_secs(2);
 const DISPLAY_CHECK: Duration = Duration::from_secs(2);
 /// 没有虚拟麦克风（或者打不开）时隔多久再找一次，例如对方刚装好 Steam
 const MIC_CHECK: Duration = Duration::from_secs(5);
+/// 多久看一次"采集声音时本机静音"改没改（菜单栏里切换的，控制端的界面要跟着变）
+const MUTE_CHECK: Duration = Duration::from_secs(2);
 /// macOS：会话开始时列不出显示器（睡着了）的话，叫醒它之后最多等这么久
 const WAKE_WAIT: Duration = Duration::from_secs(3);
 /// macOS：多久看一次是不是走 Wi-Fi、AWDL 开着（第一次在会话开始这么久之后：打开了暂停的话，先等它暂停上）
@@ -250,6 +252,10 @@ struct Desktop {
     privacy_sent: Option<Privacy>,
     /// 控制端在握手里要了防窥模式：确认了握手才打开（重放的握手消息不能让本机黑屏）
     privacy_at_start: bool,
+    /// 告诉过控制端"采集声音时本机静音"开着没有（一样的不再发）
+    mute_sent: Option<bool>,
+    /// 定时看看"采集声音时本机静音"有没有在菜单里被改过
+    mute_tick: Interval,
     /// 会话期间不熄屏、不睡眠
     _awake: Option<Awake>,
     /// macOS：远程控制期间暂停 AWDL（见 `crate::awdl`），控制端确认了握手才拿
@@ -322,6 +328,8 @@ enum Tick {
     MicCheck,
     /// 防窥模式的状态变了
     Privacy,
+    /// 「采集声音时本机静音」的状态变了（菜单里切换过，或者做不到静音了）
+    MuteLocal,
     /// 该看看是不是走 Wi-Fi、AWDL 开着了（macOS）
     Awdl,
     /// 该看看本机锁屏了没有
@@ -366,6 +374,8 @@ impl Desktop {
             screens,
             privacy_sent: None,
             privacy_at_start: false,
+            mute_sent: None,
+            mute_tick: ticker(MUTE_CHECK),
             _awake: None,
             #[cfg(target_os = "macos")]
             _wifi: None,
@@ -483,6 +493,21 @@ impl Desktop {
             detail: p.detail.clone(),
         })?;
         self.privacy_sent = Some(p);
+        Ok(())
+    }
+
+    /// 告诉控制端"采集声音时本机静音"现在开着没有（和上次说的一样就不说了；这个平台做不到就不说，
+    /// 控制端的界面上也就没有这个开关）
+    fn send_mute_local(&mut self) -> Result<()> {
+        if !super::audio::mute_local_supported() {
+            return Ok(());
+        }
+        let on = super::audio::mute_local();
+        if self.mute_sent == Some(on) {
+            return Ok(());
+        }
+        self.out.send(&HostMsg::MuteLocal { on })?;
+        self.mute_sent = Some(on);
         Ok(())
     }
 
@@ -742,6 +767,7 @@ impl Platform for Desktop {
         let status = mic::probe(self.session_id).await;
         self.send_mic(status)?;
         self.send_privacy()?;
+        self.send_mute_local()?;
         Ok(())
     }
 
@@ -771,6 +797,13 @@ impl Platform for Desktop {
             }
             // 控制端在界面上开 / 关自适应分辨率（见 virtual_display）：开着时它报的视口尺寸才定虚拟屏大小
             Request::Adaptive(on) => self.screens.want_adaptive(on),
+            // 控制端在界面上切换"采集声音时本机静音"：和菜单里切换一样写 config.toml，
+            // 写文件不在这个线程做（要改采集的话采集线程自己会重开）
+            Request::MuteLocal(on) => {
+                if super::audio::mute_local_supported() {
+                    tokio::task::spawn_blocking(move || super::set_mute_local_from_session(on));
+                }
+            }
             Request::Settings(s) => {
                 self.settings = s;
                 for (stream, p) in self.pipelines.iter().enumerate() {
@@ -845,6 +878,7 @@ impl Platform for Desktop {
             _ = self.mic.owner.changed(), if self.mic.waiting() => Tick::MicCheck,
             _ = self.mic.tick.tick(), if self.mic.missing() => Tick::MicCheck,
             _ = self.privacy_changes.changed() => Tick::Privacy,
+            _ = self.mute_tick.tick() => Tick::MuteLocal,
             // 虚拟显示器改了显示设置：马上重新列出显示器，不等定时检查
             _ = self.display_changes.changed() => Tick::Displays,
             () = awdl_due(&mut self.awdl_tick) => Tick::Awdl,
@@ -923,6 +957,7 @@ impl Platform for Desktop {
             }
             Tick::Mic(status) => self.send_mic(status)?,
             Tick::Privacy => self.send_privacy()?,
+            Tick::MuteLocal => self.send_mute_local()?,
             // 插上 / 拔掉网线、暂停 / 恢复了 AWDL：提示控制端，或者撤下提示
             Tick::Lock => self.check_lock()?,
             Tick::Unlock => self.check_unlock()?,

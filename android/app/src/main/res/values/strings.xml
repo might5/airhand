@@ -319,6 +319,8 @@
 
     <!-- Privacy mode (Windows and Mac hosts): the remote monitors go blank and its keyboard and mouse stop working, only you see and control it -->
     <string name="privacy_toggle">Privacy mode</string>
+    <string name="mute_local_toggle">Mute the remote while it captures audio</string>
+    <string name="mute_local_desc">While on, the remote Mac stays silent (speakers and headphones) as long as it is sending you sound. Turn it off and people there hear it too. Only available on macOS 14.2 or later hosts</string>
     <string name="privacy_off">Blanks all of the remote computer\'s monitors and disables its keyboard and mouse, so only you can see and control it (the picture moves to a virtual display). Turns off by itself after you disconnect</string>
     <string name="privacy_off_mac">Blanks all of the remote Mac\'s displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect</string>
     <string name="privacy_starting">Turning on: the remote computer is switching to a virtual display, this takes a few seconds</string>

@@ -398,6 +398,8 @@ export default {
   "privacy.unavailable": "对方电脑用不了：需要为所有用户安装 Airhand，并在安装时装上虚拟显示器驱动",
   "privacy.notAllowed": "对方电脑的设置不允许防窥模式（config.toml 里的 privacy_mode）",
   "privacy.note": "对方电脑前的人可以断开它的网络或者重启它来结束防窥模式",
+  "muteLocal.toggle": "采集时对方静音",
+  "muteLocal.hint": "开着时，对方在把声音发给你的期间不出声（扬声器、耳机都静音）。关掉的话它自己也听得见。对方是 macOS 14.2 以上才有这一项",
 
   "unlock.title": "解锁对方的屏幕",
   "unlock.body": "输入 {host} 的登录密码，Airhand 替你输进锁屏界面（只发送这一次，不经过服务器）",

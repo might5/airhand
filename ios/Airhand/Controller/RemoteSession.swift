@@ -69,6 +69,9 @@ final class RemoteSession {
     private(set) var privacyState: PrivacyState?
     /// 没能打开防窥的原因（英文技术信息，对方给的）
     private(set) var privacyDetail: String?
+    /// 对方"采集声音时本机静音"开着没有（对方是 macOS 14.2 以上才有这一项，Hello 之后说一次、有变化再说）。
+    /// nil：对方没有这一项（不是 Mac、系统太旧、版本旧），界面上不显示这个开关
+    private(set) var muteLocal: Bool?
     /// 对方的屏幕锁着没有（会话开始时一次，之后有变化再来；对方版本旧、不会说的时候为 nil，按"没锁"处理）
     private(set) var locked: Bool?
     /// 对方开着"允许远程解锁本机屏幕"
@@ -320,6 +323,8 @@ final class RemoteSession {
             // 防窥模式：对方在 Hello 之后重新说（要不要开着已经在握手里告诉它了）
             self.privacyState = nil
             self.privacyDetail = nil
+            // "采集声音时本机静音"：对方在 Hello 之后重新说
+            self.muteLocal = nil
         }
         if audioOn && !background { startAudio(tell: !sentAudio) } else if sentAudio { command { Commands.audio($0, false) } }
         if background { applyBackground() }
@@ -527,6 +532,10 @@ final class RemoteSession {
                 // 没能打开（Windows 换虚拟显示器要几秒，用户可能已经关了菜单）：提示一下
                 if state == .failed, was != .failed { self.app?.show(L.t("privacy_failed", detail ?? "—")) }
             }
+        case "muteLocal":
+            // 对方采集声音时本机静音现在开着没有（对方的 Mac 才发；别的平台没有这一项）
+            let on = e.bool("on")
+            main { self.muteLocal = on }
         case "lock":
             let locked = e.bool("locked")
             let unlockable = e.bool("unlockable")
@@ -874,6 +883,16 @@ final class RemoteSession {
         command { Commands.privacy($0, on) }
         privacyDetail = nil
         privacyState = on ? .starting : .off
+    }
+
+    // ── 采集时本机静音 ──
+
+    /// 对方采集声音时本机静音（对方是 macOS 14.2 以上才有这一项）：开着时对方在给本机采声音期间，
+    /// 它自己的扬声器 / 耳机不出声，声音只传到这边。先按用户点的显示，对方回话说新的值再以它为准
+    func setMuteLocal(_ on: Bool) {
+        guard !viewOnly, muteLocal != nil, handle != 0, sid >= 0, !closed else { return }
+        muteLocal = on
+        command { Commands.muteLocal($0, on) }
     }
 
     // ── 解锁屏幕 ──

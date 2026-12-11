@@ -1524,6 +1524,16 @@ private fun AudioCategoryPage(session: RemoteSession) {
     // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
     BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
 
+    // 采集时对方静音：对方是 macOS 14.2 以上才有这一项（它自己会说），没有就不显示
+    val muteLocal by session.muteLocal.collectAsState()
+    muteLocal?.let { on ->
+        ToggleRow(
+            title = stringResource(R.string.mute_local_toggle),
+            desc = stringResource(R.string.mute_local_desc),
+            checked = on,
+        ) { v -> session.setMuteLocal(v) }
+    }
+
     // 远程解锁屏幕：对方开着那个开关时才出现（见 RemoteSession.unlockState）
     val unlockable by session.unlockable.collectAsState()
     val unlockState by session.unlockState.collectAsState()

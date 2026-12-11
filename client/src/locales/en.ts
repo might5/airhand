@@ -388,6 +388,8 @@ const en: Record<MsgKey, Msg> = {
   "privacy.unavailable": "Not available on the remote computer: Airhand has to be installed for all users, together with the virtual display driver",
   "privacy.notAllowed": "The remote computer's settings don't allow privacy mode (privacy_mode in config.toml)",
   "privacy.note": "Someone at the remote computer can end privacy mode by disconnecting it from the network or restarting it",
+  "muteLocal.toggle": "Mute the remote while it captures audio",
+  "muteLocal.hint": "While on, the remote Mac stays silent (speakers and headphones) as long as it is sending you sound. Turn it off and people there hear it too. Only available on macOS 14.2 or later hosts",
 
   "unlock.title": "Unlock the remote screen",
   "unlock.body":

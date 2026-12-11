@@ -28,7 +28,7 @@ const FLAG_NON_INTERLEAVED: u32 = 1 << 5;
 const MAX_BUFFERED: usize = AUDIO_SAMPLE_RATE as usize * 2;
 
 #[derive(Default)]
-struct Inbox {
+pub(crate) struct Inbox {
     /// 48 kHz 立体声交错 float
     pcm: Vec<f32>,
     /// `pcm[0]` 的采集时间
@@ -38,13 +38,63 @@ struct Inbox {
     format_warned: bool,
 }
 
+impl Inbox {
+    /// 追加一批已经采样好的交错立体声（Core Audio 进程 tap 的读数，见 [`super::tap`]）
+    pub(crate) fn push(&mut self, pcm: &[f32], captured: Option<Instant>) {
+        if self.pcm.is_empty() && !pcm.is_empty() {
+            self.first = captured.or_else(|| Some(Instant::now()));
+        }
+        self.pcm.extend_from_slice(pcm);
+        let len = self.pcm.len();
+        if len > MAX_BUFFERED {
+            // 丢掉最旧的数据（整帧丢，保持左右声道对齐），时间戳顺延
+            let drop = (len - MAX_BUFFERED) & !1;
+            self.pcm.drain(..drop);
+            if let Some(t) = self.first.as_mut() {
+                *t += std::time::Duration::from_secs_f64(drop as f64 / 2.0 / AUDIO_SAMPLE_RATE as f64);
+            }
+        }
+    }
+}
+
+/// 声音采集：优先用 Core Audio 的进程 tap（[`super::tap`]，能在采集的同时让本机不外放），
+/// 打不开（macOS 14.2 以前、输出设备不是 48 kHz 立体声）时退回 ScreenCaptureKit。
 pub struct Loopback {
-    _stream: sck::Stream,
+    // 采集源：进程 tap（[`super::tap`]）或者 ScreenCaptureKit，靠 `Drop` 停下来，所以读不到
+    #[expect(dead_code)]
+    source: Source,
     inbox: Arc<Mutex<Inbox>>,
+}
+
+enum Source {
+    /// Core Audio 进程 tap：读样本的回调活着就一直在采（靠 `Drop` 停下来）
+    Tap(#[expect(dead_code)] Box<super::tap::Tap>),
+    /// ScreenCaptureKit：`_stream` 活着就一直在采
+    Sck { _stream: sck::Stream },
 }
 
 impl Loopback {
     pub fn open() -> Result<Self> {
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        let mute = super::mute_local();
+        match super::tap::Tap::open(inbox.clone(), mute) {
+            Ok(tap) => {
+                return Ok(Self {
+                    source: Source::Tap(Box::new(tap)),
+                    inbox,
+                });
+            }
+            Err(e) => {
+                if mute {
+                    tracing::warn!(
+                        "can't capture with the Core Audio process tap ({e:#}); \
+                         falling back to ScreenCaptureKit: this Mac will play the sound too"
+                    );
+                } else {
+                    tracing::debug!("can't capture with the Core Audio process tap, using ScreenCaptureKit: {e:#}");
+                }
+            }
+        }
         macos::check_screen_permission()?;
         let display = macos::displays()
             .into_iter()
@@ -65,7 +115,6 @@ impl Loopback {
             c.setQueueDepth(3);
             c
         };
-        let inbox = Arc::new(Mutex::new(Inbox::default()));
         let (rx, stop) = (inbox.clone(), inbox.clone());
         // 也要接收画面样本（直接丢掉），否则系统会不停地在日志里抱怨找不到画面的接收者
         let stream = sck::Stream::start(
@@ -82,7 +131,7 @@ impl Loopback {
         )?;
         tracing::info!("audio capture opened (ScreenCaptureKit)");
         Ok(Self {
-            _stream: stream,
+            source: Source::Sck { _stream: stream },
             inbox,
         })
     }
@@ -99,7 +148,8 @@ impl Loopback {
         Ok(inbox.first.take())
     }
 
-    /// ScreenCaptureKit 录的是系统混音，与输出设备无关，换设备不需要重新打开。
+    /// tap 和 ScreenCaptureKit 录的都是系统混音，与输出设备无关，换设备不需要重新打开
+    /// （tap 的格式跟着输出设备变，但设备变了系统会自己把样本按 tap 的格式转过来）。
     pub fn default_changed(&mut self) -> bool {
         false
     }

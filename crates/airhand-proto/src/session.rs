@@ -229,6 +229,13 @@ pub enum HostMsg {
         #[n(1)]
         detail: Option<String>,
     },
+    /// 被控端现在"采集声音时本机静音"是开着没有（见 [`ControllerMsg::MuteLocal`]）：Hello 之后发一次，之后有变化再发。
+    /// 被控端做不到（不是 macOS、或者系统版本太旧采不到声音）时不发，控制端就不显示这个开关
+    #[n(15)]
+    MuteLocal {
+        #[n(0)]
+        on: bool,
+    },
 }
 
 open_enum! {
@@ -304,7 +311,8 @@ impl HostMsg {
             | HostMsg::Bye(_)
             | HostMsg::Direct(_)
             | HostMsg::Mic { .. }
-            | HostMsg::Privacy { .. } => SessionLane::Control,
+            | HostMsg::Privacy { .. }
+            | HostMsg::MuteLocal { .. } => SessionLane::Control,
         }
     }
 }
@@ -772,6 +780,14 @@ pub enum ControllerMsg {
         #[n(0)]
         on: bool,
     },
+    /// 打开 / 关掉被控端的"采集声音时本机静音"（macOS 的 Core Audio 进程 tap 做得到，见 `client` 的 `host::audio`）：
+    /// 开着时被控端在给控制端采声音期间，它自己的扬声器、耳机不出声。被控端做不到时什么也不做，
+    /// 也不会发 [`HostMsg::MuteLocal`]，控制端就不显示这个开关
+    #[n(17)]
+    MuteLocal {
+        #[n(0)]
+        on: bool,
+    },
 }
 
 impl ControllerMsg {
@@ -791,7 +807,8 @@ impl ControllerMsg {
             | Self::Privacy { .. }
             | Self::Unlock { .. }
             | Self::Viewport { .. }
-            | Self::Adaptive { .. } => SessionLane::Control,
+            | Self::Adaptive { .. }
+            | Self::MuteLocal { .. } => SessionLane::Control,
         }
     }
 }

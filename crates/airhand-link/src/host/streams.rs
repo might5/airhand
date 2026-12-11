@@ -270,6 +270,7 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
             once: once.unwrap_or(false),
         },
         ControllerMsg::Adaptive { on } => Request::Adaptive(on),
+        ControllerMsg::MuteLocal { on } => Request::MuteLocal(on),
         ControllerMsg::Unlock { password, submit } => Request::Unlock(UnlockRequest {
             password,
             submit,

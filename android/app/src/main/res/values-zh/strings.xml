@@ -312,6 +312,8 @@
 
     <!-- 防窥模式（Windows、Mac 被控端）：对方的显示器黑屏、键盘鼠标不起作用，只有你看得到、操作得了 -->
     <string name="privacy_toggle">防窥模式</string>
+    <string name="mute_local_toggle">采集时对方静音</string>
+    <string name="mute_local_desc">开着时，对方在把声音发给你的期间不出声（扬声器、耳机都静音）。关掉的话它自己也听得见。对方是 macOS 14.2 以上才有这一项</string>
     <string name="privacy_off">打开后，对方电脑的显示器全部黑屏、键盘鼠标不起作用，只有你看得到、操作得了（画面换成一块虚拟显示器）。断开连接后自动恢复</string>
     <string name="privacy_off_mac">打开后，对方 Mac 的显示器全部黑屏、键盘鼠标和触控板不起作用，只有你看得到、操作得了。断开连接后自动恢复</string>
     <string name="privacy_starting">正在打开：对方电脑正在换成虚拟显示器，要几秒钟</string>

@@ -1,7 +1,7 @@
 [package]
 name = "airhand"
 description = "Airhand remote desktop client (controller and host in one program)"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2024"
 license = "MIT"
 default-run = "airhand"
@@ -180,6 +180,10 @@ objc2-core-media = { version = "0.3", default-features = false, features = [
   "objc2-core-audio-types", "objc2-core-video",
 ] }
 objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+# 采集声音的同时让本机不再外放（Core Audio 进程 tap，见 src/host/audio/tap.rs）
+objc2-core-audio = { version = "0.3", default-features = false, features = [
+  "std", "AudioHardware", "block2", "dispatch2", "objc2", "objc2-foundation", "objc2-core-audio-types",
+] }
 objc2-core-video = { version = "0.3", default-features = false, features = [
   "std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn",
 ] }

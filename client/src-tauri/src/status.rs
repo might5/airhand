@@ -96,6 +96,10 @@ pub struct HostStatus {
     /// （Linux）、被控端还没启动，菜单里不显示这一项
     #[serde(default)]
     pub auto_unlock: Option<bool>,
+    /// 采集声音时本机静音（macOS，菜单栏图标的菜单里切换，见 `host::audio`）。`None`：这个平台做不到
+    /// （Windows、Linux）、被控端还没启动，菜单里不显示这一项
+    #[serde(default)]
+    pub mute_local: Option<bool>,
 }
 
 impl Default for HostStatus {
@@ -110,6 +114,7 @@ impl Default for HostStatus {
             lock_on_end: None,
             prevent_sleep: None,
             auto_unlock: None,
+            mute_local: None,
         }
     }
 }

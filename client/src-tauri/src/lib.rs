@@ -887,6 +887,17 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
             app.state::<AppState>().hub.send_modify(|_| {});
         }
         #[cfg(target_os = "macos")]
+        "mute_local" => {
+            let state = app.state::<AppState>();
+            let current = state.hub.borrow().host.mute_local;
+            if let Some(current) = current {
+                let hub = state.hub.clone();
+                std::thread::spawn(move || host::set_mute_local(&hub, !current));
+            }
+            // 勾选项被点击时系统会自动翻转勾选状态：先按原来的设置重建菜单，改好了再刷新
+            app.state::<AppState>().hub.send_modify(|_| {});
+        }
+        #[cfg(target_os = "macos")]
         "pause_awdl" => {
             awdl::toggle(app);
             // 勾选项被点击时系统会自动翻转勾选状态：先按原来的设置重建菜单，改好了再刷新

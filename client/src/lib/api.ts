@@ -455,6 +455,8 @@ export type SessionEvent =
   | { type: "mic"; state: MicState; detail: string | null }
   /** 被控端的防窥模式：会话开始时一次，之后有变化再来；对方不支持（Linux、手机、版本旧）时没有。detail：没能打开的原因 */
   | { type: "privacy"; state: PrivacyState; detail: string | null }
+  /** 被控端采集声音时本机静音开着没有：会话开始时一次，之后有变化再来；对方没有这一项（不是 macOS 14.2 以上）时没有 */
+  | { type: "muteLocal"; on: boolean }
   /** 被控端复制了文件（只有网页版会收到；桌面版直接放进本机剪贴板）：要内容时用 remoteList / remoteRead 取 */
   | { type: "clipboardFiles"; clip: number; items: FileEntry[] }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
@@ -496,6 +498,8 @@ export type Command =
   | { cmd: "mic"; sid: number; enabled: boolean }
   /** 打开 / 关闭被控端的防窥模式（对方的显示器黑屏、键盘鼠标不起作用） */
   | { cmd: "privacy"; sid: number; on: boolean }
+  /** 打开 / 关闭被控端"采集声音时本机静音"（对方采集期间它自己不出声；只有 macOS 14.2 以上的被控端有这一项） */
+  | { cmd: "muteLocal"; sid: number; on: boolean }
   /** 打开 / 关闭被控端的自适应分辨率（补屏的虚拟显示器按这个窗口的大小建，被控端是电脑时才有用） */
   | { cmd: "adaptive"; sid: number; on: boolean }
   /**

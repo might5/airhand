@@ -127,6 +127,11 @@ pub struct Settings {
     /// （[`save_pause_awdl`]，马上生效，不用重新启动）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub pause_awdl: bool,
+    /// 采集声音时本机静音（`mute_local_audio`，macOS 被控端，见 `host::audio`）：控制端在听的时候，
+    /// 被控端的扬声器/耳机不出声。模板里没有它：默认开着，在菜单栏图标的菜单里切换时写入
+    /// （[`save_mute_local_audio`]，下一次采集生效）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub mute_local_audio: bool,
     /// 更新通道（`update_channel`，见 [`crate::update`]）：正式版（默认）或者预发布版。模板里没有它：在托盘菜单、
     /// 控制台里切换时写入（[`save_update`]，马上生效）
     pub update_channel: crate::update::Channel,
@@ -150,6 +155,7 @@ impl Default for Settings {
             prevent_sleep: false,
             auto_unlock: false,
             pause_awdl: false,
+            mute_local_audio: true,
             update_channel: crate::update::Channel::Stable,
             check_updates: true,
             theme: crate::theme::Theme::System,
@@ -274,6 +280,9 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("pause_awdl").and_then(|v| v.as_bool()) {
         s.pause_awdl = v;
+    }
+    if let Some(v) = doc.get("mute_local_audio").and_then(|v| v.as_bool()) {
+        s.mute_local_audio = v;
     }
     if let Some(v) = doc.get("update_channel").and_then(|v| v.as_str()) {
         match crate::update::Channel::from_code(v) {
@@ -760,6 +769,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(on) = old.get("pause_awdl").and_then(Item::as_bool) {
         put_pause_awdl(&mut doc, on);
     }
+    if let Some(on) = old.get("mute_local_audio").and_then(Item::as_bool) {
+        put_mute_local_audio(&mut doc, on);
+    }
     if let Some(c) = old
         .get("update_channel")
         .and_then(Item::as_str)
@@ -1078,6 +1090,28 @@ fn prevent_sleep_note() -> String {
     tr!(
         "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏图标的菜单\"不自动睡眠\"里切换时记下\n",
         "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch \"Prevent automatic sleeping\" in the menu bar icon's menu\n"
+    )
+}
+
+/// 保存"采集声音时本机静音"（菜单栏图标的菜单里切换的，macOS）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn save_mute_local_audio(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_mute_local_audio(doc, on);
+        Ok(())
+    })
+}
+
+/// 写入 `mute_local_audio`（模板里没有：默认开着。加上时带一段说明）
+fn put_mute_local_audio(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "mute_local_audio", toml_edit::value(on), mute_local_audio_note);
+}
+
+/// `mute_local_audio` 前面的说明
+fn mute_local_audio_note() -> String {
+    tr!(
+        "# 采集声音时本机静音（macOS）：控制端在听这台电脑的声音期间，这台电脑自己的扬声器、耳机不出声，\n# 声音只在控制端响（远程看视频、开会时不会吵到房间里的人）。要 macOS 14.2 或更新的版本。\n# 在菜单栏图标的菜单\"采集声音时本机静音\"里打开、关掉时记下\n",
+        "# Mute this Mac while its sound is being captured (macOS): while the controlling device listens to this computer, its own speakers and headphones stay quiet and the sound is heard only on the controlling device (watching videos or joining meetings remotely doesn't disturb the room). Needs macOS 14.2 or later. Saved when you switch \"Mute this Mac while capturing its sound\" in the menu bar icon's menu\n"
     )
 }
 

@@ -261,6 +261,11 @@ export class RemoteSession {
   /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持防窥。跟着对方说的状态变 */
   privacyWanted = false;
   /**
+   * 被控端"采集声音时本机静音"开着没有（hello 之后对方会说）。对方没有这一项（不是 macOS 14.2 以上）、
+   * 还没说时为 null：不显示这个开关
+   */
+  muteLocal: boolean | null = null;
+  /**
    * 对方开着"允许远程解锁本机屏幕"（hello 之后对方会说，见 SessionEvent 的 lock 与 hello.unlock）。
    * 对方版本旧、没说过时为 false：不显示解锁入口
    */
@@ -585,6 +590,8 @@ export class RemoteSession {
     // 防窥模式也一样：对方重新说。要不要在握手里就告诉它（下面的连接选项）
     this.privacyState = null;
     this.privacyDetail = null;
+    // "采集时本机静音"：对方在 hello 之后重新说
+    this.muteLocal = null;
     // 解锁：对方重新说锁没锁（见 SessionEvent 的 lock）
     this.unlockable = false;
     this.locked = null;
@@ -900,6 +907,10 @@ export class RemoteSession {
         this.privacyDetail = ev.detail;
         // 开关跟着对方说的变：别的控制端打开 / 关掉了、没能打开，都以对方的为准
         this.privacyWanted = ev.state === "on" || ev.state === "starting";
+        break;
+      case "muteLocal":
+        // 开关跟着对方说的变：别的控制端改过、它自己菜单里改过，都以对方的为准
+        this.muteLocal = ev.on;
         break;
       case "clipboardFiles":
         this.remoteFiles = { clip: ev.clip, items: ev.items };
@@ -1614,6 +1625,17 @@ export class RemoteSession {
       this.privacyState = on ? "starting" : "off";
       this.privacyDetail = null;
     }
+    this.emit();
+  }
+
+  /**
+   * 打开 / 关闭被控端的"采集声音时本机静音"：开着时对方在给它采声音的期间自己不出声，声音只到这边。
+   * 对方说过它有这一项之后才有用；先按用户点的显示，对方回话说新的值再以它为准
+   */
+  setMuteLocal(on: boolean) {
+    if (this.muteLocal === null || this.sid === null) return;
+    this.muteLocal = on;
+    this.command({ cmd: "muteLocal", sid: this.sid, on });
     this.emit();
   }
 

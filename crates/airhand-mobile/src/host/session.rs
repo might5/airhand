@@ -213,6 +213,9 @@ impl Platform for Phone {
             Request::Mic(_) => {}
             // 手机没有防窥模式：不发 HostMsg::Privacy，控制端不会显示这个开关
             Request::Privacy(_) => {}
+            // 手机采声音时本来就不外放（扬声器里放的是对端的声音，见 AudioCapture）：没有这个开关，
+            // 不发 HostMsg::MuteLocal，控制端不会显示
+            Request::MuteLocal(_) => {}
             // 手机的桌面（屏幕）大小由系统定，不跟着控制端变：自适应分辨率只在被控端是电脑时有用
             Request::Viewport { .. } => {}
             // 手机被控端不解锁屏幕：回"不支持"，别让控制端一直等

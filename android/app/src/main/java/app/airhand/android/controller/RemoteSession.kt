@@ -155,6 +155,12 @@ class RemoteSession(
     /** 没能打开防窥的原因（英文技术信息，对方给的） */
     val privacyDetail = MutableStateFlow<String?>(null)
 
+    /**
+     * 对方的「采集声音时本机静音」开着没有（对方是 macOS 14.2 以上才有这一项，Hello 之后说一次、有变化再说）。
+     * null：对方没有这一项（不是 Mac、系统太旧、版本旧），界面上不显示这个开关
+     */
+    val muteLocal = MutableStateFlow<Boolean?>(null)
+
     /** 对方开着"允许远程解锁本机屏幕"（见 [HostHello.unlock]）：锁屏时才有解锁入口，见 [unlockState] */
     val unlockable = MutableStateFlow(false)
 
@@ -652,6 +658,10 @@ class RemoteSession(
                 privacyDetail.value = e.optStringOrNull("detail")
                 privacyState.value = s
             }
+            "muteLocal" -> {
+                // 开关跟着对方说的变：别的控制端改过、它自己菜单里改过，都以对方的为准
+                muteLocal.value = e.optBoolean("on")
+            }
         }
     }
 
@@ -659,6 +669,21 @@ class RemoteSession(
     private fun resetPrivacy() {
         privacyState.value = null
         privacyDetail.value = null
+        // "采集时本机静音"：对方在 Hello 之后重新说
+        muteLocal.value = null
+    }
+
+    /**
+     * 对方的「采集声音时本机静音」：开着时对方在给这边采声音的期间自己不出声，声音只到这。
+     * 对方说过它有这一项之后才有用；先按用户点的显示，对方回话说新的值再以它为准
+     */
+    fun setMuteLocal(on: Boolean) {
+        if (muteLocal.value == null) return
+        val h = handle
+        val s = sid
+        if (h == 0L || s < 0 || closed) return
+        muteLocal.value = on
+        Native.ctlCall(h, Commands.muteLocal(s, on).toString())
     }
 
     /** 现在能不能把手机上的文件放进对方的剪贴板（连着） */

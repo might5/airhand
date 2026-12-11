@@ -149,6 +149,9 @@ enum L {
         "privacy_unavailable_mac": "对方 Mac 用不了：要先在那台 Mac 的“系统设置 → 隐私与安全性 → 辅助功能”里允许 Airhand（挡住它的键盘鼠标要用到）",
         "privacy_not_allowed": "对方电脑的设置不允许防窥模式（config.toml 里的 privacy_mode）",
         "privacy_note": "对方电脑前的人可以断开它的网络或者重启它来结束防窥模式",
+        // 采集时本机静音（macOS 14.2 以上的被控端）
+        "mute_local_toggle": "采集时对方静音",
+        "mute_local_desc": "开着时，对方在把声音发给你的期间不出声（扬声器、耳机都静音）。关掉的话它自己也听得见。对方是 macOS 14.2 以上才有这一项",
         "view_only_host": "对方是 iPhone / iPad，只能看不能操作",
         "files_sent": "已放进对方的剪贴板，到对方那里粘贴即可", "files_received": "对方复制了 %d 项",
         "files_save": "保存到“文件”", "files_saved": "已保存到“文件 › 我的 iPhone › Airhand”", "files_failed": "%@ 没有保存成功",

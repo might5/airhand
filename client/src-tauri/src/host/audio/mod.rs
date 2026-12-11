@@ -11,6 +11,9 @@
 pub(crate) mod pulse;
 #[cfg(target_os = "macos")]
 pub(crate) mod sck;
+/// macOS 14.2+：Core Audio 的进程 tap，采集的同时让本机不再外放（见 [`mute_local`]）
+#[cfg(target_os = "macos")]
+pub(crate) mod tap;
 #[cfg(windows)]
 pub(crate) mod wasapi;
 
@@ -49,6 +52,43 @@ const HANGOVER_FRAMES: u32 = 15;
 const IDLE_FLUSH: Duration = Duration::from_millis(60);
 /// 每个会话的发送队列（约 320 ms），满了就丢
 pub const QUEUE: usize = 16;
+
+// ───────────────────────────── 本机静音 ─────────────────────────────
+
+/// 采集声音时本机是否同时静音（默认开着：控制端在听的时候，被控端自己的扬声器不出声）。
+///
+/// 只有 macOS 的 Core Audio 进程 tap 做得到（见 [`tap`]）：tap 之后系统不再把这些声音送到输出设备。
+/// 其它平台、以及退回 ScreenCaptureKit 采集时，本机会照常外放。
+static MUTE_LOCAL: AtomicBool = AtomicBool::new(true);
+
+/// 静音开关变了：让采集线程重新打开采集（tap 的静音行为在建 tap 的时候定下，改不了）
+static REOPEN: AtomicBool = AtomicBool::new(false);
+
+/// 采集声音时本机是否静音
+pub fn mute_local() -> bool {
+    MUTE_LOCAL.load(Ordering::Relaxed)
+}
+
+/// 改"采集时本机静音"（下一次采集生效，正在采集的会重开一次）
+pub fn set_mute_local(mute: bool) {
+    if MUTE_LOCAL.swap(mute, Ordering::Relaxed) == mute {
+        return;
+    }
+    REOPEN.store(true, Ordering::Release);
+}
+
+/// 这个平台做不做得到"采集时本机静音"：只有 macOS 14.2 起的 Core Audio 进程 tap 做得到。
+/// 做不到时不告诉控制端有这一项（见 `HostMsg::MuteLocal`），它的界面上就没有这个开关
+pub fn mute_local_supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        tap::Tap::supported()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
 
 // ───────────────────────────── 编码 ─────────────────────────────
 
@@ -409,6 +449,10 @@ fn capture_loop(shared: Arc<Shared>) {
                 (true, None)
             }
         };
+        if REOPEN.swap(false, Ordering::AcqRel) {
+            info!("the mute-local switch changed, reopening the audio capture");
+            lost = true;
+        }
         if !lost && last_check.elapsed() > Duration::from_secs(1) {
             last_check = Instant::now();
             if c.default_changed() {

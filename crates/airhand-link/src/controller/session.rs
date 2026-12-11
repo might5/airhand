@@ -313,6 +313,9 @@ pub enum SessionEvent {
         state: PrivacyState,
         detail: Option<String>,
     },
+    /// 被控端"采集声音时本机静音"现在是开着没有（见 [`super`] 的"采集时本机静音"）：会话开始时一次，之后有变化再来。
+    /// 被控端做不到（不是 macOS 之类）时不会有
+    MuteLocal { on: bool },
     /// `retry=false` 表示对方主动断开，不应自动重连
     Closed { reason: Problem, retry: bool },
 }
@@ -820,6 +823,9 @@ pub(super) async fn run(
                         PrivacyState::Unavailable
                     };
                     let _ = out.event(SessionEvent::Privacy { state, detail });
+                }
+                HostMsg::MuteLocal { on } => {
+                    let _ = out.event(SessionEvent::MuteLocal { on });
                 }
             }
         }

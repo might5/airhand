@@ -247,6 +247,12 @@ pub enum Command {
         sid: u32,
         on: bool,
     },
+    /// 打开 / 关闭被控端的"采集声音时本机静音"（见 `airhand_proto::session` 的 `ControllerMsg::MuteLocal`）：
+    /// 开着时被控端在给本机采声音期间，它自己的扬声器不出声。被控端不支持时什么也不做
+    MuteLocal {
+        sid: u32,
+        on: bool,
+    },
     /// 把界面复制的文本发给被控端（网页版、Android：剪贴板由界面自己读）。走大块通道，网络慢、
     /// 前面还排着好几次没发完时丢掉这一次
     Clipboard {
@@ -300,6 +306,7 @@ impl Command {
             | Command::Privacy { sid, .. }
             | Command::Viewport { sid, .. }
             | Command::Adaptive { sid, .. }
+            | Command::MuteLocal { sid, .. }
             | Command::Clipboard { sid, .. }
             | Command::ClipboardSync { sid, .. }
             | Command::ClipboardCleared { sid }
@@ -664,6 +671,7 @@ impl ControllerService {
                 once,
             } => (sid, ControllerMsg::Viewport { w, h, scale, once }),
             Command::Adaptive { sid, on } => (sid, ControllerMsg::Adaptive { on }),
+            Command::MuteLocal { sid, on } => (sid, ControllerMsg::MuteLocal { on }),
             Command::Unlock {
                 sid,
                 password,

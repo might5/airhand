@@ -135,6 +135,12 @@ struct SettingsView: View {
                         labeled("privacy_toggle", "privacy_on_desc")
                     }
                     .disabled(app.session?.privacyState.map { !$0.usable } ?? false)
+                    // 对方是 macOS 14.2 以上才有这一项（它自己会说）：没有就不显示这一行
+                    if let muteLocal = app.session?.muteLocal {
+                        Toggle(isOn: Binding(get: { muteLocal }, set: { app.session?.setMuteLocal($0) })) {
+                            labeled("mute_local_toggle", "mute_local_desc")
+                        }
+                    }
                     Button(L.t("show_tips")) { showTips = true }
                 } header: {
                     Text(L.t("settings_screen"))

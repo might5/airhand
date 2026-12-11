@@ -140,6 +140,9 @@ object Commands {
     /** 打开 / 关闭对方的防窥模式（对方说过它的状态之后才有用，见 [RemoteSession.setPrivacy]） */
     fun privacy(sid: Int, on: Boolean): JSONObject = cmd("privacy", sid).put("on", on)
 
+    /** 对方的「采集时本机静音」（对方说过它有这一项之后才有用，见 [RemoteSession.setMuteLocal]） */
+    fun muteLocal(sid: Int, on: Boolean): JSONObject = cmd("muteLocal", sid).put("on", on)
+
     /**
      * 本机屏幕的物理像素尺寸：对方开着自适应分辨率时，第一个连上来的控制端决定它那块虚拟屏的大小
      * （后来连上的不跟着改，见 `airhand_proto::session` 的 `ControllerMsg::Viewport`）

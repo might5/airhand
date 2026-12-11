@@ -168,6 +168,9 @@ pub enum Request {
     },
     /// 打开 / 关掉自适应分辨率（见 `airhand_proto::session` 的 [`ControllerMsg::Adaptive`]）
     Adaptive(bool),
+    /// 打开 / 关掉"采集声音时本机静音"（见 `airhand_proto::session` 的 [`ControllerMsg::MuteLocal`]）。
+    /// 做不到的平台什么也不做，也不发 `HostMsg::MuteLocal`
+    MuteLocal(bool),
 }
 
 /// 一次解锁请求（[`Request::Unlock`]）

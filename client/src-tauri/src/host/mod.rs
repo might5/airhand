@@ -155,6 +155,40 @@ pub(crate) fn set_prevent_sleep(hub: &StatusHub, on: bool) {
     hub.send_modify(|s| s.host.prevent_sleep = Some(on));
 }
 
+/// 托盘菜单图标的菜单要知道"采集声音时本机静音"现在开着没有：被控端服务启动时记在这里，
+/// 会话里改了之后用 [`set_mute_local_from_session`] 写回去（菜单跟着变）
+static STATUS_HUB: Mutex<Option<StatusHub>> = Mutex::new(None);
+
+/// 菜单栏图标的菜单里切换"采集声音时本机静音"（macOS，见 [`audio`]）：写进 config.toml，
+/// 正在采集的会重开一次采集。写不进去就不改（理由同 [`set_lock_on_end`]）。要写文件：不在主线程、异步任务里调用
+pub(crate) fn set_mute_local(hub: &StatusHub, on: bool) {
+    if let Err(e) = config::save_mute_local_audio(on) {
+        warn!("can't change muting this Mac while capturing its sound: {e:#}");
+        let on = audio::mute_local();
+        hub.send_modify(|s| s.host.mute_local = Some(on));
+        return;
+    }
+    audio::set_mute_local(on);
+    info!(on, "muting this Mac while capturing its sound: changed");
+    hub.send_modify(|s| s.host.mute_local = Some(on));
+}
+
+/// 控制端在它的界面上切换"采集声音时本机静音"（`Request::MuteLocal`）：和菜单里切换一样写进 config.toml，
+/// 并把新的值写回托盘的状态（菜单跟着变）。没有状态入口（被控端服务没启动）时只改这一项
+pub(crate) fn set_mute_local_from_session(on: bool) {
+    let hub = STATUS_HUB.lock().ok().and_then(|h| h.clone());
+    match hub {
+        Some(hub) => set_mute_local(&hub, on),
+        None => {
+            if let Err(e) = config::save_mute_local_audio(on) {
+                warn!("can't change muting this Mac while capturing its sound: {e:#}");
+                return;
+            }
+            audio::set_mute_local(on);
+        }
+    }
+}
+
 /// 采集失败是不是因为缺少系统权限（这种情况由会话用 `Notice::MissingPermissions` 单独说明）。
 pub(crate) fn missing_permission(e: &anyhow::Error) -> bool {
     #[cfg(target_os = "macos")]
@@ -206,18 +240,30 @@ impl HostService {
     /// `code`：取回哪个控制码；同一个进程里停下再启动的被控端要用同一个 [`HostCode`]
     pub fn start(hub: StatusHub, code: HostCode) -> Self {
         clock::init();
+        // 会话里切换"采集声音时本机静音"时把状态写回菜单（见 `set_mute_local_from_session`）
+        if let Ok(mut h) = STATUS_HUB.lock() {
+            *h = Some(hub.clone());
+        }
         let lock_on_end = Some(ending::lock_on_end());
         // 不自动睡眠只有 macOS 有（菜单里只在知道现在的设置时显示）
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
         // 远程解锁：Linux 判断不了锁没锁（见 [`unlock`]），菜单里也就没有这一项
         let auto_unlock = unlock::supported().then(unlock::auto_unlock);
+        // 采集时本机静音只有 macOS 做得到（Core Audio 的进程 tap，见 [`audio`]）
+        let mute_local = cfg!(target_os = "macos").then(|| {
+            let on = cfg!(target_os = "macos") && config::settings().mute_local_audio;
+            audio::set_mute_local(on);
+            on
+        });
         hub.send_if_modified(|s| {
             let changed = s.host.lock_on_end != lock_on_end
                 || s.host.prevent_sleep != prevent_sleep
-                || s.host.auto_unlock != auto_unlock;
+                || s.host.auto_unlock != auto_unlock
+                || s.host.mute_local != mute_local;
             s.host.lock_on_end = lock_on_end;
             s.host.prevent_sleep = prevent_sleep;
             s.host.auto_unlock = auto_unlock;
+            s.host.mute_local = mute_local;
             changed
         });
         let gate = DesktopGate::load(hub.clone());

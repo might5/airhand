@@ -903,6 +903,24 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       </label>
                     </>
                   )}
+                  {/* 被控端是 macOS 14.2 以上才有这一项（它自己在 hello 之后会说）：没有就不显示这一行 */}
+                  {s.muteLocal !== null && (
+                    <>
+                      <div className="dd-sep" />
+                      <label className="dd-item toggle">
+                        <span>
+                          {t("muteLocal.toggle")}
+                          <span className="muted small block">{t("muteLocal.hint")}</span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          className="switch"
+                          checked={s.muteLocal === true}
+                          onChange={(e) => s.setMuteLocal(e.target.checked)}
+                        />
+                      </label>
+                    </>
+                  )}
                   <div className="dd-sep" />
                   <QualityPanel s={s} embed onClose={closeMenu} />
                 </Dropdown>

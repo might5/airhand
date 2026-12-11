@@ -262,6 +262,22 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             None::<&str>,
         )?)?;
     }
+    // 采集声音时本机静音（macOS，见 host::audio）：同上，只在被控端在运行、这个平台做得到时才有
+    if st.shows_host()
+        && let Some(on) = st.host.mute_local
+    {
+        settings.append(&CheckMenuItem::with_id(
+            app,
+            "mute_local",
+            tr!(
+                "采集声音时本机静音",
+                "Mute this Mac while capturing its sound"
+            ),
+            true,
+            on,
+            None::<&str>,
+        )?)?;
+    }
     // 允许控制端远程解锁本机屏幕（见 host::unlock）：同上，只在被控端在运行、这个平台做得到时才有
     if st.shows_host()
         && let Some(on) = st.host.auto_unlock
