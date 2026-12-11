@@ -21,7 +21,7 @@ FP="${AIRHAND_SERVER_FP:-}"
 [ -z "$SERVER" ] && echo "提示：没有设置 AIRHAND_SERVER，安装后要在“设置”里填服务器地址" >&2
 
 # Rust 核心（真机）
-scripts/build-rust.sh iphoneos release
+bash scripts/build-rust.sh iphoneos release
 
 if [ -n "${TEAM_ID:-}" ]; then
   METHOD="${EXPORT_METHOD:-development}"
