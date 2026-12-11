@@ -6,6 +6,7 @@
 # 全部再构建一遍），只用本 workflow 补那两个没出包的平台。
 #
 # 用法：Actions → Rebuild Apple → Run workflow，填 tag 与要补的平台。
+# 只改了 CI 脚本（product 代码与 tag 一致）时，把 ref 填 main，就能用新脚本给老 tag 补包。
 # 步骤与 release.yml 中 macos / ios job 保持一致（改动时两处同步）。
 name: Rebuild Apple
 
@@ -27,6 +28,10 @@ on:
         description: "runner 标签（默认 Intel 池 macos-26-intel：arm64 池排队拿不到机器，秒级取消）"
         required: false
         default: "macos-26-intel"
+      ref:
+        description: "构建用的分支或 commit（留空＝用 tag 本身；只在 CI 脚本修好、产品代码与 tag 一致时填 main）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -81,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.inputs.tag }}
+          ref: ${{ github.event.inputs.ref || github.event.inputs.tag }}
 
       - name: Select Xcode
         run: |
@@ -200,7 +205,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.inputs.tag }}
+          ref: ${{ github.event.inputs.ref || github.event.inputs.tag }}
 
       - name: Select Xcode
         run: |
@@ -228,6 +233,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+
+      # 镜像上的 rustup 会说 target 已经装了然后跳过，实际 rust-std 文件不在，cargo 才报
+      # can't find crate for `core`（v0.4.8 / v0.4.9-rc.1 的 iOS 包都是这么挂的）。
+      # 这里直接看 libcore 的 .rlib 在不在，缺了强制重装。
+      - name: Ensure iOS Rust target
+        run: bash .github/scripts/ensure-ios-target.sh aarch64-apple-ios
 
       - name: Install XcodeGen
         run: brew install xcodegen
