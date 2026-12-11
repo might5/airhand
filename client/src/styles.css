@@ -3367,9 +3367,12 @@ input[type="range"]::-webkit-slider-thumb {
   --edge-3: #b8b8c1;
   --sheen: inset 0 0 0 1px transparent;
   --well: #e9eaee;
-  /* 浅底上浮层必须有极淡的一层投影：白卡（#ffffff）贴浅底（#eef0f2）只差一口气，
-     光靠 1px 描边看不出层级。这一层是中性灰、短距离、低透明度，不会在浅底上脏。 */
-  --lift: 0 1px 2px rgba(17, 20, 28, 0.06), 0 8px 20px rgba(17, 20, 28, 0.07);
+  /* 浅底上浮层必须有投影：白卡（#ffffff）贴浅底（#eef0f2）只差一口气，光靠 1px 描边看不出层级。
+   * 分三级：贴边那一层压住卡片轮廓（0.5~1px），中间一层给出"离地高度"，最外一层散开做体积。
+   * 全部是中性灰、同心、向下偏移，不会像早先的大黑投影那样在卡片下方压出一片不均匀的暗云。 */
+  --lift:
+    0 1px 2px rgba(17, 20, 28, 0.07), 0 4px 10px rgba(17, 20, 28, 0.07),
+    0 14px 32px rgba(17, 20, 28, 0.12);
   /* 浅底凹槽：只留一丝，深了像脏印子 */
   --inset-1: inset 0 1px 2px rgba(17, 20, 28, 0.09);
   --pop: #ffffff;
@@ -3448,10 +3451,77 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-theme="light"] .unlock-bar.ok {
   color: var(--good);
 }
-/* 开关：轨道在浅色下是浅灰，滑块保持白；打开时轨道是深墨，滑块也是白 */
+/* 开关（浅色）：原来关闭态轨道是 --glass-3（浅色下就是纯白），只靠一道 1px 的 inset 描边勾形。
+ * 白轨道压在浅底上、描边又落在圆角的抗锯齿像素上，边缘就毛；滑钮也是白的，等于白压白，
+ * 关着的时候几乎看不出这是"关"。这里改成：
+ *   1) 轨道换实色灰（#d6d9de），和 --bg / 白卡都拉开一档明度，关闭态一眼可辨；
+ *   2) 1px 内描边换成真实边框（border-box 内缩），圆角轮廓由光栅直接画，不再有双线毛边；
+ *   3) 滑钮补极细描边 + 下投影，白钮落在灰轨道上边界干净；
+ *   4) 边框占掉 1px，滑钮内距随之从 3px 收到 2px，位移量同步 16px 保持左右等距。 */
+:root[data-theme="light"] .switch {
+  box-sizing: border-box;
+  /* #c7ccd4 是照"必须落在白卡上"定的：开关多数时候就在白弹层/白卡里，
+     比 #d6d9de 那种浅浅一档的灰在白底上要明显得多，又不至于深成"半个打开"。 */
+  background: #c7ccd4;
+  border: 1px solid rgba(17, 20, 28, 0.16);
+  box-shadow: inset 0 1px 1.5px rgba(17, 20, 28, 0.09);
+}
 :root[data-theme="light"] .switch::after {
+  top: 2px;
+  left: 2px;
   background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 0 0 0.5px rgba(17, 20, 28, 0.12),
+    0 1px 2px rgba(17, 20, 28, 0.3);
+}
+/* 打开态：轨道是深墨，滑钮白。边框跟着轨道走深色，避免浅色描边在深轨道外圈形成一道亮边。 */
+:root[data-theme="light"] .switch:checked {
+  background: linear-gradient(180deg, var(--brand-3), var(--brand-2));
+  border-color: rgba(17, 20, 28, 0.6);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.25);
+}
+:root[data-theme="light"] .switch:checked::after {
+  background: #fff;
+  box-shadow:
+    0 0 0 0.5px rgba(17, 20, 28, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+}
+/* 首页（浅色）层次：原本整页是 #eef0f2 纯色，白卡贴纯色底只剩下描边能看出边界。
+ * 上面加一层顶部白光的径向渐变（浅色下白光=提亮，不会像暗色光晕那样压出暗云），
+ * 下面转成极缓的竖向渐变，页面本身先有一个"上亮下暗"的空间感，卡片再靠 --lift 浮在上面。 */
+:root[data-theme="light"] .newtab {
+  background:
+    radial-gradient(92% 44% at 50% -10%, #ffffff 0%, rgba(255, 255, 255, 0) 78%),
+    linear-gradient(180deg, #fafcfd 0%, #eff2f5 36%, #dfe4ea 100%);
+}
+/* 首页卡面：浅色下描边改成一点点柔和黑线（比 --edge #dcdce1 更细更柔），和三级投影一起给出层次 */
+:root[data-theme="light"] .nt-card,
+:root[data-theme="light"] .device-item,
+:root[data-theme="light"] .hero-icon,
+:root[data-theme="light"] .nt-dock {
+  border-color: rgba(17, 20, 28, 0.085);
+}
+/* 设备行是首页里数量最多的一层，悬停时把投影抬一档，形成"鼠标所在那一行浮起来"的反馈 */
+:root[data-theme="light"] .device-item:hover,
+:root[data-theme="light"] .device-item:focus-visible {
+  box-shadow:
+    0 1px 2px rgba(17, 20, 28, 0.07), 0 6px 14px rgba(17, 20, 28, 0.1),
+    0 16px 34px rgba(17, 20, 28, 0.12);
+}
+/* 控制码凹槽在浅色下加深半档，让"输入区"和"卡面"分出前后 */
+:root[data-theme="light"] .code-box,
+:root[data-theme="light"] .pairing-input,
+:root[data-theme="light"] .nt-search {
+  background: #e4e7ec;
+  border-color: rgba(17, 20, 28, 0.1);
+}
+/* 上面这条比 :focus-within 的特异性高，焦点态要显式补回来，否则强调色描边会被吃掉 */
+:root[data-theme="light"] .nt-search:focus-within {
+  border-color: var(--accent);
+}
+/* 版面骨架竖线：--line #e6e6e9 压在渐变底上等于看不见，浅色下换成一点点黑，保留"骨架"的意思 */
+:root[data-theme="light"] .nt-wrap::before {
+  background: rgba(17, 20, 28, 0.08);
 }
 
 /* 专注模式的悬浮球：底色、描边、投影原本是按「常驻在深色画面上」写死的深色，
@@ -3715,10 +3785,22 @@ html.os-mac .popover {
 
 /* ───── Windows / Linux ───── */
 
-/* 标题栏高度按系统的来：Windows 11 是 32px。
-   非 macOS 的窗口按钮由界面自己画（.win-btn，46px 宽），和系统标题栏按钮同尺寸 */
+/* 标题栏高度照系统的浏览器来：Windows 11 的 Edge / Chrome 标签栏整条是 40px
+   （标签胶囊 34px 高、单个标签最宽约 240px）。系统自带的标题栏只有 32px，但浏览器那条标签栏
+   并不按它走 —— 这里以浏览器为准，标签栏才和用户天天用的窗口一个体量。
+   非 macOS 的窗口按钮由界面自己画（.win-btn，46px 宽），高度跟着标签栏走，宽度仍是系统按钮尺寸 */
 html.os-win {
-  --titlebar-h: 32px;
+  --titlebar-h: 40px;
+}
+/* 标签胶囊跟着加高、放宽：40px 的栏里放 34px 的胶囊（上下各 3px），和浏览器的标签一致 */
+html.os-win .tab {
+  height: 34px;
+  flex-basis: 240px;
+}
+/* ＋ 也大一号，否则 34px 的标签旁边显得缩了 */
+html.os-win .tab-add {
+  width: 30px;
+  height: 30px;
 }
 /* Windows：没有 macOS 那种左内边距，Logo 贴左边，右边是自绘的三颗按钮 */
 html.os-win .titlebar {
