@@ -311,7 +311,7 @@ export type ServerStatus = "connected" | "connecting" | "offline";
 export const serverStatus = (st: State): ServerStatus =>
   st.server.state === "connected" ? "connected" : st.serverProblem ? "offline" : "connecting";
 
-/** 标签栏从左到右的顺序 */
+/** 标签切换（Ctrl+Tab / Ctrl+数字）的顺序：多屏总览不在标签栏里，但仍是能用键盘切到的视图 */
 export function tabOrder(st: State = state): View[] {
   return [...(showGrid(st) ? ["grid"] : []), ...st.sessions.map((s) => s.id), ...(st.draft ? ["new"] : [])];
 }

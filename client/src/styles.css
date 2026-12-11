@@ -340,24 +340,6 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
     display: none;
   }
 }
-.tab.pinned {
-  flex: none;
-  width: 50px;
-  min-width: 0;
-  justify-content: center;
-  gap: 4px;
-  padding: 0;
-  container-type: normal;
-}
-.tab-count {
-  font-size: 11px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-3);
-}
-.tab.pinned.active .tab-count {
-  color: var(--text-2);
-}
 .tab-add {
   flex-shrink: 0;
   width: 28px;
@@ -465,6 +447,10 @@ html.os-web .title-actions {
 }
 .title-btn.on svg {
   transform: rotate(45deg);
+}
+/* 多屏总览的 on 只是「正在看总览」，不像设置的齿轮那样要转成叉，图标保持原样 */
+.title-btn.grid.on svg {
+  transform: none;
 }
 
 /* 最小化 / 最大化 / 关闭：和 Windows 11 一样，铺满标签栏的高度 */
@@ -3835,8 +3821,7 @@ html.os-linux .win-btn {
     color: HighlightText;
   }
   /* 当前标签：系统强调色描边，不用背景色（高对比下背景色可能被忽略） */
-  .tab.active,
-  .tab.pinned.active {
+  .tab.active {
     border: 2px solid Highlight;
   }
   /* 图标都带投影，高对比下投影会让边缘发虚 */

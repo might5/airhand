@@ -1,6 +1,6 @@
 // 标签栏：也是无边框窗口的标题栏。
 //
-// [Logo] [多屏总览] [会话标签…] [新建连接] [+]  ……空白（拖动窗口 / 双击最大化）……  [服务器状态] [设置] [— □ ×]
+// [Logo] [会话标签…] [新建连接] [+]  ……空白（拖动窗口 / 双击最大化）……  [多屏总览] [服务器状态] [设置] [— □ ×]
 //
 // macOS 上最左边是系统的红绿灯按钮（没有 Logo），右边没有窗口按钮。能点的按钮都在右边，不和红绿灯挤在一起。
 //
@@ -42,6 +42,7 @@ export function TitleBar() {
       )}
       <TabStrip />
       <div className="title-actions">
+        <GridButton />
         <ServerIndicator />
         <BarToggleButton />
         <SettingsButton />
@@ -76,6 +77,30 @@ function BarToggleButton() {
   );
 }
 
+/**
+ * 多屏总览：只在两台以上有内容，而且正在看的时候不消失。
+ * 它是「视图」不是「标签」，所以放右边当图标按钮，和标签栏里那些会被关掉的东西区分开。
+ */
+function GridButton() {
+  const t = useT();
+  const show = useStore(showGrid);
+  const view = useStore((s) => s.view);
+  if (!show) return null;
+  const active = view === "grid";
+  const title = t("tabs.grid");
+  return (
+    <button
+      className={`title-btn grid ${active ? "on" : ""}`}
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+      onClick={() => store.setView("grid")}
+    >
+      <IconGrid size={17} />
+    </button>
+  );
+}
+
 // ───────────────────────── 标签 ─────────────────────────
 
 /** 拖动多远才算拖动（不然就只是点一下） */
@@ -86,7 +111,6 @@ function TabStrip() {
   const sessions = useStore((s) => s.sessions);
   const view = useStore((s) => s.view);
   const draft = useStore((s) => s.draft);
-  const grid = useStore(showGrid);
   const strip = useRef<HTMLDivElement>(null);
 
   // 标签放不下时可以用滚轮横向滚动；切换后把当前标签滚到看得见的地方
@@ -160,19 +184,6 @@ function TabStrip() {
 
   return (
     <div className="tabstrip" ref={strip} role="tablist">
-      {grid && (
-        <div
-          role="tab"
-          aria-selected={view === "grid"}
-          className={`tab pinned ${view === "grid" ? "active" : ""}`}
-          title={t("tabs.grid")}
-          onPointerDown={(e) => e.button === 0 && store.setView("grid")}
-          onMouseDown={keepFocus}
-        >
-          <IconGrid size={15} />
-          <span className="tab-count">{sessions.length}</span>
-        </div>
-      )}
       {sessions.map((s) => (
         <SessionTab key={s.id} s={s} active={view === s.id} onPress={press} />
       ))}
