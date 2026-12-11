@@ -243,10 +243,9 @@ jobs:
           workspaces: ios/native
 
       # ios/project.yml 用 XcodeGen 生成 Airhand.xcodeproj
+      # 不走 brew：没命中 bottle 时会现编 Swift 包，20 分钟起步还会被超时掐掉
       - name: XcodeGen
-        run: |
-          brew install xcodegen
-          xcodegen --version
+        run: bash .github/scripts/install-xcodegen.sh
 
       - name: 版本号
         id: ver

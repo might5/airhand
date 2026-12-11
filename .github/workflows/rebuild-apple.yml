@@ -240,8 +240,9 @@ jobs:
       - name: Ensure iOS Rust target
         run: bash .github/scripts/ensure-ios-target.sh aarch64-apple-ios
 
+      # 不走 brew：没命中 bottle 时会现编 Swift 包，20 分钟起步还会被超时掐掉
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: bash .github/scripts/install-xcodegen.sh
 
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
