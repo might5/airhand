@@ -354,7 +354,10 @@ fn open_console(app: &AppHandle) {
             //   y：圆心 = y - 3（y = 18 → 圆心 15.5、y = 22.5 → 19.5、y = 27 → 24.5，三次截图同一个斜率），
             //      目标圆心 26 → y 取 29，正落在 52px 标签栏（--titlebar-h）的中线上。
             // 整组占宽 = 左边缘 19 + 3×14 + 2×9 = 79px（样式里的 ::after 遮罩按这个宽度对齐）。
-            .traffic_light_position(tauri::LogicalPosition::new(19.0, 29.0));
+            .traffic_light_position(tauri::LogicalPosition::new(
+                TRAFFIC_LIGHT_INSET.0,
+                TRAFFIC_LIGHT_INSET.1,
+            ));
         #[cfg(not(target_os = "macos"))]
         let builder = builder.decorations(false);
         let built = builder.build();
@@ -395,6 +398,62 @@ fn console_ready(window: tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
+/// 控制台红绿灯整组的位置（macOS）：x = 关闭按钮左边缘，y = 标题栏容器高度 - 按钮高度
+/// （tao 的 y 不是按钮坐标，见建窗处 `traffic_light_position` 的注释）。建窗和重放都用它。
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_INSET: (f64, f64) = (19.0, 29.0);
+
+/// 把红绿灯放回 [`TRAFFIC_LIGHT_INSET`]（macOS）。
+///
+/// 切语言要重建菜单栏（见 [`set_lang`]），AppKit 重建菜单栏时会把标题栏容器的布局复位，
+/// 三个按钮回到系统默认位置（实测关闭按钮左边缘 9pt、圆心 15.5pt），而 tao 只在 webview 的
+/// `drawRect:`、退出系统全屏等少数几个地方重放缓存下来的 `traffic_light_inset`
+/// （tao-0.37.2 src/platform_impl/macos/view.rs），换语言只重绘 React 的文字层，
+/// 走不到那条重放路径，红绿灯就永久停在默认位置上（切回中文时菜单栏又重建一次，位置也不会自己回来）。
+/// 这里照 tao 的 `inset_traffic_lights` 直接重放一遍：拿不到 tao 的私有 view，用项目已有的 objc2 绑定。
+#[cfg(target_os = "macos")]
+fn reapply_traffic_lights(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowButton};
+
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ptr) = w.ns_window() else {
+            return;
+        };
+        // SAFETY: 主线程上，Tauri 给的就是这个窗口的 NSWindow
+        let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        let (x, y) = TRAFFIC_LIGHT_INSET;
+        let (Some(close), Some(miniaturize), Some(zoom)) = (
+            ns.standardWindowButton(NSWindowButton::CloseButton),
+            ns.standardWindowButton(NSWindowButton::MiniaturizeButton),
+            ns.standardWindowButton(NSWindowButton::ZoomButton),
+        ) else {
+            return;
+        };
+        // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层；系统结构变了就什么都不做）
+        // SAFETY: 主线程上读窗口自己的视图树，`superview` 只在视图被释放后才是野指针，
+        // 窗口还在、按钮从窗口里取出来，视图树此刻有效
+        let Some(container) = (unsafe { close.superview().and_then(|b| b.superview()) }) else {
+            return;
+        };
+        let close_rect = close.frame();
+        let title_bar_height = close_rect.size.height + y;
+        let mut title_bar = container.frame();
+        title_bar.size.height = title_bar_height;
+        title_bar.origin.y = ns.frame().size.height - title_bar_height;
+        container.setFrame(title_bar);
+        // 间距按系统当前的样子算（不同系统版本的红绿灯间距不一样，不写死）
+        let space = miniaturize.frame().origin.x - close_rect.origin.x;
+        for (i, button) in [close, miniaturize, zoom].into_iter().enumerate() {
+            let mut rect = button.frame();
+            rect.origin.x = x + i as f64 * space;
+            button.setFrameOrigin(rect.origin);
+        }
+    });
+}
+
 /// 切换界面语言（托盘菜单或控制台），记进配置文件：选过一次之后不再跟随系统语言。
 fn set_lang(app: &AppHandle, lang: Lang) {
     let state = app.state::<AppState>();
@@ -407,8 +466,19 @@ fn set_lang(app: &AppHandle, lang: Lang) {
     state.hub.send_modify(|_| {});
     // 菜单栏的文字也按语言来（macOS）
     #[cfg(target_os = "macos")]
-    if let Err(e) = menu::install(app) {
-        warn!("can't rebuild the menu bar: {e:#}");
+    {
+        if let Err(e) = menu::install(app) {
+            warn!("can't rebuild the menu bar: {e:#}");
+        }
+        // 重建菜单栏会把标题栏容器复位、红绿灯回到系统默认位置：放回去（见 reapply_traffic_lights）。
+        // 复位可能落在本轮 runloop 之后，所以过一会儿再补一次
+        if let Some(w) = app.get_webview_window(CONSOLE) {
+            reapply_traffic_lights(&w);
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                reapply_traffic_lights(&w);
+            });
+        }
     }
 }
 
@@ -1303,8 +1373,20 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == CONSOLE && matches!(event, WindowEvent::Destroyed) {
-                on_console_destroyed(window.app_handle());
+            if window.label() != CONSOLE {
+                return;
+            }
+            match event {
+                WindowEvent::Destroyed => on_console_destroyed(window.app_handle()),
+                // AppKit 有几条路径（重建菜单栏、改标题等）会把红绿灯复位却不走 drawRect:，
+                // 窗口重新获得焦点时顺手放回去，用户下次点回窗口就能自己恢复
+                #[cfg(target_os = "macos")]
+                WindowEvent::Focused(true) => {
+                    if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
+                        reapply_traffic_lights(&w);
+                    }
+                }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())
