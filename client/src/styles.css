@@ -2308,11 +2308,6 @@ kbd {
   .popover {
     max-width: calc(100vw - 16px);
   }
-  /* 浮在画面上的状态条在手机上左右各留 20px 太浪费，收窄到 6px；三个模式一起收 */
-  .session-view.bar-overlay .toolbar,
-  .session-view.float-bar .toolbar {
-    width: calc(100% - 12px);
-  }
 }
 /*
  * 同一套窄屏规则再按「工具栏自己的宽度」判断一遍。
@@ -2348,7 +2343,7 @@ kbd {
 /* 手机竖屏这种极窄的工具栏：展开收纳区时把所有按钮再缩紧一档（32 → 28、间距 2 → 0、
    分隔线也给窄）。十几个图标本来就差这二十几像素，缩一档一排就排进去了；
    排不进去就得横向滑动，那正是"看着按钮在那儿、点下去没反应"的来源 */
-@container toolbar (max-width: 430px) {
+@container toolbar (max-width: 460px) {
   .tb-right.tools-open {
     gap: 0;
   }
@@ -2364,7 +2359,7 @@ kbd {
 }
 /* 再窄一档（iPhone SE 竖屏、iPad 分屏、很窄的桌面窗口）：26px 就是最后的地板了，
    低于这个宽度手指按着就不舒服，宁可提示用户拉宽窗口，也不能让按钮跑到屏幕外面点不着 */
-@container toolbar (max-width: 350px) {
+@container toolbar (max-width: 360px) {
   .tb-right.tools-open .tb-btn {
     width: 26px;
   }
@@ -3899,5 +3894,18 @@ html.os-linux .win-btn {
   .toolbar {
     background: Canvas;
     border-bottom: 1px solid CanvasText;
+  }
+}
+
+/* 手机竖屏：浮在画面上的状态条左右各留 6px（原来是 20px，太浪费）。
+ * 这条必须放在所有 .session-view.bar-overlay / .float-bar .toolbar 的宽度规则之后 ——
+ * 那些规则写的是 min(1100px, 100% - 120px)，特异性相同、位置在后，
+ * 会把这里的 calc(100% - 12px) 整个盖掉：手机上条只剩 270px，
+ * 展开收纳区时十几个按钮排不下，右端几个直接跑到条外、点不着。 */
+@media (max-width: 700px) {
+  .session-view.bar-overlay .toolbar,
+  .session-view.bar-overlay:not(.immersive) .toolbar,
+  .session-view.float-bar .toolbar {
+    width: calc(100% - 12px);
   }
 }
