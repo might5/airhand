@@ -802,14 +802,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 3. **过场期间拦触摸、结束立刻放行**：拦是 `turnHost.view.isUserInteractionEnabled`，放行就在收场的同一帧。
     /// 对方迟迟不动时 1.6 秒换「还在适配」文案、8 秒兜底收场，不会挂着一个不动的计时器。
     private func playTurn(_ landscape: Bool) {
-        // 球上的数字先按「转过去之后该是多大」显示（宽高互换），等被控端真报来新尺寸再换成真值
-        let expected: CGSize?
-        if let s = session.videoSize, (s.width > s.height) != landscape {
-            expected = CGSize(width: s.height, height: s.width)
-        } else {
-            expected = session.videoSize
-        }
-        beginTransition(landscape: landscape, size: expected, rebuild: false)
+        // 球上不写数字：转过去之后到底多大，只能拿旧尺寸「宽高互换」去猜（竖屏 1432 × 2644 互换出的
+        // 2644 那种），猜出来的值几乎不会是对方最终建屏的尺寸，写上去就是误导。
+        // 干脆不预设，等被控端把新尺寸报上来，`sessionChanged` 再把真值填进卡片
+        beginTransition(landscape: landscape, size: nil, rebuild: false)
     }
 
     /// 菜单里的「重建画面」：发的就是那条 `restartCapture`，被控端重启采集的这段时间画面本来就是断的。

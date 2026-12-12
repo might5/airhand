@@ -598,12 +598,21 @@ impl VirtualDisplay {
             );
         }
         let (pw, ph) = shape.pixels();
-        *CURRENT.lock().unwrap() = Some((self.id, pw, ph));
+        // 换尺寸就是换了一次模式（见 [`mode_generation`]）：热切既不换 displayID、也不重建这块屏，
+        // 在这之前打开的 ScreenCaptureKit 流如果没人记账，就一直停在旧的缩放比例上——转屏之后画面糊着，
+        // 而且只有重开流才会按新像素重算采集尺寸（见 `capture::sck` 的 `Capturer::next`）。
+        // 这里不记账，那条判定永远不会触发
+        MODE_GEN.fetch_add(1, Ordering::Relaxed);
+        let moved = set_pixels(self.id, (pw, ph));
         self.shape = shape;
         self.size = (shape.width, shape.height);
         self.hidpi = shape.hidpi;
         // 尺寸过去了刷新率不一定还是原来那一档（见 `ah_vd_set_size` 的说明），按实际的记
         self.hz = got;
+        // 像素大小真变了才叫醒等尺寸的人（会话里的显示器列表、控制端的排布）
+        if moved {
+            bump();
+        }
         Ok(())
     }
 
@@ -1194,10 +1203,16 @@ fn run() {
             };
             let (w, h) = shape.pixels();
             match resized {
-                Ok(()) => info!(
-                    id,
-                    w, h, "the desktop size changed: resized the virtual display in place"
-                ),
+                Ok(()) => {
+                    // 换过尺寸之后，「屏自己在了、模式就是要的那一档」这个结论得重新验一遍：
+                    // 这一段连接稳定时 watch 早就 next = None 停了查询（见 `ModeWatch::checked`），
+                    // 不重置的话热切之后的模式再没人看，采集也不会因为模式变了而重开
+                    mode_watch = Some(ModeWatch::new(id, Instant::now()));
+                    info!(
+                        id,
+                        w, h, "the desktop size changed: resized the virtual display in place"
+                    )
+                }
                 Err(e) => {
                     // 系统不接受这组 modes（尺寸太怪 / 已经有一档在切），退回原来的做法
                     info!(

@@ -342,7 +342,8 @@ final class TurnState: ObservableObject {
     @Published var visible = false
     /// 转到哪个方向：球中心那颗图标按它换（横屏 / 竖屏）
     @Published var landscape = false
-    /// 切换后画面的尺寸（像素）：过场中间直接显示，等它真的换好、稳住了过场才收
+    /// 画面当前的真实尺寸（像素）：只写被控端报上来的值，不拿「宽高互换」之类猜出来的数凑数
+    /// （猜出来的数字会让人以为画面真是那个大小）。没有值就整行不显示
     @Published var size: CGSize?
     /// 等得太久（对方迟迟没把新画面送过来）：文案换个说法，别让人以为卡死
     @Published var lingering = false
@@ -425,7 +426,8 @@ struct TurnOrb: View {
             // 尺寸那行和进度那行装进一个固定高度的槽：有没有尺寸、文案换没换，卡片都不跟着改大小
             // （以前"正在连接"是长条、"稍等"是方块，看着像换了个东西）
             VStack(spacing: 4) {
-                // 切换后的画面尺寸：让人看着数字从 800 × 1542 变成 1108 × 600，知道「正在换」而不是「卡住了」
+                // 画面尺寸：只显示被控端报来的真值。切换刚开始还没有新尺寸，这一行就是空的
+                // （不预先写一个宽高互换猜出来的数，那个数对不上最终建屏尺寸，纯属误导）
                 if let sizeText {
                     Text(sizeText)
                         .font(.system(size: 16, weight: .semibold, design: .rounded))
