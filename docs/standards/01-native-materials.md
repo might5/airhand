@@ -115,7 +115,7 @@ AIGC:
 |---|---|---|
 | **D-01** | M3 用**色调表面**（surface container lowest/low/default/high/highest）表达层级，不用模糊 | tone-based surfaces 取代旧的 opacity 叠层 |
 | **D-02** | 层级变化走 `tonalElevation` / `shadowElevation`，不引入 blur | M3 elevation 规范 |
-| **D-03** | 不引入玻璃/毛玻璃材质：M3 没有该材质，任何 `RenderEffect` 模糊都属于自造 | 本项目结论，理由：无官方条款支撑，且与 tonal 体系冲突 |
+| **D-03** | 不引入玻璃/毛玻璃材质：M3 没有该材质，任何 `RenderEffect` 模糊都属于自造。**例外**：换屏/转屏过场的过渡态整屏模糊属交互反馈而非材质，允许（见 `AGENTS.md` 2.2-8，须动画结束即复原、API 31 以下压暗兜底、不得用于静止功能层） | 本项目结论，理由：无官方条款支撑，且与 tonal 体系冲突 |
 | **D-04** | 强调色只用于语义角色（primary/container/on-*），不拿来做"透镜光" | color roles |
 | **D-05** | 弹层用 `surfaceContainerHigh/Highest` + scrim，不用半透明模糊 | M3 弹层层级 |
 | **D-06** | 触控目标 ≥ 48×48dp；edge-to-edge 必须消费系统栏 inset | Material 触控与 edge-to-edge 基线 |

@@ -46,6 +46,7 @@ AIGC:
    - 本地构建出包 → `~/Developer/airhand-certs/sign-airhand.sh`
    - 本地覆盖安装 → `~/.config/airhand/update_local.sh` / `install_from_dmg.sh`
    - CI 出包 → `.github/workflows/release.yml` 中通过 `APPLE_SIGNING_IDENTITY` 导入同一份 p12 后签名
+   - iOS 未签名通道 → `ios/scripts/build-ipa.sh`（见 1.2-7，仅限该用途）
    - 禁止在以上路径之外临时手写签名命令。
 5. **先签后替**：替换 `/Applications/Airhand.app` 前，必须在暂存目录签好、验证通过后再替换，避免留下半签名状态。
 6. **替换即复用**：任何覆盖安装、`--force` 重签都应保留原 bundle identifier `app.airhand.client` 与原证书根，不得"顺手修 identity"。
@@ -85,7 +86,7 @@ log show --last 2m --predicate 'process == "tccd"' | grep -i "airhand"
 | iOS / iPadOS | SwiftUI `glassEffect(.regular, in:)` / `UIGlassEffect` + `UIVisualEffectView`；内容层用系统 `Material` 或 `UIBlurEffect` 系统样式 | 自绘渐变、自绘模糊层 |
 | macOS | `NSGlassEffectView`（macOS 26+，取不到退回 `NSVisualEffectView`），语义化 `.material`（`.hudWindow` / `.sidebar` / `.popover`）+ `.blendingMode` | CSS `backdrop-filter` 冒充、自绘透镜边缘 |
 | Windows | `Window.SystemBackdrop` / `SystemBackdropElement`（Mica / Mica Alt / Acrylic）；Win32 用 `DwmSetWindowAttribute` + `DWMWA_SYSTEMBACKDROP_TYPE` | 自绘模糊贴图、把材质应用到单个 UI 元素 |
-| Android | Material 3 **色调表面**（`surfaceContainerLowest…Highest`）+ `tonalElevation` / `shadowElevation`；弹层用高一级 surface + scrim | 玻璃/毛玻璃材质（M3 无此材质）、大范围 `RenderEffect` 模糊 |
+| Android | Material 3 **色调表面**（`surfaceContainerLowest…Highest`）+ `tonalElevation` / `shadowElevation`；弹层用高一级 surface + scrim | 玻璃/毛玻璃材质（M3 无此材质）、大范围 `RenderEffect` 模糊（**例外：过场过渡态整屏模糊，见 2.2-8**） |
 
 ### 2.2 硬性条款
 
@@ -96,6 +97,12 @@ log show --last 2m --predicate 'process == "tccd"' | grep -i "airhand"
 5. **降级必须纯色**：`prefers-reduced-transparency` / `prefers-contrast` / 省电模式 / 高对比主题下回退到不透明纯色，不得变糊或丢对比。唯一允许的 `backdrop-filter` 用法是降级时置 `none`。
 6. **前景文字用系统 vibrant / 语义色**，不自选"看起来能看见"的颜色；强调色不压在 Acrylic 上。
 7. **术语纪律**：非系统材质不得在代码、注释或 UI 文案里称 "glass / 玻璃 / 液态玻璃"。
+8. **过场过渡态模糊例外（显式豁免，仅 Android）**：换屏 / 转屏过场期间对整块画面做的实时模糊（`Modifier.blur`），性质是**交互反馈**而非材质，不受 2.1「大范围 `RenderEffect` 模糊」禁令约束。豁免须同时满足：
+   - 只在过渡动画期间存在，动画结束即复原，静止态画面不得保留任何模糊；
+   - API 31 以下（`canBlurLive()` 为假、`blur` 为空操作）必须有压暗或遮罩兜底，不允许出现"无反馈的硬切"；
+   - 不得借过场之名给工具栏、弹层、侧栏等静止功能层加模糊——那仍属违规。
+
+   该例外只覆盖过场动画，不改变"Android 不自造玻璃材质"的结论。
 
 > 完整条款、出处与检查命令见 `docs/standards/01-native-materials.md`。改动材质相关代码前必须先读它。
 
