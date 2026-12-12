@@ -59,6 +59,9 @@ Airhand 是 **Tauri + React + 手写 CSS**，`client/src` 一份代码同时出 
 | `material-3.md` | Material Design 3 | 触达 ≥ 48dp、顶部应用栏、返回键、涟漪与状态层、动态取色、字体层级 | Android 壳、`MobileView` 类组件 |
 | `windows-ui.md` | Windows 应用设计 | 标题栏与系统按钮、Fluent 阴影/圆角、Mica（可选）、强制高对比 `forced-colors`、Alt 菜单键、上下文菜单位置 | `src-tauri`、Windows 分支样式 |
 | `web.md` | W3C + 浏览器约定 | 键盘导航、ARIA 角色、对比度、缩放不破版（200%） | `web/` 端 |
+| `01-native-materials.md` ✅ 已落地 | Apple HIG Materials / Fluent 2 / M3 Elevation | **材质与原生性**：禁用假玻璃、三平台唯一合法材质 API、内容层与功能层分层、无障碍与省电降级、webview 不绘材质 | `client/src-tauri/src/glass.rs`、`ios/Airhand/UI/Theme.swift`、`styles.css`、Windows 分支 |
+
+> `01-native-materials.md` 与上表 `apple-hig.md` / `windows-ui.md` / `material-3.md` 的关系：后者是分平台的全量条款（尚未建），前者先收口三家共同的**材质**部分并给出强制规则；后续建分平台文件时，材质章节不再重复写，直接引用 01。
 
 ---
 
@@ -67,6 +70,7 @@ Airhand 是 **Tauri + React + 手写 CSS**，`client/src` 一份代码同时出 
 | 阶段 | 内容 | 风险 | 验证方式 |
 |---|---|---|---|
 | **0** ✅ | 检查器 `scripts/check-design.mjs` + 本索引 | 无（只读扫描） | 已跑通 |
+| **0.5** ✅ | 材质合规检查 `scripts/check-native-materials.mjs` + CI 门禁 `.github/workflows/design-guard.yml` + 本地 pre-commit 钩子 | 无（只读扫描） | `--strict` 退出码 0；植入假玻璃探针可被拦截 |
 | **1** | L0 通用层：修 10 组对比度、字号档位收敛到 8 档、补 4 个媒体查询、32 个图标按钮加 `aria-label` | 低，纯样式与属性 | 检查器全绿 + 本机目视 |
 | **2** | macOS 约定层：菜单结构、Cmd 快捷键完整性、Reduce Transparency | 中，动菜单与快捷键 | 本机真机操作 |
 | **3** | Windows 约定层：标题栏、`forced-colors`、Alt 菜单键 | 中 | 需 Windows 机器验证 |
