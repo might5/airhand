@@ -14,9 +14,9 @@
   /* 信息栏（工具栏）的底色：深色下是压在画面上的那层墨，浅色下换成浅玻璃（见文件末尾的 light 覆盖） */
   --bar-bg: rgba(13, 13, 14, 0.62);
   /* 面：三档不透明实色，只靠明暗分层（不做任何玻璃：不模糊、不半透、不高光） */
-  --glass-1: #232323;
-  --glass-2: #282828;
-  --glass-3: #2f2f2f;
+  --surface-1: #232323;
+  --surface-2: #282828;
+  --surface-3: #2f2f2f;
   /* 描边：细、克制 */
   --edge: #303030;
   --edge-2: #3a3a3a;
@@ -244,11 +244,11 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
     border-color 0.12s;
 }
 .tab:not(.active):hover {
-  background: var(--glass-2);
+  background: var(--surface-2);
   color: var(--text);
 }
 .tab.active {
-  background: var(--glass-3);
+  background: var(--surface-3);
   border-color: var(--edge-2);
   color: var(--text);
   box-shadow:
@@ -263,7 +263,7 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
   transition: none;
 }
 .tab.dragging:not(.active) {
-  background: var(--glass-3);
+  background: var(--surface-3);
 }
 .tab-icon {
   width: 18px;
@@ -354,7 +354,7 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
     color 0.12s;
 }
 .tab-add:hover {
-  background: var(--glass-3);
+  background: var(--surface-3);
   color: var(--text);
 }
 
@@ -380,7 +380,7 @@ html.os-web .title-actions {
   padding: 0 11px 0 10px;
   border-radius: 14px;
   border: 1px solid var(--edge);
-  background: var(--glass-1);
+  background: var(--surface-1);
   font-size: 12px;
   color: var(--text-2);
   white-space: nowrap;
@@ -391,7 +391,7 @@ html.os-web .title-actions {
 }
 .server-ind:hover,
 .server-ind.on {
-  background: var(--glass-3);
+  background: var(--surface-3);
   border-color: var(--edge-2);
   color: var(--text);
 }
@@ -442,7 +442,7 @@ html.os-web .title-actions {
 }
 .title-btn:hover,
 .title-btn.on {
-  background: var(--glass-3);
+  background: var(--surface-3);
   color: var(--text);
 }
 .title-btn.on svg {
@@ -474,7 +474,7 @@ html.os-web .title-actions {
   color: var(--text);
 }
 .win-btn:active {
-  background: var(--glass-2);
+  background: var(--surface-2);
 }
 .win-btn.close:hover {
   background: #c42b1c;
@@ -511,7 +511,7 @@ html.os-web .title-actions {
   margin: 0 2px 6px;
   padding: 2px 4px;
   border-radius: 12px;
-  background: var(--glass-1);
+  background: var(--surface-1);
   border: 1px solid var(--line);
 }
 .am-row {
@@ -568,7 +568,7 @@ html.os-web .title-actions {
   padding: 0 9px;
   border-radius: 12px;
   border: 1px solid var(--edge);
-  background: var(--glass-2);
+  background: var(--surface-2);
   font-size: 11.5px;
   color: var(--text-2);
   transition:
@@ -576,7 +576,7 @@ html.os-web .title-actions {
     color 0.12s;
 }
 .chip-btn:hover {
-  background: var(--glass-3);
+  background: var(--surface-3);
   color: var(--text);
 }
 .chip-btn.done {
@@ -609,7 +609,7 @@ html.os-web .title-actions {
   display: grid;
   place-items: center;
   border-radius: 10px;
-  background: var(--glass-2);
+  background: var(--surface-2);
   border: 1px solid var(--edge);
   color: var(--text-2);
 }
@@ -655,7 +655,7 @@ kbd {
   border-radius: 5px;
   border: 1px solid var(--line-2);
   border-bottom-width: 2px;
-  background: var(--glass-2);
+  background: var(--surface-2);
   font-family: inherit;
   font-size: 11px;
   text-align: center;
@@ -766,7 +766,7 @@ kbd {
   place-items: center;
   border-radius: 12px;
   border: 1px solid var(--edge);
-  background: var(--glass-2);
+  background: var(--surface-2);
   color: var(--text-2);
 }
 .sp-icon.connected {
@@ -891,7 +891,7 @@ kbd {
   padding: 7px 9px;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: var(--glass-1);
+  background: var(--surface-1);
   font-size: 11.5px;
   color: var(--text-2);
 }
@@ -1007,13 +1007,13 @@ kbd {
   padding: 8px 15px;
   border-radius: 10px;
   border: 1px solid var(--edge-2);
-  background: var(--glass-1);
+  background: var(--surface-1);
   color: var(--text-2);
   transition: all 0.15s;
 }
 .ghost-btn:hover {
   color: var(--text);
-  background: var(--glass-3);
+  background: var(--surface-3);
   border-color: var(--edge-3);
 }
 .primary-btn {
@@ -1045,7 +1045,7 @@ kbd {
 .primary-btn:disabled {
   opacity: 1;
   color: var(--text-3);
-  background: var(--glass-2);
+  background: var(--surface-2);
   box-shadow:
     inset 0 0 0 1px var(--edge),
     var(--sheen);
@@ -1135,7 +1135,7 @@ kbd {
 .error-box.soft {
   justify-content: flex-start;
   align-items: flex-start;
-  background: var(--glass-1);
+  background: var(--surface-1);
   border-color: var(--edge);
   color: var(--text-2);
 }
@@ -1168,7 +1168,7 @@ kbd {
 }
 .segmented button.active {
   color: var(--text);
-  background: var(--glass-3);
+  background: var(--surface-3);
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
 }
 .segmented button:disabled:not(.active) {
@@ -1177,7 +1177,7 @@ kbd {
 .segmented button:disabled.active {
   opacity: 1;
   cursor: default;
-  background: var(--glass-2);
+  background: var(--surface-2);
   box-shadow: none;
 }
 .switch {
@@ -1186,7 +1186,7 @@ kbd {
   width: 38px;
   height: 22px;
   border-radius: 22px;
-  background: var(--glass-3);
+  background: var(--surface-3);
   box-shadow: inset 0 0 0 1px var(--edge);
   position: relative;
   cursor: pointer;
@@ -1289,7 +1289,7 @@ kbd {
 }
 .dd-item.active {
   color: var(--text);
-  background: var(--glass-3);
+  background: var(--surface-3);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .dd-item.toggle {
@@ -1685,7 +1685,7 @@ kbd {
   color: var(--text-2);
   white-space: nowrap;
   pointer-events: none;
-  background: var(--glass-2);
+  background: var(--surface-2);
   border: 0.8px solid var(--edge-2);
   box-shadow: var(--lift);
 }
@@ -1736,7 +1736,7 @@ kbd {
   font-weight: 600;
   padding: 0 6px;
   border-radius: 8px;
-  background: var(--glass-3);
+  background: var(--surface-3);
   color: var(--text-3);
 }
 .nt-search {
@@ -1774,7 +1774,7 @@ kbd {
   gap: 12px;
   padding: 8px 12px;
   border-radius: 11px;
-  background: var(--glass-3);
+  background: var(--surface-3);
   border: 1px solid var(--edge-2);
   font-size: 12.5px;
   color: var(--text-2);
@@ -1805,7 +1805,7 @@ kbd {
 }
 .device-item:hover,
 .device-item:focus-visible {
-  background: var(--glass-3);
+  background: var(--surface-3);
   border-color: var(--edge-2);
 }
 .device-item:not(.disabled):not(.editing):active {
@@ -1824,7 +1824,7 @@ kbd {
 .device-item.editing {
   cursor: default;
   border-color: var(--accent);
-  background: var(--glass-3);
+  background: var(--surface-3);
 }
 .device-item .avatar {
   width: 36px;
@@ -2129,7 +2129,7 @@ kbd {
   border-radius: 11px;
   font-size: 11.5px;
   color: var(--text-2);
-  background: var(--glass-2);
+  background: var(--surface-2);
   white-space: nowrap;
 }
 .addr .tag {
@@ -2272,7 +2272,7 @@ kbd {
 .tb-btn:hover,
 .tb-btn.on {
   color: var(--text);
-  background: var(--glass-3);
+  background: var(--surface-3);
 }
 .tb-btn.danger:hover {
   color: #fff;
@@ -2614,8 +2614,11 @@ kbd {
   position: absolute;
   inset: 0;
   opacity: 0;
-  /* 平铺的一层纯色遮罩：以前这里是径向渐变（中心亮、四周暗），过场时中央会出现一团发光的雾 */
-  background: rgba(10, 10, 13, 0.86);
+  /* 平铺的一层纯色遮罩：以前这里是径向渐变（中心亮、四周暗），过场时中央会出现一团发光的雾。
+     不要再往上加不透明度：0.86 会把下面 `.stage.turning .canvas-host` 那层 blur(26px) 彻底盖死、
+     只剩一片黑，收场时"模糊→清晰"就看不见了（7b9c06d 给首页去雾时顺手拍平成纯黑踩过这个坑）。
+     0.62 仍留得住模糊的轮廓，细节被点不亮；屏幕上不会看到旧画面的任何一个像素。 */
+  background: rgba(10, 10, 13, 0.62);
   transition: opacity var(--turn-out) var(--turn-out-curve);
 }
 .turn-layer.on .turn-veil {
@@ -2868,7 +2871,7 @@ kbd {
   border-radius: 10px;
   font-size: 14px;
   color: var(--text);
-  background: var(--field, var(--glass-2));
+  background: var(--field, var(--surface-2));
   border: 1px solid var(--edge-2);
 }
 .unlock-input:focus {
@@ -3218,7 +3221,7 @@ kbd {
   padding: 5px 12px;
   border-radius: 9px;
   border: 1px solid var(--edge-2);
-  background: var(--glass-2);
+  background: var(--surface-2);
   color: var(--text);
   font-size: 12px;
   cursor: pointer;
@@ -3382,12 +3385,12 @@ input[type="range"]::-webkit-slider-thumb {
   border-style: dashed;
   border-width: 1.5px;
   border-color: var(--edge-2);
-  background: var(--glass-1);
+  background: var(--surface-1);
   box-shadow: none;
 }
 .tile.add:hover {
   color: var(--text);
-  background: var(--glass-2);
+  background: var(--surface-2);
   box-shadow: none;
 }
 
@@ -3400,9 +3403,9 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-theme="light"] {
   --bg: #eef0f2;
   --bar-bg: #ffffff;
-  --glass-1: #f1f2f4;
-  --glass-2: #ffffff;
-  --glass-3: #ffffff;
+  --surface-1: #f1f2f4;
+  --surface-2: #ffffff;
+  --surface-3: #ffffff;
   --edge: #dcdce1;
   --edge-2: #cbcbd2;
   --edge-3: #b8b8c1;
@@ -3452,9 +3455,9 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-theme="light"] .stage,
 :root[data-theme="light"] .popout,
 :root[data-theme="light"] .tile-screen {
-  --glass-1: #232323;
-  --glass-2: #282828;
-  --glass-3: #2f2f2f;
+  --surface-1: #232323;
+  --surface-2: #282828;
+  --surface-3: #2f2f2f;
   --edge: #303030;
   --edge-2: #3a3a3a;
   --edge-3: #4a4a4a;
@@ -3492,7 +3495,7 @@ input[type="range"]::-webkit-slider-thumb {
 :root[data-theme="light"] .unlock-bar.ok {
   color: var(--good);
 }
-/* 开关（浅色）：原来关闭态轨道是 --glass-3（浅色下就是纯白），只靠一道 1px 的 inset 描边勾形。
+/* 开关（浅色）：原来关闭态轨道是 --surface-3（浅色下就是纯白），只靠一道 1px 的 inset 描边勾形。
  * 白轨道压在浅底上、描边又落在圆角的抗锯齿像素上，边缘就毛；滑钮也是白的，等于白压白，
  * 关着的时候几乎看不出这是"关"。这里改成：
  *   1) 轨道换实色灰（#d6d9de），和 --bg / 白卡都拉开一档明度，关闭态一眼可辨；
@@ -3784,7 +3787,7 @@ html.os-mac[data-theme="light"] .orb {
 
 /* 当前标签：标签栏里选中的那一颗，用实色面比未选中的高一档（不描玻璃边） */
 html.os-mac .tab.active {
-  background: var(--glass-3);
+  background: var(--surface-3);
   border-color: var(--edge-2);
   box-shadow: var(--sheen);
 }

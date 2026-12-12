@@ -5,7 +5,10 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #include <math.h>
+#include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
+#include <time.h>
 #include <unistd.h>
 
 @interface CGVirtualDisplayDescriptor : NSObject
@@ -105,6 +108,20 @@ static double select_mode(CGDirectDisplayID display, uint32_t width, uint32_t he
 // 全部可注册档位（与 mac.rs 的 HZ_RATES 对齐）。系统设置 → 显示器 里这块屏能选到哪几档，就看这里注册了几档。
 static const double kAllHz[] = {50.0, 60.0, 75.0, 90.0, 120.0};
 
+// 帧缓冲上限（像素），**建屏时一次给足**，往后热切到多大都不必重建（见 ah_vd_set_size）。
+//
+// 以前这里给的是 `width * scale`（就建屏那一档的大小），后果是：**比建屏大的目标一律被钳回原尺寸**。
+// 「建 1920x1080 就只能热切到 1920x1080 以下、建 2560x1440 才能往上切到 3072x1728」那条实测结论，
+// 根因就在这里——不是 16:9 有什么特殊，是 maxPixels 把上限钉死在建屏尺寸上了。探针每一轮都用
+// 8192x4320 建屏，所以 27/27 任意尺寸都能热切，两者是同一件事的两面。
+//
+// 给大**不占内存**：WindowServer 按**当前**尺寸分配帧缓冲，实测建 3200x1800 只多 26 MB，热切回
+// 1280x720 立刻掉回去，十次大小交替也不涨。所以这里没有省的必要。
+//
+// 高度取 4320：HiDPI 的像素是点数的两倍，4320 像素对应 2160 点，4K 竖屏也够。
+static const uint32_t kMaxPixelsWide = 8192;
+static const uint32_t kMaxPixelsHigh = 4320;
+
 // 注册 `count` 个同尺寸模式，把 `hz` 排在第一个（`applySettings` 自己会挑一档，通常是最快的，所以建屏之后
 // 还要用 select_mode 拉回 `hz`）。
 // 合成节拍跟的是**当前选中的那一档**，不是 modes 的第一个元素（实测建屏首档 60、系统自选 120 时画面就跑
@@ -169,8 +186,8 @@ void *ah_vd_create(uint32_t width, uint32_t height, int hidpi, double hz,
             CGVirtualDisplayDescriptor *descriptor = [[descriptorClass() alloc] init];
             descriptor.queue = queue;
             if ([descriptor respondsToSelector:@selector(setName:)]) descriptor.name = @(name);
-            descriptor.maxPixelsWide = width * scale;
-            descriptor.maxPixelsHigh = height * scale;
+            descriptor.maxPixelsWide = kMaxPixelsWide;
+            descriptor.maxPixelsHigh = kMaxPixelsHigh;
             // The physical size decides how large things look (the default "looks like" size)
             descriptor.sizeInMillimeters = CGSizeMake(mm_w, mm_h);
             // Fixed identity: macOS remembers the arrangement and the windows' places per display
@@ -204,6 +221,60 @@ void *ah_vd_create(uint32_t width, uint32_t height, int hidpi, double hz,
 // 选中其中一档。热重 apply 会让合成节拍死在某个值上（实测 120 档建屏后再 apply 首档 75，画面反而跑 120，
 // 之后系统设置里再挑任何档都不动），而事务换档实测精确跟随：60 → 60.0 fps、75 → 75.0 fps、90 → 91.4 fps。
 // 顺带：用户在 系统设置 → 显示器 里自己挑档走的也是同一条事务，所以那条路也照样生效，Airhand 不去覆盖它。
+// ---------------------------------------------------------------------------------------------
+// 热切节流：这里是所有换档/换尺寸路径的**最后一道闸**。
+//
+// 显示器配置事务（CGBeginDisplayConfiguration → … → CGCompleteDisplayConfiguration）是**同步**的，
+// 但 WindowServer 那边要被重新提交、影响到的还有合成器、捕捉链、每个窗口的图层树。一次没走完又来
+// 一次，请求就排在 WindowServer 的队列里；零等待连发几十次会把这条队列堵死，整个图形栈毫无响应
+// （实测：不看间隔连切 30 次，整机卡死，只能硬重启）。
+//
+// 上层（`mod.rs` 的 `SIZE_SETTLE` = 800 ms）本来就跟不上这么快的节奏，但那是**业务层**的节流，
+// 探针、测试程序、将来的新调用方都可能直接打到这里。所以底层自己再兜一道，代价可以忽略：
+//
+//   * 同时只允许一次在飞（`s_switching`）：上一次还没走完，后来的要先等它；
+//   * 两次之间至少隔 `SWITCH_GAP_US`：把总速率限死在 2 次/秒，不管上游多急；
+//   * 等也**有界**（`SWITCH_WAIT_US`）：等不到就这一次不切，绝不无限排队——排队正是要避免的东西。
+//
+// 为什么是「有界等待」而不是「直接丢弃」：上层（`mac.rs` 的 `follow_hz`）拿到 -1 会认为这一档
+// 已经切上去了、记下 `self.hz = hz` 从此不再重试（那里刻意避免每轮刷屏），所以直接丢弃会让屏
+// 永久停在旧尺寸，比连发卡死更难查。间隔只有 500 ms，等的上限给到 800 ms，正常情况下必然等到。
+//
+// 被挡下来只是这一次不生效（返回 -1 + 原因，屏保持原尺寸），不会留下中间状态。
+static atomic_bool s_switching = false;
+static _Atomic uint64_t s_last_switch_us = 0;
+static const uint64_t SWITCH_GAP_US = 500 * 1000;   // 两次热切的最小间隔：500 ms
+static const uint64_t SWITCH_WAIT_US = 800 * 1000;  // 抢闸门最多等这么久
+
+static uint64_t now_us(void) {
+    return (uint64_t)(clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000);
+}
+
+// 拿到"可以切了"的许可：0 = 继续，-1 = 等超时了、这次别切（原因写进 error）
+static int switch_gate_open(char *error, size_t size) {
+    uint64_t deadline = now_us() + SWITCH_WAIT_US;
+    for (;;) {
+        bool expected = false;
+        if (atomic_compare_exchange_strong(&s_switching, &expected, true)) {
+            uint64_t last = atomic_load(&s_last_switch_us);
+            if (!last || now_us() - last >= SWITCH_GAP_US) return 0;
+            // 间隔还没够：放开闸门，等够 500 ms 再来抢（别占着不放）
+            atomic_store(&s_switching, false);
+        }
+        if (now_us() >= deadline) {
+            snprintf(error, size, "switch gate busy after %llu ms; dropped this one",
+                     (unsigned long long)(SWITCH_WAIT_US / 1000));
+            return -1;
+        }
+        usleep(10 * 1000);  // 10 ms 一轮：既不至于空转烧 CPU，也不会把间隔拖过头
+    }
+}
+
+static void switch_gate_close(void) {
+    atomic_store(&s_last_switch_us, now_us());
+    atomic_store(&s_switching, false);
+}
+
 // Returns the refresh rate now in use, or -1 (reason in `error`).
 double ah_vd_set_refresh_rate(void *display, uint32_t width, uint32_t height, int hidpi, double hz,
                              char *error, size_t size) {
@@ -213,6 +284,7 @@ double ah_vd_set_refresh_rate(void *display, uint32_t width, uint32_t height, in
             return -1;
         }
         (void)hidpi;  // 档位在建屏时就按这个 hiDPI 注册好了，换档不改它
+        if (switch_gate_open(error, size)) return -1;
         CGVirtualDisplay *virtualDisplay = (__bridge CGVirtualDisplay *)display;
         // 换档也要认准 HiDPI 那一档：同一个点数下还有它的低分辨率孪生（见 select_mode）
         uint32_t scale = hidpi ? 2 : 1;
@@ -221,8 +293,50 @@ double ah_vd_set_refresh_rate(void *display, uint32_t width, uint32_t height, in
                                     height * scale, hz, ignored, sizeof ignored);
         if (picked < 0.0) {
             snprintf(error, size, "%s", ignored);
+        }
+        // 只有一个出口：失败也放闸，否则一次失败就永久锁死（比连发卡死更难查）
+        switch_gate_close();
+        return picked;
+    }
+}
+
+// 把 ah_vd_create 建出来的屏换成另一个尺寸（`width`/`height` 是点数，`hidpi` 决定帧缓冲是不是两倍）。
+// 和 ah_vd_set_refresh_rate 一样屏本身留着：displayID 不变，窗口的位置和排列都不用动，画面也不会断一下。
+//
+// 为什么不能用 ah_vd_set_refresh_rate 换尺寸：那条走 select_mode，找的是**已经注册过**的 mode，
+// 而建屏时只注册了建屏那一档尺寸（见 apply_modes）。换个尺寸根本没有对应的 mode，会直接报
+// `no registered WxH mode`。所以换尺寸必须重新 applySettings，把新尺寸的那组档位注册进去。
+//
+// 两句都做完才算切好：
+//   1. applySettings 注册新尺寸的 modes。它只更新注册表、**不会**改当前选中的模式，但实测应用之后
+//      系统会自己选中新注册的那一档（1513x985、1281x801、1280x800 热切成功、displayID 不变、屏不消失）；
+//   2. 再用 select_mode 把刷新率拉回 `hz`（同尺寸下的其它档位）。这步失败不算失败——尺寸已经过去了，
+//      只是刷新率可能不是要的那个，照实把它报回去让上层知道。
+//
+// 返回现在实际用上的刷新率（< 0 表示没切成，原因在 error）。和换档共用同一道闸（见 switch_gate_open）。
+double ah_vd_set_size(void *display, uint32_t width, uint32_t height, int hidpi, double hz,
+                      char *error, size_t size) {
+    @autoreleasepool {
+        if (!display) {
+            snprintf(error, size, "no display");
             return -1;
         }
+        if (switch_gate_open(error, size)) return -1;
+        CGVirtualDisplay *virtualDisplay = (__bridge CGVirtualDisplay *)display;
+        double picked = -1.0;
+        if (!apply_modes(virtualDisplay, width, height, hidpi, hz,
+                         sizeof(kAllHz) / sizeof(kAllHz[0]))) {
+            snprintf(error, size, "CGVirtualDisplay refused the settings for %ux%u", width, height);
+        } else {
+            uint32_t scale = hidpi ? 2 : 1;
+            char ignored[128];
+            picked = select_mode(virtualDisplay.displayID, width, height, width * scale,
+                                 height * scale, hz, ignored, sizeof ignored);
+            // 选档没成功也还有救：尺寸已经按新 modes 生效了，只是刷新率不确定，按申请的报回去
+            if (picked < 0.0) picked = hz;
+        }
+        // 只有一个出口：失败也放闸，否则一次失败就永久锁死
+        switch_gate_close();
         return picked;
     }
 }

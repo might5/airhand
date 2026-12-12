@@ -174,6 +174,16 @@ unsafe extern "C" {
         error: *mut c_char,
         len: usize,
     ) -> f64;
+    /// 换成另一个尺寸，屏不重建（见 `mac.m` 的 `ah_vd_set_size`）；返回现在用上的刷新率，< 0 表示没切成
+    fn ah_vd_set_size(
+        display: *mut c_void,
+        width: u32,
+        height: u32,
+        hidpi: c_int,
+        hz: f64,
+        error: *mut c_char,
+        len: usize,
+    ) -> f64;
     fn ah_vd_mirror(display: u32, of: u32) -> i32;
     fn ah_vd_mode(display: u32, out: *mut u32) -> c_int;
     fn ah_vd_set_mode(
@@ -560,6 +570,41 @@ impl VirtualDisplay {
             hz,
             epoch: wanted().1,
         })
+    }
+
+    /// 换到另一个尺寸，屏**不**重建（见 `mac.m` 的 `ah_vd_set_size`）。displayID 不变，所以窗口的位置和排列、
+    /// 采集和编码链路都不用重来，控制端那边也不用重新排布一次；实测一次 110~370 ms，撤屏重建要 1.5~2 s。
+    ///
+    /// 尺寸是拖动里连续变的，闸门（间隔／在途）在 `mac.m` 那边，这里不管。
+    fn set_shape(&mut self, shape: Shape) -> Result<()> {
+        let mut error = [0 as c_char; 128];
+        let got = unsafe {
+            ah_vd_set_size(
+                self.handle.as_ptr(),
+                shape.width,
+                shape.height,
+                shape.hidpi as c_int,
+                self.hz,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if got < 0.0 {
+            let msg = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+            bail!(
+                "can't resize the virtual display to {}x{}: {msg}",
+                shape.width,
+                shape.height
+            );
+        }
+        let (pw, ph) = shape.pixels();
+        *CURRENT.lock().unwrap() = Some((self.id, pw, ph));
+        self.shape = shape;
+        self.size = (shape.width, shape.height);
+        self.hidpi = shape.hidpi;
+        // 尺寸过去了刷新率不一定还是原来那一档（见 `ah_vd_set_size` 的说明），按实际的记
+        self.hz = got;
+        Ok(())
     }
 
     /// 控制端改了刷新率（或者改了帧率，自动档跟着变）：换到该用的那一档，不用重建这块屏——把这档排到
@@ -1135,20 +1180,38 @@ fn run() {
                 }
             },
         };
-        // 自适应分辨率：要的尺寸和现在这块不一样了（控制端换了、第一个断了、开关关掉了）：撤掉，下一轮按新的建。
+        // 自适应分辨率：要的尺寸和现在这块不一样了（控制端换了、第一个断了、开关关掉了）：先就地热切
+        // （见 `VirtualDisplay::set_shape`，displayID 和屏都留着），换不过去才撤掉重建。
         // 控制端那边能感觉到桌面换了一下（窗口重新排布），所以 `wanted_size` 等尺寸稳定了才换
-        if let Some(f) = &filling
-            && f.display.shape != shape
+        if filling
+            .as_ref()
+            .is_some_and(|f| f.display.shape != shape)
         {
+            let id = filling.as_ref().map_or(0, |f| f.display.id);
+            let resized = match filling.as_mut() {
+                Some(f) => f.display.set_shape(shape).map_err(|e| e.to_string()),
+                None => Ok(()),
+            };
             let (w, h) = shape.pixels();
-            info!(
-                id = f.display.id,
-                w, h, "the desktop size changed: rebuilding the virtual display"
-            );
-            filling = None;
-            retry_at = None;
-            unmirrored_since = None;
-            bump();
+            match resized {
+                Ok(()) => info!(
+                    id,
+                    w, h, "the desktop size changed: resized the virtual display in place"
+                ),
+                Err(e) => {
+                    // 系统不接受这组 modes（尺寸太怪 / 已经有一档在切），退回原来的做法
+                    info!(
+                        id,
+                        w,
+                        h,
+                        "the desktop size changed: rebuilding the virtual display ({e})"
+                    );
+                    filling = None;
+                    retry_at = None;
+                    unmirrored_since = None;
+                    bump();
+                }
+            }
         }
         if fill {
             usable_since = None;
