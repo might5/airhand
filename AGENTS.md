@@ -130,10 +130,12 @@ log show --last 2m --predicate 'process == "tccd"' | grep -i "airhand"
 | 闸门 | 触发时机 | 命令 | 阻断性 |
 |---|---|---|---|
 | 本地自检 | 每次改完手跑 | `node scripts/check-native-materials.mjs --strict` | 人看结论 |
-| pre-commit 钩子 | `git commit` 前自动 | `bash scripts/install-git-hooks.sh` 安装一次 | 阻断提交 |
-| CI 门禁 | push main / PR | `.github/workflows/design-guard.yml` | 阻断合并 |
+| pre-commit 钩子 | `git commit` 前自动 | `bash scripts/install-git-hooks.sh` 安装一次 | 阻断提交（材质 + 设计规范两项） |
+| CI 门禁 | push main / PR | `.github/workflows/design-guard.yml` | 阻断合并（materials / design-rules 两个 job 均为硬门禁） |
 
-**每次改动的完成定义（DoD）**：`check-native-materials.mjs --strict` 退出码 0，才算改完。材质相关改动额外附本机目视或真机截图。
+**每次改动的完成定义（DoD）**：`check-native-materials.mjs --strict` 与 `check-design.mjs --strict` 双双退出码 0，才算改完。材质相关改动额外附本机目视或真机截图。
+
+设计规范检查原先挂报告模式（浅色 4 组对比度债务未清），2026-12-12 债务清零后已转硬门禁：两条命令任一不过都会阻断提交与合并。
 
 ### 检查项与守则条款的对应
 
@@ -146,6 +148,8 @@ log show --last 2m --predicate 'process == "tccd"' | grep -i "airhand"
 | NM-05 系统材质用法 | `UIBlurEffect` 必须是 `.system*Material` 系列 | 第二条 2.1 |
 | NM-06 SwiftUI 自绘模糊 | `.blur(radius:)` 用于外观层即缺陷 | 第二条 2.2-1 |
 | NM-07 降级分支 | `prefers-reduced-transparency` / `prefers-contrast` / `prefers-reduced-motion` 缺一即缺陷 | 第二条 2.2-5 |
+| NM-08 Android 自绘模糊 | `android/**/*.kt` 里的 `Modifier.blur(` 未标 `materials-allow` 即缺陷（只放过 2.2-8 过场过渡态） | 第二条 2.1 / 2.2-8 |
+| NM-09 Windows 系统材质 | 找不到 `DWMWA_SYSTEMBACKDROP_TYPE` / `DwmSetWindowAttribute` / `SystemBackdrop` / `WindowEffectsConfig` 时报 warn（不阻断） | 第二条 2.1（Windows 行）、第三条 Microsoft 基线 |
 
 ### 新增材质入口的流程
 

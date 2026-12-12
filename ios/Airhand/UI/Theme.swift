@@ -337,7 +337,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 14)
-            .frame(minHeight: 40)
+            .frame(minHeight: 44)  // HIG 触控目标下限 44pt
             .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(line))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

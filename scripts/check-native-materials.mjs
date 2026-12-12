@@ -18,6 +18,8 @@
  *   NM-05 系统材质用法白名单（UIBlurEffect 必须是 .system* 系列）
  *   NM-06 SwiftUI 自绘模糊用于外观层
  *   NM-07 三个降级分支齐全（reduced-transparency / contrast / reduced-motion）
+ *   NM-08 Android 自绘模糊（Modifier.blur / RenderEffect）只允许过场过渡态，须显式豁免
+ *   NM-09 Windows 端是否申请了系统背景材质（缺失则报告，不阻断）
  *
  * 豁免机制：在命中的同一行或上一行写 `materials-allow: 原因` 即可跳过该行，
  * 豁免数会单独统计，便于 review 时集中复核。
@@ -292,10 +294,12 @@ for (const file of swiftFiles) {
   const raw = readFileSync(file, 'utf8');
   const text = stripComments(raw, '.swift');
   const lines = text.split('\n');
+  // 豁免注释写在注释里，去注释后的文本已经不剩它，所以判断豁免要用原文行
+  const rawLines = raw.split('\n');
   lines.forEach((ln, i) => {
     if (!/\.blur\s*\(\s*radius\s*:/.test(ln)) return;
     const lineNo = i + 1;
-    if (isAllowed(lines, lineNo)) {
+    if (isAllowed(rawLines, lineNo)) {
       allowances.push({ id: 'NM-06', file: rel(file), line: lineNo });
       return;
     }
@@ -320,6 +324,49 @@ if (missingDegrade.length) {
     `缺少降级分支：${missingDegrade.join(' / ')}（守则 2.2 要求透明/对比/动效三档均可降级）`);
 }
 
+/* ---------------- NM-08 Android 自绘模糊（RenderEffect） ---------------- *
+ * Android 的 Modifier.blur 底下就是 RenderEffect。守则 2.1 只对「过场过渡态」开口子
+ * （2.2-8：动画结束即复原、API 31 以下压暗兜底、不得用于静止功能层），
+ * 所以每一处都必须写 materials-allow 说明用途，不允许裸用。 */
+
+const ktFiles = files.filter((f) => extname(f) === '.kt');
+let androidBlurs = 0;
+for (const file of ktFiles) {
+  const raw = readFileSync(file, 'utf8');
+  const lines = stripComments(raw, '.kt').split('\n');
+  const rawLines = raw.split('\n');
+  lines.forEach((ln, i) => {
+    if (!/\.blur\s*\(/.test(ln)) return;
+    const lineNo = i + 1;
+    if (isAllowed(rawLines, lineNo)) {
+      allowances.push({ id: 'NM-08', file: rel(file), line: lineNo });
+      return;
+    }
+    androidBlurs++;
+    add('error', 'NM-08', rel(file), lineNo,
+      'Android 自绘模糊未说明用途：守则 2.1 只允许过场过渡态（2.2-8），须在上一行写 materials-allow: 原因',
+      ln.trim().slice(0, 120));
+  });
+}
+
+/* ---------------- NM-09 Windows 系统背景材质 ---------------- *
+ * 守则 2.1 的 Windows 行要求背景材质来自系统 API（Mica / Acrylic，经 DWMWA_SYSTEMBACKDROP_TYPE）。
+ * 这一项只在 Windows 上才有实现，本机跑不到，所以缺了就报告一条 warn，不阻断合并——
+ * 目的是让「Windows 端整端没有系统材质」这件事每次检查都被看见，而不是靠人想起来。 */
+
+const WIN_MATERIAL = /DWMWA_SYSTEMBACKDROP_TYPE|DwmSetWindowAttribute|SystemBackdrop|WindowEffectsConfig|WindowEffect::/;
+const winMaterials = [];
+for (const file of files.filter((f) => extname(f) === '.rs')) {
+  const lines = stripComments(readFileSync(file, 'utf8'), '.rs').split('\n');
+  lines.forEach((ln, i) => {
+    if (WIN_MATERIAL.test(ln)) winMaterials.push({ file: rel(file), line: i + 1, sample: ln.trim().slice(0, 120) });
+  });
+}
+if (!winMaterials.length) {
+  add('warn', 'NM-09', 'client/src-tauri/src', 0,
+    'Windows 端未申请系统背景材质（找不到 SystemBackdrop / DwmSetWindowAttribute / WindowEffectsConfig）：守则 2.1 Windows 行未落实，当前为 decorations(false) + 前端自绘标题栏');
+}
+
 /* ---------------- 输出 ---------------- */
 
 const errors = findings.filter((f) => f.level === 'error');
@@ -342,6 +389,8 @@ const report = {
     nm05: { id: 'NM-05', name: 'UIBlurEffect 用法白名单', violations: badBlurEffects },
     nm06: { id: 'NM-06', name: 'SwiftUI 自绘模糊', violations: swiftBlurs },
     nm07: { id: 'NM-07', name: '降级分支齐全', missing: missingDegrade },
+    nm08: { id: 'NM-08', name: 'Android 自绘模糊', violations: androidBlurs },
+    nm09: { id: 'NM-09', name: 'Windows 系统背景材质', entries: winMaterials.length, found: winMaterials },
   },
   allowances,
   findings,
@@ -366,6 +415,8 @@ if (AS_JSON) {
   L.push(`${line(report.checks.nm05)} NM-05 UIBlurEffect 用法白名单  违规 ${report.checks.nm05.violations}`);
   L.push(`${line(report.checks.nm06)} NM-06 SwiftUI 自绘模糊        可疑 ${report.checks.nm06.violations}`);
   L.push(`${missingDegrade.length ? '❌' : '✅'} NM-07 降级分支齐全            ${missingDegrade.length ? '缺 ' + missingDegrade.join(' / ') : 'reduced-transparency / contrast / motion 齐全'}`);
+  L.push(`${androidBlurs ? '❌' : '✅'} NM-08 Android 自绘模糊        未豁免 ${androidBlurs}（过场过渡态须标 materials-allow）`);
+  L.push(`${winMaterials.length ? '✅' : '⚠️ '} NM-09 Windows 系统背景材质     ${winMaterials.length ? '已申请 ' + winMaterials.length + ' 处' : '未申请（守则 2.1 Windows 行未落实）'}`);
   L.push('');
   L.push('【已登记的原生材质入口】');
   if (!report.checks.nm04.entries.length) L.push('  无');

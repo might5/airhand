@@ -246,7 +246,7 @@ struct KeyBar: View {
                 }
                 Button(action: hide) {
                     Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 46, height: 40)
+                        .foregroundStyle(.white).frame(width: 46, height: 44)
                 }
                 .accessibilityLabel(L.t("hide_keyboard"))
             }
@@ -259,7 +259,8 @@ struct KeyBar: View {
     private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
         Button(action: f) {
             Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .frame(minWidth: 42, minHeight: 36).padding(.horizontal, 6)
+                // 热区取 HIG 的 44×44pt 下限：远程键盘是高频触控区，原来是 42×36 偏小
+                .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(highlight == .off ? Color.white.opacity(0.12) : (highlight == .locked ? Theme.c2 : Theme.c2.opacity(0.55)))

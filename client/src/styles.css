@@ -1850,6 +1850,12 @@ kbd {
   font-size: 13px;
   padding: 0;
 }
+/* 内联重命名输入框 border:none，没有可用的边框焦点提示，单独补焦点环 */
+.device-rename:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 .device-sub {
   display: flex;
   align-items: center;
@@ -2427,8 +2433,13 @@ kbd {
   /* 1:1 显示时用 left/top 把画面对齐到设备像素（见 session.ts 的 layout） */
   position: relative;
   flex-shrink: 0;
+  /* 画面本身是键盘焦点的承载者（tabIndex=0，按键直投远端），原生焦点环被去掉，
+   * 所以用 inset 内描边代替：画面会被容器裁切，外扩的焦点环看不见 */
   outline: none;
   touch-action: none;
+}
+.remote-screen:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .remote-canvas {
   display: block;
@@ -3285,6 +3296,12 @@ input[type="range"] {
   background: #3a3a3a;
   outline: none;
 }
+/* 滑块外观被 appearance:none 抹平，原生焦点环随之消失，必须自己补一个；
+ * 外扩 3px 避免焦点环与轨道粘连。 */
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
@@ -3435,10 +3452,10 @@ input[type="range"]::-webkit-slider-thumb {
   --brand-2: #1a1a1d;
   --brand-3: #3d3d44;
   --on-brand: #fbfbfc;
-  --accent: #8a6d38;
-  --good: #12805c;
-  --ok: #9f650f;
-  --bad: #cd3a49;
+  --accent: #846836;
+  --good: #117b59;
+  --ok: #98600e;
+  --bad: #c53846;
   --danger: #c62b31;
   --shadow: 0 22px 56px rgba(15, 15, 20, 0.16), 0 2px 8px rgba(15, 15, 20, 0.08);
   --shadow-soft: 0 10px 30px rgba(15, 15, 20, 0.1);

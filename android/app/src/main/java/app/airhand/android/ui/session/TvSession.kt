@@ -248,6 +248,7 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
             factory = { view },
             modifier = Modifier
                 .fillMaxSize()
+                // materials-allow: 守则 2.2-8 过场过渡态，动画结束即复原，不用于静止功能层
                 .blur(turnBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded),
         )
 

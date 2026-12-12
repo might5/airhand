@@ -54,12 +54,17 @@ if ! node scripts/check-native-materials.mjs --strict; then
   exit 1
 fi
 
-echo "→ 设计规范检查（报告模式，不阻断）"
-node scripts/check-design.mjs >/dev/null || true
+echo "→ 设计规范检查（AGENTS.md 第三条守则）"
+if ! node scripts/check-design.mjs --strict; then
+  echo ""
+  echo "✗ 设计规范检查未通过，提交已阻断。"
+  echo "  对比度 / 字号 / 无障碍的判定口径见 docs/standards/common-a11y.md。"
+  exit 1
+fi
 echo "✓ 检查通过"
 HOOKEOF
 
 chmod +x "$HOOK"
 echo "✓ 已安装 pre-commit 钩子：$HOOK"
-echo "  提交前会自动跑 node scripts/check-native-materials.mjs --strict"
+echo "  提交前会自动跑 check-native-materials.mjs --strict 与 check-design.mjs --strict"
 echo "  卸载：bash scripts/install-git-hooks.sh --remove"

@@ -452,6 +452,7 @@ fun PhoneSession(
                 .onSizeChanged { session.setViewportPx(it.width, it.height) }
                 // 过场期间整块画面做实时模糊（画面是 TextureView，在 View 层里，RenderEffect 够得着）：
                 // 不是压暗到 0.08 那种"半透明的旧画面"，切换没成功之前什么细节都不该让人看见
+                // materials-allow: 守则 2.2-8 过场过渡态，动画结束即复原，不用于静止功能层
                 .blur(turnBlur, edgeTreatment = BlurredEdgeTreatment.Unbounded)
                 .graphicsLayer {
                     scaleX = turnScale

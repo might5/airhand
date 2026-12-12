@@ -147,7 +147,11 @@ node scripts/check-native-materials.mjs --strict   # 退出码 0 = 合规
 
 CI（`.github/workflows/design-guard.yml`）与本地 pre-commit 钩子（`scripts/install-git-hooks.sh` 安装）跑的都是这一条。下面保留原始 grep 口径，仅供理解判定逻辑和排障，不作为执行方式——手动 grep 会漏掉注释剥离、豁免标记、入口基线比对这些判断。
 
-对应关系：脚本 NM-01…NM-07 逐条覆盖下列 1)…4)，并在其基础上补充了「规则块内同现才判缺陷」（避免三条分散在不同规则里被误报）、「入口基线表」（新增材质入口必须显式登记）、「豁免计数」（`materials-allow: 原因` 注释放行但集中列出）。
+对应关系：脚本 NM-01…NM-09 逐条覆盖下列 1)…4)，并在其基础上补充了「规则块内同现才判缺陷」（避免三条分散在不同规则里被误报）、「入口基线表」（新增材质入口必须显式登记）、「豁免计数」（`materials-allow: 原因` 注释放行但集中列出）。
+
+- **NM-08 Android 自绘模糊**：命中 `android/**/*.kt` 里的 `Modifier.blur(`（底下是 `RenderEffect`）即报错，除非上一行写 `materials-allow: 原因`。守则 2.1 只对 2.2-8 的过场过渡态开口子，所以现状是 `PhoneSession.kt` / `TvSession.kt` 两处带豁免注释。
+- **NM-09 Windows 系统背景材质**：扫 `client/src-tauri/src/**/*.rs` 是否存在 `DWMWA_SYSTEMBACKDROP_TYPE` / `DwmSetWindowAttribute` / `SystemBackdrop` / `WindowEffectsConfig`。找不到只报 warn、不阻断——本机与 CI 都跑在 macOS / Linux 上，验不了 Windows 的实际观感，这条的作用是让「整端没有系统材质」每次都被看见。当前状态为 warn（未申请）。
+- 豁免注释写在源码注释里，判定时用未去注释的原文行比对；去注释后的文本已不含 `materials-allow`，拿它判豁免会永远不命中（此坑已在 NM-06 / NM-08 修正）。
 
 原始口径：
 
