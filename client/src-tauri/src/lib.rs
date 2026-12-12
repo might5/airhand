@@ -328,11 +328,15 @@ fn open_console(app: &AppHandle) {
             .incognito(true)
             .disable_drag_drop_handler()
             .theme(theme.native())
-            // 窗口不透明，先铺一层和界面 --bg 完全一样的实色：网页首帧画出来之前，用户看到的是这层
-            // 深色底，而不是 WKWebView 默认的白色 under-page（0.4.7 就是这么做的，所以它开窗不闪白）。
-            // 窗口也不再 visible(false)：WKWebView 在没 order front 的窗口里会挂起渲染，
-            // 首帧被拖到显示之后才画，闪白只会更明显。
-            .background_color(theme::background(theme.dark().unwrap_or(true)));
+            .theme(theme.native());
+        // 窗口不透明，先铺一层和界面 --bg 完全一样的实色：网页首帧画出来之前，用户看到的是这层
+        // 深色底，而不是 WKWebView 默认的白色 under-page（0.4.7 就是这么做的，所以它开窗不闪白）。
+        // 窗口也不再 visible(false)：WKWebView 在没 order front 的窗口里会挂起渲染，
+        // 首帧被拖到显示之后才画，闪白只会更明显。
+        // Windows 例外：那边整窗透明、标题栏让给系统材质（见下面的 transparent + set_effects），
+        // 铺一层实色会把材质整片盖住，首帧防闪白改由界面自己的 --bg 兜底。
+        #[cfg(not(target_os = "windows"))]
+        let builder = builder.background_color(theme::background(theme.dark().unwrap_or(true)));
         // 无边框：标题栏就是控制台顶部的标签栏（拖动、双击最大化、窗口按钮都由界面处理）。
         // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 52px 高的标签栏）
         #[cfg(target_os = "macos")]
@@ -358,17 +362,39 @@ fn open_console(app: &AppHandle) {
                 TRAFFIC_LIGHT_INSET.0,
                 TRAFFIC_LIGHT_INSET.1,
             ));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        let builder = builder
+            .decorations(false)
+            // 系统材质是窗口层的东西，tauri 的 set_effects 文档写死了一句 "Requires the window to be
+            // transparent"：窗口不透明，DWM 画出来的 Mica 一点都看不见。所以这里必须开透明，
+            // 由界面把内容区铺回 --bg 实色（styles.css 的 html.os-win 段），只让标题栏那一条透出去。
+            .transparent(true);
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
         let builder = builder.decorations(false);
         let built = builder.build();
         match built {
             Ok(w) => {
                 // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色
+                // （Windows 跳过：那边窗口是透明的，铺底色等于把系统材质盖掉）
+                #[cfg(not(target_os = "windows"))]
                 if theme.dark().is_none()
                     && let Ok(t) = w.theme()
                 {
                     let _ =
                         w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
+                }
+                // Windows 的系统背景材质：由 DWM 画（tauri 的 set_effects 在 Windows 上就是
+                // DwmSetWindowAttribute + DWMWA_SYSTEMBACKDROP_TYPE），不在网页层做 backdrop-filter。
+                // Win11 22H2 起是 Mica，Win10 或用户关掉「透明效果」时系统直接不返回材质、退回纯色，
+                // 界面侧另有纯色兜底（styles.css 的 prefers-reduced-transparency / forced-colors 段）。
+                #[cfg(target_os = "windows")]
+                {
+                    use tauri::window::{Effect, EffectsBuilder};
+                    if let Err(e) =
+                        w.set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
+                    {
+                        warn!("can't apply the system backdrop: {e}");
+                    }
                 }
                 // 窗口一建好就显示（不透明、实底）：网页还没画的时候看到的是 --bg 深色，
                 // 不再有「白底闪一下」这一段。
@@ -1271,8 +1297,9 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
     *app.state::<AppState>().theme.lock().unwrap() = theme;
     if let Some(w) = app.get_webview_window(CONSOLE) {
         let _ = w.set_theme(theme.native());
-        // 窗口底色跟着外观换。macOS 的窗口是透明的，底层铺的是系统材质，不能铺底色
-        #[cfg(not(target_os = "macos"))]
+        // 窗口底色跟着外观换。macOS 的窗口是透明的，底层铺的是系统材质，不能铺底色；
+        // Windows 同理（整窗透明、底层是 DWM 的 Mica），换主题只切 set_theme，不碰底色
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
         {
             let dark = theme
                 .dark()

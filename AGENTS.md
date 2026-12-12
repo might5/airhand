@@ -149,7 +149,7 @@ log show --last 2m --predicate 'process == "tccd"' | grep -i "airhand"
 | NM-06 SwiftUI 自绘模糊 | `.blur(radius:)` 用于外观层即缺陷 | 第二条 2.2-1 |
 | NM-07 降级分支 | `prefers-reduced-transparency` / `prefers-contrast` / `prefers-reduced-motion` 缺一即缺陷 | 第二条 2.2-5 |
 | NM-08 Android 自绘模糊 | `android/**/*.kt` 里的 `Modifier.blur(` 未标 `materials-allow` 即缺陷（只放过 2.2-8 过场过渡态） | 第二条 2.1 / 2.2-8 |
-| NM-09 Windows 系统材质 | 找不到 `DWMWA_SYSTEMBACKDROP_TYPE` / `DwmSetWindowAttribute` / `SystemBackdrop` / `WindowEffectsConfig` 时报 warn（不阻断） | 第二条 2.1（Windows 行）、第三条 Microsoft 基线 |
+| NM-09 Windows 系统材质 | 找不到 `set_effects(` / `EffectsBuilder` / `Effect::Mica` / `WindowEffectsConfig` / `DwmSetWindowAttribute` / `SystemBackdrop` 时报 warn（不阻断） | 第二条 2.1（Windows 行）、第三条 Microsoft 基线 |
 
 ### 新增材质入口的流程
 

@@ -102,6 +102,23 @@ AIGC:
 | **W-11** | 优先用 `Window.SystemBackdrop` / `SystemBackdropElement`；Win32 用 `DwmSetWindowAttribute` + `DWMWA_SYSTEMBACKDROP_TYPE`（`DWMSBT_MAINWINDOW` / `DWMSBT_TRANSIENTWINDOW` / `DWMSBT_TABBEDWINDOW`） | 官方推荐路径 |
 | **W-12** | Acrylic 的 GPU 开销是已知代价，禁止为"更玻璃"而扩大其面积 | "Rendering acrylic surfaces is GPU-intensive" |
 
+### 3.1 Airhand 落点（现状，2026-12-12）
+
+| 条款 | 落点 |
+|---|---|
+| W-01 只应用一次 | ✅ `client/src-tauri/src/lib.rs` 建窗后只对主窗口调一次 `set_effects`，材质取 `Effect::Mica` 单一值，不叠 Acrylic |
+| W-02 不应用到单个元素 | ✅ 网页层零 `backdrop-filter` 实绘（NM-02 = 0），标题栏、浮条一律纯色或原生 glass（macOS 侧） |
+| W-03 中间层透明 | ✅ 窗口 `.transparent(true)`，`styles.css` 的 `html.os-win` 段把 `html` / `body` / `.app` 底板置 `transparent` |
+| W-04 内容层低透明度纯色 | ⚠️ 内容区（`.main`）铺的是 `--bg` **实色**，不是 `LayerFillColorDefaultBrush`：远程画面旁边留半透明底会把桌面壁纸透进内容里，可读性优先。差异已记录，非疏漏 |
+| W-05 标题栏可见材质 | ✅ 无边框窗口，标题栏（`--titlebar-h` 那一条）不铺底色，材质从窗口层透出；窗口按钮仍由界面自绘（要跨平台一致） |
+| W-06 / W-07 / W-12 Acrylic 边界 | — 不使用 Acrylic：弹层是网页自绘纯色，既没有大面积 Acrylic，也没有并排接缝与 GPU 开销 |
+| W-08 强调色压在 Acrylic 上 | — 无 Acrylic 表面，条款不适用 |
+| W-09 系统回退纯色 | ✅ 系统关掉「透明效果」或 Win10 上 DWM 不返回材质时自动是纯色；界面侧 `prefers-reduced-transparency: reduce` 同步退回 `--bg` |
+| W-10 高对比回退 | ✅ `forced-colors: active` 分支把底板与内容区一并置 `--bg` |
+| W-11 官方 API | ✅ `set_effects(EffectsBuilder::new().effect(Effect::Mica).build())`，Tauri 2 在 Windows 上翻成 `DwmSetWindowAttribute` + `DWMWA_SYSTEMBACKDROP_TYPE` |
+
+⚠️ **未验证**：本机与 CI 都跑不到 Windows，以上是代码与 API 层面（Windows target 下 `cargo check` 通过）的落实，WebView2 透明链路的实际观感（白底穿透、圆角溢出）需在真机回归一次。
+
 ---
 
 ## 4. Android（Material 3）
@@ -150,7 +167,7 @@ CI（`.github/workflows/design-guard.yml`）与本地 pre-commit 钩子（`scrip
 对应关系：脚本 NM-01…NM-09 逐条覆盖下列 1)…4)，并在其基础上补充了「规则块内同现才判缺陷」（避免三条分散在不同规则里被误报）、「入口基线表」（新增材质入口必须显式登记）、「豁免计数」（`materials-allow: 原因` 注释放行但集中列出）。
 
 - **NM-08 Android 自绘模糊**：命中 `android/**/*.kt` 里的 `Modifier.blur(`（底下是 `RenderEffect`）即报错，除非上一行写 `materials-allow: 原因`。守则 2.1 只对 2.2-8 的过场过渡态开口子，所以现状是 `PhoneSession.kt` / `TvSession.kt` 两处带豁免注释。
-- **NM-09 Windows 系统背景材质**：扫 `client/src-tauri/src/**/*.rs` 是否存在 `DWMWA_SYSTEMBACKDROP_TYPE` / `DwmSetWindowAttribute` / `SystemBackdrop` / `WindowEffectsConfig`。找不到只报 warn、不阻断——本机与 CI 都跑在 macOS / Linux 上，验不了 Windows 的实际观感，这条的作用是让「整端没有系统材质」每次都被看见。当前状态为 warn（未申请）。
+- **NM-09 Windows 系统背景材质**：扫 `client/src-tauri/src/**/*.rs` 是否存在 `set_effects(` / `EffectsBuilder` / `Effect::Mica` / `WindowEffectsConfig` / `DWMWA_SYSTEMBACKDROP_TYPE` / `DwmSetWindowAttribute` / `SystemBackdrop`。找不到只报 warn、不阻断——本机与 CI 都跑在 macOS / Linux 上，验不了 Windows 的实际观感，这条的作用是让「整端没有系统材质」每次都被看见。当前状态为**已申请**：`client/src-tauri/src/lib.rs` 建窗时 `.transparent(true)` + 建好后 `set_effects(EffectsBuilder::new().effect(Effect::Mica).build())`（Tauri 2 在 Windows 上把它翻成 `DwmSetWindowAttribute` + `DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW`，即 W-11 的 Win32 路径），界面侧 `styles.css` 的 `html.os-win` 段把底板放透明、内容区铺回 `--bg`（W-03），关掉透明效果或高对比时退回纯色（W-09 / W-10）。
 - 豁免注释写在源码注释里，判定时用未去注释的原文行比对；去注释后的文本已不含 `materials-allow`，拿它判豁免会永远不命中（此坑已在 NM-06 / NM-08 修正）。
 
 原始口径：

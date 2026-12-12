@@ -178,6 +178,27 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
   pointer-events: none;
   z-index: 1000;
 }
+/* Windows：标题栏那一条让给系统材质（DWM 的 Mica，见 src-tauri/src/lib.rs 的 set_effects）。
+   窗口本身是透明的，所以底板也放透明，只有标题栏那条会透出材质；内容区自己铺回 --bg 实色。
+   全屏（.immersive）只看远程画面，仍是 #000 实底，不参与。 */
+html.os-win,
+html.os-win body,
+html.os-win .app:not(.immersive) {
+  background: transparent;
+}
+html.os-win .app:not(.immersive) > .main {
+  background: var(--bg);
+}
+/* 系统关掉透明效果（辅助功能里的「降低透明度」）或高对比度模式：材质本来就没有，
+   退回纯色，标题栏与内容区同色，不留一条空着的半透明带 */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html.os-win,
+  html.os-win body,
+  html.os-win .app:not(.immersive),
+  html.os-win .app:not(.immersive) > .main {
+    background: var(--bg);
+  }
+}
 
 /* ───────── 标签栏（窗口标题栏） ───────── */
 .titlebar {

@@ -354,7 +354,10 @@ for (const file of ktFiles) {
  * 这一项只在 Windows 上才有实现，本机跑不到，所以缺了就报告一条 warn，不阻断合并——
  * 目的是让「Windows 端整端没有系统材质」这件事每次检查都被看见，而不是靠人想起来。 */
 
-const WIN_MATERIAL = /DWMWA_SYSTEMBACKDROP_TYPE|DwmSetWindowAttribute|SystemBackdrop|WindowEffectsConfig|WindowEffect::/;
+/* 材料申请入口：直接调 DwmSetWindowAttribute 算，走 tauri 封装的 set_effects 也算
+ * （Tauri 2 在 Windows 上把 WindowEffectsConfig 翻成 DWMWA_SYSTEMBACKDROP_TYPE，等价路径）。
+ * 别只认裸 API 名：走框架封装才是这个项目实际该用的写法。 */
+const WIN_MATERIAL = /DWMWA_SYSTEMBACKDROP_TYPE|DwmSetWindowAttribute|SystemBackdrop|WindowEffectsConfig|WindowEffect::|EffectsBuilder|\.set_effects\s*\(|Effect::(Mica|MicaDark|MicaLight|Acrylic|Tabbed|Blur)\b/;
 const winMaterials = [];
 for (const file of files.filter((f) => extname(f) === '.rs')) {
   const lines = stripComments(readFileSync(file, 'utf8'), '.rs').split('\n');
@@ -364,7 +367,7 @@ for (const file of files.filter((f) => extname(f) === '.rs')) {
 }
 if (!winMaterials.length) {
   add('warn', 'NM-09', 'client/src-tauri/src', 0,
-    'Windows 端未申请系统背景材质（找不到 SystemBackdrop / DwmSetWindowAttribute / WindowEffectsConfig）：守则 2.1 Windows 行未落实，当前为 decorations(false) + 前端自绘标题栏');
+    'Windows 端未申请系统背景材质（找不到 set_effects / WindowEffectsConfig / DwmSetWindowAttribute）：守则 2.1 Windows 行未落实，当前为 decorations(false) + 前端自绘标题栏');
 }
 
 /* ---------------- 输出 ---------------- */
