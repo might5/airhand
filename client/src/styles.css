@@ -2471,6 +2471,8 @@ kbd {
   padding: 0;
   margin: 0;
   border: 0;
+  /* 1×1 隐形输入，只为唤起 IME，用户看不到它，画焦点环反而是噪点；
+   * A11Y-04 的焦点可见要求由软键盘按键自身的原生焦点环承担，此处刻意不留 */
   outline: none;
   resize: none;
   overflow: hidden;
