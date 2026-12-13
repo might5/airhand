@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { t, useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
+import { useNativeBar } from "../lib/nativeBar";
 import type { Popout } from "../lib/popout";
 import type { RemoteSession } from "../lib/session";
 import { useSession, useSessionTitle, useStore } from "../lib/store";
@@ -48,6 +49,10 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
   const fullscreen = p.fullscreen;
   const bar = useRef<HTMLElement>(null);
   const revealed = useToolbarReveal(fullscreen, bar, p.win);
+  // 窗口顶上这条工具条也是功能层：整条交给原生画（材质 + 图标 + 文字，见 lib/nativeBar.ts）。
+  // 界面虽然由主窗口的 React portal 渲染进来，窗口却是另一个，所以必须点名 `p.label`，
+  // 否则玻璃和内容会画到控制台窗口顶上
+  const glass = useNativeBar("popout-bar", bar, revealed, p.label);
   const live = s.state === "live";
   const st = s.stats;
   const rtt = st.rttMs != null ? Math.round(st.rttMs) : null;
@@ -55,7 +60,7 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
   return (
     <>
       {fullscreen && <div className="hot-edge" />}
-      <header ref={bar} className={`popout-bar ${revealed ? "revealed" : ""}`}>
+      <header ref={bar} className={`popout-bar ${revealed ? "revealed" : ""} ${glass ? "native" : ""}`}>
         <span className={`dot ${s.state}`} />
         <span className="popout-title ellipsis">{title}</span>
         {/* 独立窗口的信息条显示帧率与延迟（控制码在弹出窗里本来就没有）；非 live 时给状态文字 */}
@@ -64,6 +69,8 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
         </span>
         <button
           className={`tb-btn icon ${fullscreen ? "on" : ""}`}
+          // 原生点击按这个名字找回来（见 lib/nativeBar.ts）：点下去触发这颗按钮自己的 onClick
+          data-native-action="fullscreen"
           title={fullscreen ? t("session.exitFullscreen") : t("session.fullscreen")} aria-label={fullscreen ? t("session.exitFullscreen") : t("session.fullscreen")}
           // 在这个窗口里的点击里进入全屏：浏览器只在用户操作里让网页全屏
           onClick={() => void p.setFullscreen(!fullscreen)}
@@ -72,6 +79,7 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
         </button>
         <button
           className="tb-btn icon"
+          data-native-action="popIn"
           title={t("session.popIn")} aria-label={t("session.popIn")}
           onClick={() => {
             s.dockDisplay(display);

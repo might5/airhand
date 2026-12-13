@@ -3,6 +3,21 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.10-rc.1 — 2026-12-13
+
+### 修复
+
+- **工具条的电源按钮又变成橙色了**：电源按钮挂的是 `.tb-btn.on`，而 `.tb-btn.on svg { color: var(--hot) }` 是给「正在共享」这类状态位用的强调色，于是电源按钮一进菜单展开态就被橙色顶掉红色。现在电源按钮单独用 `.tb-btn.power` 类，红色 `--danger` 恒定，菜单展开态（`.on`）和悬停（反白红底）都不再被 `--hot` 覆盖。
+- **原生工具条的图标发灰发暗、看不清**：图标是 SF Symbol 的 hierarchical 渲染，次要层被系统压到 50% 不透明度，用次级文字色去着色，主层只有 5.5:1、次要层掉到 2.8:1。现在图标单独用一档 `--icon`（深色外观纯白、浅色外观 #17171a，工具条下的文字仍是 `--text-2`），原生侧再兜一层可读性下限（`glass.rs` 的 `icon_contrast_floor`：深色外观最暗通道不低于 235/255、浅色外观最亮通道不高于 24/255，只往更清楚的方向推）。检查脚本把 `--icon` 纳入对比度组合。
+- **点开后的菜单不需要玻璃**：弹层不再挂原生材质（`Popover.tsx` 去掉 `useNativeGlass` 与 `.native`），改成系统的「关于本机」那种实底面板——整块 `--pop` 铺满、1px 常规描边、一层中性投影，没有任何透光。
+- **专注模式下悬浮球消失、再也叫不回工具栏，只能关窗口**：原生那颗球由 `orb_sync` 摆位，而收球（`visible=false`）挂在 `onToggle` 的 effect 清理函数上——父组件每次重渲染都传一个新箭头函数，于是每来一帧统计球就被藏一次，回写位置的 layout effect 又不会跟着跑，球再也不出来。回调改走 ref、effect 只依赖挂载，清理函数只在真正卸载时收球。
+
+### 变更
+
+- **工具条与标签栏的图标补齐 SF Symbol**：原生玻璃层只能画 SF Symbol，此前 `IconSettings`、`IconServer`、`IconSearch`、`IconInfo`、`IconHistory`、`IconCopy`、`IconPencil`、`IconArrowRight`、`IconSwap`、`IconKeyboard`、`IconType`、`IconVolume`、`IconVolumeOff`、`IconMic`、`IconMicOff`、`IconBolt`、`IconCpu`、`IconTouch`、`IconTrackpad` 只有手绘 SVG，走到原生工具条时只能退回网页渲染。现在这些图标都带上 `data-sym`（gearshape / server.rack / magnifyingglass / info.circle / clock.arrow.circlepath / doc.on.doc / pencil / arrow.right / arrow.left.arrow.right / keyboard / textformat / speaker.wave.2 / speaker.slash / mic / mic.slash / bolt / cpu / hand.tap / rectangle.and.hand.point.up.left），标签栏的 `IconPlus` / `IconGrid` / `IconClose` / `IconWarn` 也补上，新增按钮一律按这个约定走。
+- **标题栏/标签栏的图标按钮改成玻璃底**：多屏总览（`.title-btn.grid`）、工具栏显示/收起（`.title-btn`）、新建标签（`.tab-add`）、关闭标签（`.tab-close`）原来悬停时铺一块 `--surface-3` 实色，现在是 macOS 工具栏那种圆角玻璃底——常态一层极淡的半透明层 + 1px 细外描边 + 上沿 1px 高光内描边，悬停整体提亮一档，开启态（`.on` / `aria-pressed="true"`）底色再高一档且描边更清楚，按下时高光换成一道浅内阴影（凹面）。材质收在 `:root` 的 `--glass-btn` 一组变量里，深浅色各一套；按项目规范不用 `backdrop-filter`，降低透明度 / 提高对比 / Windows 高对比三种情况下退回实底或系统按钮面。
+- 品牌图标（Apple / Windows / Android / Linux）与 Windows 专用窗控保留手绘 SVG：前者没有对应 SF Symbol，后者只在 Windows 平台出现。
+
 ## v0.4.6-rc.11 — 2026-12-07
 
 ### 修复

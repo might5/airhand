@@ -14,8 +14,13 @@ import { fitPopover } from "../lib/popoverFit";
  */
 export function Popover({ className, onClose, children }: { className: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const uid = useId();
+  // 弹层不再挂原生玻璃（0.4.13）：以前走 lib/nativeGlass.ts，玻璃挂在 webview 之下、只采得到桌面
+  // 壁纸，正文得靠一层 90% 的 --scrim 兜底，看着既不透也不实。用户的诉求是「没必要做玻璃，做成和
+  // 系统关于里一样的质感」，所以这里回到纯网页画的实底面板（底色 / 描边 / 投影见 styles.css 的
+  // `html.os-mac .popover`）。nativeGlass 的入口现在只剩标签栏（TitleBar.tsx）。
   // Esc / 返回键：交给统一栈（见 lib/dismiss.ts），一层一层关，不会连带关掉下面的面板
-  useDismiss(`popover-${useId()}`, true, DismissLevel.popover, onClose);
+  useDismiss(`popover-${uid}`, true, DismissLevel.popover, onClose);
   useEffect(() => {
     const close = (e: PointerEvent) => {
       const anchor = ref.current?.parentElement;
@@ -45,6 +50,7 @@ export function Popover({ className, onClose, children }: { className: string; o
   }, []);
   return (
     // 标签栏整个是窗口的拖动区域：弹出层里的空白处不能拖动窗口
+    // 不再有 `.native`（原生玻璃让位类）：这一版起弹层是网页自己画的实底面板
     <div className={`popover ${className}`} ref={ref} data-tauri-drag-region="false">
       {children}
     </div>

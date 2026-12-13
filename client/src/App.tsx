@@ -22,7 +22,11 @@ export function App() {
   useLang();
   // 网页版：不是安全页面（HTTPS / localhost）或浏览器太旧，没有视频解码可用
   const unsupported = webUnsupported();
-  return unsupported ? <WebUnsupported reason={unsupported} /> : <Console />;
+  return (
+    <>
+      {unsupported ? <WebUnsupported reason={unsupported} /> : <Console />}
+    </>
+  );
 }
 
 /**

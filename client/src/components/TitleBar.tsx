@@ -11,6 +11,8 @@ import { api } from "../lib/api";
 import { closeTab, fmtCode } from "../lib/actions";
 import { useT } from "../lib/i18n";
 import { sessionStateText } from "../lib/messages";
+import { useNativeGlass } from "../lib/nativeGlass";
+import { useNativeTitleButtons } from "../lib/nativeTitleButtons";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
 import { showGrid, store, useSession, useSessionTitle, useStore } from "../lib/store";
@@ -32,8 +34,20 @@ import {
 import { Logo } from "./Logo";
 
 export function TitleBar() {
+  // 窗口是透明的（src-tauri/src/lib.rs 的 macOS 分支）：这一条标签栏必须自己有底，
+  // 否则桌面像素直接从标题栏透上来。有原生玻璃就把位置报给原生、由系统材质当底
+  // （玻璃挂在 webview 之下，这一条网页没铺不透明像素，材质真能透出来）；报不上时
+  // `.native` 不出现，样式里那档中性实色 --bg 顶上（见 styles.css 的 html.os-mac .titlebar）。
+  const bar = useRef<HTMLElement>(null);
+  const glass = useNativeGlass("titlebar", bar, true);
+  // 图标按钮整颗交给系统画（NSButton + .glass）：几何与材质都由 macOS 给，网页只留位置
+  const btns = useNativeTitleButtons(bar);
   return (
-    <header className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""}`} data-tauri-drag-region="deep">
+    <header
+      ref={bar}
+      className={`titlebar ${NATIVE_WINDOW_BUTTONS ? "native-buttons" : ""} ${glass ? "native" : ""} ${btns ? "native-btns" : ""}`}
+      data-tauri-drag-region="deep"
+    >
       {/* 只是标识，不能点（也是拖动窗口的地方）；macOS 这里是红绿灯 */}
       {!NATIVE_WINDOW_BUTTONS && (
         <div className="brand" aria-hidden>
@@ -67,6 +81,10 @@ function BarToggleButton() {
     <button
       // 不用 .title-btn 的 on（那条会把图标转 45°，是给齿轮「设置打开中」用的）
       className="title-btn"
+      // 必须登记给原生：`.titlebar.native-btns` 会把这一排网页图标整体让位
+      // （visibility:hidden + pointer-events:none）。没登记的按钮原生不画、网页又被藏起来，
+      // 结果就是这颗按钮彻底消失。data-sym 由 IconCompact / IconRestoreBar 自带。
+      data-native-btn="bar-toggle"
       title={title}
       aria-label={title}
       aria-pressed={shown}
@@ -91,6 +109,7 @@ function GridButton() {
   return (
     <button
       className={`title-btn grid ${active ? "on" : ""}`}
+      data-native-btn="grid"
       title={title}
       aria-label={title}
       aria-pressed={active}
@@ -202,7 +221,7 @@ function TabStrip() {
           {sessions.length > 0 && <CloseButton view="new" title={t("tabs.closeDraft")} />}
         </div>
       )}
-      <button className="tab-add" title={t("tabs.newTip")} aria-label={t("tabs.newTip")} onMouseDown={keepFocus} onClick={store.newTab}>
+      <button className="tab-add" data-native-btn="new-tab" title={t("tabs.newTip")} aria-label={t("tabs.newTip")} onMouseDown={keepFocus} onClick={store.newTab}>
         <IconPlus size={16} />
       </button>
     </div>

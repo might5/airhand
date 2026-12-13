@@ -311,23 +311,36 @@ struct DockIconButtonStyle: ButtonStyle {
     }
 }
 
-/// 渐变的主按钮
+/// 主按钮：**背景交给系统材质**（液态玻璃），不再自绘渐变
+///
+/// 原来这里是「品牌色渐变实底 + 深色字」：那段自绘背景既不是系统材质，又和 iOS 26 的
+/// 控件观感对不上（WEB-02 / A-06 要求控件层优先删掉自定义背景）。现在背景统一走 `orbGlass`
+/// 这个唯一入口（iOS 26 上是 `glassEffect(.regular)`，老系统退回单层 `.ultraThinMaterial` 底）。
+/// 高度 52pt、圆角 16、`.headline` 字号与按压缩放反馈一概不变。
+///
+/// 禁用态不再用「半透明色块」暗示，改成文字降透明 + 整块略微透明：玻璃本身不收颜色，
+/// 表达可用性的只能是内容。
 struct PrimaryButtonStyle: ButtonStyle {
     var enabled = true
+    /// 保留参数：老调用点仍按品牌色传参。玻璃不染色，这个值不再上背景（保持源码兼容）
     var fill: LinearGradient = Theme.gradient
     var text: Color = .white
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundStyle(text)
+            .foregroundStyle(text.opacity(enabled ? 1 : 0.45))
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background(fill.opacity(enabled ? 1 : 0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .orbGlass(RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+            .opacity(enabled ? 1 : 0.55)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .opacity(configuration.isPressed ? 0.9 : 1)
             .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }
 }
 
+/// 次按钮：同样去掉自绘的实色底与描边，背景走系统玻璃
+///
+/// `fill` / `line` 保留只为兼容老调用点（它们逐处传了首页的 soft / edge 色），不再上屏。
+/// `minHeight` 44pt 是 HIG 的触控目标下限，圆角 12、`.subheadline` 字重与按压缩放不变。
 struct SecondaryButtonStyle: ButtonStyle {
     var tint: Color = Theme.text
     var fill: Color = Theme.cardHi
@@ -338,8 +351,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .foregroundStyle(tint)
             .padding(.horizontal, 14)
             .frame(minHeight: 44)  // HIG 触控目标下限 44pt
-            .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(line))
+            .orbGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.spring(duration: 0.2), value: configuration.isPressed)
     }

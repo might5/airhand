@@ -6,6 +6,7 @@ import { type MsgKey, t, useT } from "../lib/i18n";
 import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { LocalFiles } from "../lib/files";
 import { errorText, noticeText, problemText, sessionStateText } from "../lib/messages";
+import { useNativeBar } from "../lib/nativeBar";
 import { CODEC_LABEL, codecMark } from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useSessionTitle, useStore, type TouchMode } from "../lib/store";
@@ -348,7 +349,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const immersive = useStore((st) => st.immersive);
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
-  const [menu, setMenu] = useState<Menu>(null);
+  // 工具栏上这些菜单和标题栏的设置 / 服务器详情共用一个开关（store 的 openMenu，全应用一份）：
+  // 同一时刻只允许一个展开，点另一个按钮时先前那个先收回，不会几块面板一起浮在画面上
+  const menu = useStore((st) => st.openMenu) as Menu;
+  const setMenu = (m: Menu | ((cur: Menu) => Menu)) => {
+    const cur = store.get().openMenu as Menu;
+    store.setOpenMenu(typeof m === "function" ? m(cur) : m);
+  };
   /** 电源菜单里点了「断开连接」：先亮成确认态，再点一次才真的断开 */
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   /** 被控端是桌面系统（mac / Windows / Linux）时才能在菜单里让对方重建一次采集 */
@@ -367,6 +374,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
       s.closedReason?.kind === "hostKeyChanged");
   const toolbarRef = useRef<HTMLElement>(null);
   const reveal = useToolbarReveal(immersive, toolbarRef);
+
   // 信息栏只有一行：宽度不够时先丢 直连/中转 → 编码软硬 → 码率/分辨率，再把设备名压短，
   // 最后才把左侧按钮逐个收进收纳区（右端的电源、收纳按钮钉住不动）
   const nameRef = useRef<HTMLSpanElement>(null);
@@ -435,6 +443,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const [barOpen, setBarOpen] = useState(false);
   // 窗口模式看设置里的偏好（右上角按钮切换）；全屏看鼠标有没有碰到顶端；专注模式看悬浮球
   const shown = overlay ? (immersive ? reveal : barOpen) : barShown;
+  // 工具栏浮条 / 沉浸工具条：macOS 上这一条整块交给原生画——材质 + 图标 + 文字（见 lib/nativeBar.ts）。
+  // 为什么不是 nativeGlass：玻璃挂在 webview 之下时被舞台实底挡住，透不出来；改成玻璃压在网页之上以后，
+  // 网页画的按钮文字会被材质糊掉，所以这一条的图标和文字也必须由原生画。
+  // 只有真的露出来的时候才挂——收起时那条被平移到画面外面去了，原生侧不该跟过去
+  const toolbarNative = useNativeBar("session-bar", toolbarRef, shown);
   // 菜单关掉后键盘回到远程画面（例如按 Esc 关掉画质面板后接着打字）
   const closeMenu = useCallback(() => {
     setMenu(null);
@@ -606,12 +619,12 @@ export function SessionView({ s }: { s: RemoteSession }) {
       style={barHeight > 0 ? ({ "--bar-h": `${barHeight}px` } as CSSProperties) : undefined}
     >
       {immersive && <div className="hot-edge" />}
-      <header ref={toolbarRef} className={`toolbar ${shown ? "revealed" : ""}`}>
+      <header ref={toolbarRef} className={`toolbar ${shown ? "revealed" : ""} ${toolbarNative ? "native" : ""}`}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}
         <div className={`addr ${overlay && multi ? "has-switch" : ""}`}>
           {overlay && multi ? (
             // 全屏时看不到标签栏：在这里切换到其它连接
-            <div className="menu-anchor addr-switch">
+            <div className="menu-anchor addr-switch" data-tool="sessions">
               <button
                 className={`addr-title switcher ${menu === "sessions" ? "on" : ""}`}
                 title={t("session.switchSession")} aria-label={t("session.switchSession")}
@@ -665,7 +678,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
         <div className={`tb-right ${toolsOpen ? "tools-open" : ""}`} ref={toolsRightRef}>
           {/* 收纳按钮：钉在最左端（学 macOS 菜单栏：右边不动，塞不下的从左边收走）。
               收着的时候它躺在按钮组左边，点一下把收起来的按钮从左边铺回这一行，再点收起 */}
-          <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`}>
+          <div className={`menu-anchor tb-more ${bar.hidden.length > 0 || toolsOpen ? "" : "hide"}`} data-tool="__more">
             <button
               className={`tb-btn icon ${toolsOpen ? "on" : ""}`}
               title={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })} aria-label={toolsOpen ? t("session.toolsLess") : t("session.toolsMore", { n: bar.hidden.length })}
@@ -1085,7 +1098,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </div>
             )}
             {/* 三种显示模式各占一格按钮，按「专注 → 窗口 → 全屏」排（跟 macOS 菜单栏右上角那排开关一个手感：
-                点一下切过去、当前那个高亮），实际大小（1:1）跟在这三个后面 */}
+                点一下切过去、当前那个高亮）。原来跟在后面的「实际大小（1:1）」已按用户要求移除：
+                这一排只留显示模式，缩放方式回到默认的自适应（见 lib/session.ts 的 scaleMode） */}
             <button
               className={`tb-btn icon ${toolOff("focus")} ${viewMode === "focus" ? "on" : ""}`}
               data-tool="focus"
@@ -1110,22 +1124,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
             >
               <IconExpand size={17} />
             </button>
-            <button
-              className={`tb-btn ${toolOff("native")} ${s.scaleMode === "native" ? "on" : ""}`}
-              data-tool="native"
-              title={t("view.native")} aria-label={t("view.native")}
-              onClick={() => {
-                s.setScaleMode(s.scaleMode === "native" ? "fit" : "native");
-                s.focus();
-              }}
-            >
-              <span className="tb-tag">1:1</span>
-            </button>
             <span className={`tb-sep ${toolOff("__sep")}`} data-tool="__sep" />
             {/* 电源按钮：下一级是断开连接，桌面被控端还能让对方重开一次采集（画面静默失效时救画面） */}
             <div className={`menu-anchor ${toolOff("power")}`} data-tool="power">
               <button
-                className={`tb-btn icon danger ${menu === "power" ? "on" : ""}`}
+                className={`tb-btn icon power ${menu === "power" ? "on" : ""}`}
                 title={t("session.power")} aria-label={t("session.power")}
                 onClick={() => toggleMenu("power")}
               >
@@ -1192,9 +1195,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
             <button className="tb-btn icon" data-key="focus"><IconCompact size={17} /></button>
             <button className="tb-btn icon" data-key="window"><IconRestoreBar size={17} /></button>
             <button className="tb-btn icon" data-key="fullscreen"><IconExpand size={17} /></button>
-            <button className="tb-btn" data-key="native"><span className="tb-tag">1:1</span></button>
             <span className="tb-sep" data-key="__sep" />
-            <button className="tb-btn icon danger" data-key="power"><IconPower size={17} /></button>
+            <button className="tb-btn icon power" data-key="power"><IconPower size={17} /></button>
             <button className="tb-btn icon" data-key="__more"><IconChevron size={16} /></button>
           </div>
           {/* 专注模式把标题栏也收起来了，窗口上就没有能拖的地方（画面上的按下全发给对方）：
@@ -1203,6 +1205,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
           {compact && api.frame && (
             <button
               className="tb-btn icon tb-grip"
+              // 原生工具条里这颗按钮不发光标点击，按下去由 glass.rs 发起一次窗口拖动（见 BarSlot.drag）
+              data-native-drag="1"
               title={t("session.dragWindow")} aria-label={t("session.dragWindow")}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;

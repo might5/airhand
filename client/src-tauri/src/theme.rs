@@ -43,6 +43,10 @@ impl Theme {
     }
 
     /// 实际是不是深色。跟随系统时问系统，问不到（macOS、Linux）时为 `None`：窗口建好之后再按窗口的外观定
+    ///
+    /// macOS / Windows 的窗口都是透明的（底下是系统材质或挂在 webview 之下的玻璃），不铺窗口底色，
+    /// 所以这条链路只在 Linux / 网页版上用到；macOS 构建里它是死代码，不是漏删。
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn dark(self) -> Option<bool> {
         match self {
             Theme::System => system_dark(),
@@ -52,9 +56,11 @@ impl Theme {
     }
 }
 
-/// 窗口的底色：和界面的 `--bg` 一样（见 styles.css），三个平台都用。
-/// 窗口必须是不透明的：网页首帧画出来之前，用户看到的就是这层深色底，
-/// 而不是 WKWebView 默认的白色 under-page（那是"打开控制台闪一下白"的来源）
+/// 窗口的底色：和界面的 `--bg` 一样（见 styles.css）。只在窗口不透明的平台上用（Linux / 网页版）：
+/// 网页首帧画出来之前，用户看到的就是这层深色底，而不是 WKWebView 默认的白色 under-page
+/// （那是"打开控制台闪一下白"的来源）。macOS / Windows 的窗口是透明的，铺底色会把底下的材质挡死，
+/// 所以在这个平台上是死代码，不是漏删。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn background(dark: bool) -> Color {
     // 与 styles.css 的 --bg 一致：窗口建好之前先铺这个色，界面画出来时不会闪一下
     if dark {
@@ -77,6 +83,7 @@ fn system_dark() -> Option<bool> {
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn system_dark() -> Option<bool> {
     None
 }

@@ -27,6 +27,19 @@
   --well: #141414;
   /* 弹出层：中性灰实底，比 --bg 亮一档（同一套灰，只靠明暗分层），盖在任何东西上都看得清 */
   --pop: #262626;
+  /* 承载文字的玻璃衬底（见文件末尾「功能层的材质」一节）。
+   * 弹层 `.popover` 与标签栏 `.titlebar` 的原生玻璃挂在 webview **之下**（behindWindow），
+   * 只能采到窗口之外的像素——也就是桌面壁纸。正文压在它上面就等于压在壁纸上：壁纸一换成
+   * 亮蓝色，灰色副标题直接消失（0.4.11 的可读性问题就是这个）。所以这两层里凡是带文字的，
+   * 必须先在文字底下铺一档近实底：取 --pop / --bg 的 90%，玻璃只留一成氛围，
+   * 而底色对任意壁纸都几乎不变（纯白壁纸 + 深色弹层：--text 9.8:1、--text-2 4.3:1、--text-3 3.4:1）。
+   * 改这两个值必须同步 scripts/check-design.mjs 的 GLASS_TEXT_MIN_ALPHA 下限。 */
+  --scrim: rgba(38, 38, 38, 0.9);
+  --scrim-bar: rgba(28, 28, 28, 0.9);
+  /* 离线胶囊：不透明红调底 + 亮红字。原来是 10% 透明红底，压在壁纸上等于没有底，只剩白字悬空 */
+  --offline-bg: #3a2427;
+  --offline-bg-hover: #492d31;
+  --offline-text: #ffb3ba;
   /* 一级面（卡片）：和设备行同一套灰，实色，不叠白光 */
   --surface: #262626;
   /* 输入槽的实底：--well 叠在 --surface 上的实际颜色（焦点格用它压住渐变填充） */
@@ -44,10 +57,26 @@
   --line-3: #404040;
   --hover: #262626;
   --hover-2: #2f2f2f;
+  /* 标题栏 / 标签栏里的图标按钮（.title-btn / .tab-add / .tab-close）**不再由网页画盘**：
+   * 那一片「半透明圆 + 1px 描边 + 上沿内高光」是守则 G-02 / WEB-02 明令禁止的手工玻璃。
+   * 整颗按钮现在由系统画（macOS：NSButton + .glass 按钮样式，见 src-tauri/src/glass.rs 的
+   * title_buttons_sync），盘的大小、圆角、透明度、悬停提亮、按下回弹全由 macOS 给。
+   * 这里只剩两档纯色反馈，供没有原生材质的平台、以及系统降级时兜底：悬停一档极淡填充，
+   * 按下一档稍实填充。没有描边、没有上沿内高光——那三样凑在一起就是假玻璃，一个都不要。 */
+  --icon-btn-hover: rgba(255, 255, 255, 0.1);
+  --icon-btn-press: rgba(255, 255, 255, 0.16);
   /* 文字：暖白 / 暖灰，纯中性，不用偏冷的蓝白 */
   --text: #f1f0ed;
   --text-2: #a2a19c;
   --text-3: #8e8d89;
+  /* 工具条 / 图标按钮上的**图标**色：比正文再高一档（0.4.13）。
+   * 图标不是网页画的：macOS 上工具条整块由原生画（见 src-tauri/src/glass.rs 的
+   * tinted_symbol），SF Symbol 走的是 hierarchical 渲染，次要层会被系统压到约 50% 不透明度。
+   * 用 --text-2（#a2a19c）画在 --pop（#262626）上，主层 5.5:1、次要层只剩 2.8:1，
+   * 整颗图标看上去发灰、发暗（用户反馈的「按钮太暗看不清」就是这一层）。
+   * 这里给一档接近纯白 / 近黑：主层 16.6:1、次要层 3.8:1，压在 --pop 和原生玻璃上都站得住。
+   * 原生侧还有一道兜底（glass.rs 的 icon_contrast_floor），网页报上来的任何暗色都会被抬到这个下限。 */
+  --icon: #ffffff;
   /* 品牌色收敛成一层「白金属」：主按钮、图标底用它，不再是紫蓝青渐变 */
   --brand-1: #faf9f6;
   --brand-2: #dedcd6;
@@ -57,6 +86,9 @@
   --on-brand: #0b0b0c;
   /* 唯一的彩色：极克制的暖沙，只用在焦点环和几处强调上 */
   --accent: #cbb896;
+  /* 工具条图标的「开启态」高亮（用户要的橙色）：一个图标同时表达三件事里的两件也能分清 ——
+     亮着=开着、橙=当前这一档，深色底上 7.4:1，一眼能看见又不像告警。 */
+  --hot: #ff9f45;
   --good: #4fb98a;
   --ok: #e0a94a;
   --bad: #f26574;
@@ -326,26 +358,42 @@ html.os-win .app:not(.immersive) > .main {
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
   mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
 }
+/* 标签上的关闭键：**就是一粒叉，没有盘**。
+ * 之前给这 20px 也套了一颗「描边 + 内高光」的玻璃盘，是过度设计：一排里三种直径的圆各飘各的，
+ * 关个标签也不该比标题栏那排系统按钮更花。系统的标签关闭键常态只是叉，鼠标压上去才给一档底色，
+ * 所以这里退回纯叉 + 一档悬停填充（--icon-btn-*）。 */
 .tab-close {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
+  /* 用 flex 居中而不是 grid + place-items：Chromium 里内联 SVG 作为 grid item 时，
+     20px 盒 + 12px 图标会被算到偏右 2px（实测 2x 截图墨迹中心比圆盘中心右 4 设备像素），
+     叉看起来就往右飘。flex 居中实测 dx/dy 均为 0。 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: none;
   color: var(--text-3);
   opacity: 0;
   transition:
     opacity 0.1s,
-    background 0.1s;
+    background 0.1s,
+    color 0.1s;
 }
 .tab:hover .tab-close,
 .tab.active .tab-close {
   opacity: 1;
 }
 .tab-close:hover {
-  background: var(--hover-2);
+  background: var(--icon-btn-hover);
   color: var(--text);
+}
+.tab-close:active {
+  background: var(--icon-btn-press);
 }
 /* 标签挤得很窄时只留图标（当前标签还留着关闭按钮） */
 @container (max-width: 84px) {
@@ -361,6 +409,8 @@ html.os-win .app:not(.immersive) > .main {
     display: none;
   }
 }
+/* 新建标签（＋）：和右边那排 .title-btn 同一个规格（28px 点击区），但同样**不自己画盘**。
+ * macOS 26+ 上整颗由系统玻璃按钮画（data-native-btn="new-tab"），这里只提供几何与兜底反馈。 */
 .tab-add {
   flex-shrink: 0;
   width: 28px;
@@ -368,15 +418,20 @@ html.os-win .app:not(.immersive) > .main {
   margin-left: 2px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 50%;
+  border: 0;
+  background: none;
   color: var(--text-2);
   transition:
     background 0.12s,
     color 0.12s;
 }
 .tab-add:hover {
-  background: var(--surface-3);
+  background: var(--icon-btn-hover);
   color: var(--text);
+}
+.tab-add:active {
+  background: var(--icon-btn-press);
 }
 
 /* 标签栏右侧：服务器状态、设置 */
@@ -384,7 +439,7 @@ html.os-win .app:not(.immersive) > .main {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding: 0 8px 0 6px;
 }
 /* 右边没有窗口按钮（macOS、网页版）：离窗口边缘远一点 */
@@ -393,13 +448,17 @@ html.os-web .title-actions {
   padding-right: 12px;
 }
 
+/* 服务器状态胶囊：和右边那几颗图标键**同高同档**（36px 高、18px 全圆角）。
+ * 原生化之后材质由 AppKit 画（NSButton + .glass + Capsule，见 glass.rs 的 build_title_button），
+ * 这里只留几何与保底底色 —— 没有原生材质时（非 macOS / 系统降级 / 旧系统）是一块中性实色胶囊，
+ * 不是 CSS 假玻璃。宽度本来就被文字撑开，高度跟随图标键，一排才对得齐中线。 */
 .server-ind {
-  height: 28px;
+  height: 36px;
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 11px 0 10px;
-  border-radius: 14px;
+  padding: 0 14px 0 13px;
+  border-radius: 18px;
   border: 1px solid var(--edge);
   background: var(--surface-1);
   font-size: 12px;
@@ -428,15 +487,19 @@ html.os-web .title-actions {
 .server-ind.connecting .dot {
   background: var(--ok);
 }
+/* 离线：必须是不透明底。胶囊挂在标签栏上，而标签栏这块的原生玻璃在 webview 之下，
+   透出来的是桌面壁纸——原来那层 10% 透明红压上去等于没有，白字/亮红字直接悬空在壁纸内容上，
+   亮壁纸下彻底读不出来（0.4.11 的第三处问题）。这里改成实底红调 + 亮红字，底色与壁纸无关。 */
 .server-ind.offline {
-  color: #ffa3ac;
-  background: rgba(255, 93, 108, 0.1);
-  border-color: rgba(255, 93, 108, 0.26);
+  color: var(--offline-text);
+  background: var(--offline-bg);
+  border-color: rgba(255, 93, 108, 0.34);
 }
 .server-ind.offline:hover,
 .server-ind.offline.on {
-  background: rgba(255, 93, 108, 0.16);
-  border-color: rgba(255, 93, 108, 0.4);
+  /* 悬浮/展开时只提亮一档，仍旧不透明 */
+  background: var(--offline-bg-hover);
+  border-color: rgba(255, 93, 108, 0.48);
 }
 .server-ind.offline .dot {
   background: var(--bad);
@@ -447,12 +510,25 @@ html.os-web .title-actions {
   animation: pulse 1.2s infinite;
 }
 
+/* 多屏总览（.title-btn.grid）/ 工具栏显示收起 / 设置这几颗图标按钮。
+ * **不自己画盘**：之前那一片「30px 半透明圆 + 1px 极淡描边 + 上沿 inset 高光」就是想用 CSS 复刻
+ * 系统工具栏的玻璃键，属于守则 G-02 / WEB-02 禁止的手工玻璃——三种直径的圆飘不到一条中线上，
+ * 上沿高光把光学重心顶上去、整排往下坠，按下态的"凹面"也不是系统那套回弹，观感永远差半口气。
+ * 现在整颗交给系统（macOS 26+：NSButton + .glass 按钮样式，见 src-tauri/src/glass.rs 的
+ * title_buttons_sync）：盘的大小、圆角、透明度、悬停提亮、按下回弹都由 macOS 给，网页只留几何。
+ * 这里保留的只有：
+ *   几何  —— 36px 点击区（与系统标题栏控件同档）、图标居中；
+ *   兜底  —— 没有原生材质时（非 macOS、系统降级、旧系统）hover / active 各一档纯色填充，
+ *            没有描边、没有上沿高光；开启态只把图标提亮，不铺常驻盘。
+ * 原生化之后这一层的 svg 由 `.titlebar.native-btns` 整块让位，见下方那条规则。 */
 .title-btn {
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
+  border-radius: 50%;
+  border: 0;
+  background: none;
   color: var(--text-2);
   transition:
     background 0.12s,
@@ -461,16 +537,60 @@ html.os-web .title-actions {
 .title-btn svg {
   transition: transform 0.3s ease;
 }
-.title-btn:hover,
-.title-btn.on {
-  background: var(--surface-3);
+/* 开启态：交给系统的 pressed 盘（原生那边 setState:1），网页只把图标提亮 */
+.title-btn.on,
+.title-btn[aria-pressed="true"] {
   color: var(--text);
+}
+/* 悬停写在 on 之后：开着的那颗被指着时也要有反馈 */
+.title-btn:hover,
+.title-btn.on:hover,
+.title-btn[aria-pressed="true"]:hover {
+  background: var(--icon-btn-hover);
+  color: var(--text);
+}
+.title-btn:active,
+.title-btn.on:active,
+.title-btn[aria-pressed="true"]:active {
+  background: var(--icon-btn-press);
 }
 .title-btn.on svg {
   transform: rotate(45deg);
 }
 /* 多屏总览的 on 只是「正在看总览」，不像设置的齿轮那样要转成叉，图标保持原样 */
 .title-btn.grid.on svg {
+  transform: none;
+}
+
+/* ───────── 原生按钮上屏之后：网页这层让位 ─────────
+ *
+ * macOS 26+ 上这排图标按钮已经由系统画在 webview 之上了（glass.rs 的 title_buttons_sync：
+ * NSButton + .glass 按钮样式）。材质、圆角、悬停提亮、按下回弹全部来自系统，网页再画一遍就是
+ * 两层叠在一起——所以这里把网页那层整块撤掉：底色、描边、悬停填充一律清空，图标本身藏起来
+ * （系统用 SF Symbol 画同一颗图标），只保留布局占位——几何还在靠它量，报给原生。
+ *
+ * 不用 opacity:0 让位：父级 opacity < 1 是整组合成，设置按钮上那颗「有新版本」小点会被一起抹掉。
+ * 小点是状态标记不是材质，仍旧由网页画，所以按元素分别撤（底色 + 图标），小点留着。
+ * pointer-events 也一并关掉：上面盖着真正的系统按钮，网页这颗不该再接到任何一次点击。 */
+.titlebar.native-btns .title-btn,
+.titlebar.native-btns .tab-add,
+.titlebar.native-btns .server-ind {
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+/* 状态胶囊同理：底色、圆角、圆点、文字全由原生那颗玻璃键画，网页只留宽度给原生量。
+ * 圆点亮起来的光晕和脉冲是网页的表达，原生化后也不该再叠在系统胶囊上。 */
+.titlebar.native-btns .server-ind .dot,
+.titlebar.native-btns .server-ind .server-ind-text {
+  visibility: hidden;
+}
+.titlebar.native-btns .title-btn > svg,
+.titlebar.native-btns .tab-add > svg {
+  visibility: hidden;
+}
+/* 齿轮开到 45° 那个旋转是网页兜底时才有的表达；原生化后开启态由系统的 pressed 盘表达 */
+.titlebar.native-btns .title-btn.on > svg {
   transform: none;
 }
 
@@ -1234,6 +1354,17 @@ kbd {
   transform: translateX(16px);
   background: #141415;
 }
+/* 弹层里除 button 之外的可聚焦控件（开关、下拉、勾选框）也要有键盘焦点环。
+   工具条整块让位给原生绘制后（见文件末尾「工具条整块让位」那一段），键盘能到达的可见区域
+   主要就是弹层，焦点落在这里必须看得见——`button:focus-visible` 那条规则盖不到这些控件。
+   开关本体是 38x22 的小胶囊，环向外偏 2px，不贴着描边。 */
+.switch:focus-visible,
+.popover select:focus-visible,
+.popover input:not([type="range"]):focus-visible,
+.popover [tabindex]:not(button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* ───────── 弹出层 ───────── */
 .menu-anchor {
@@ -1500,9 +1631,37 @@ kbd {
   overflow-x: hidden;
   overflow-y: auto;
   display: flex;
-  /* 首页底色取定稿截图上的 #1C1C1C：纯色，不带渐变、不带光晕 */
+  /* 首页底色仍是 #1C1C1C，但不再是一块死平的纯色：顶部一层自上打下来的白光、
+   * 底部一层压深的暗角，页面本身先有"上亮下暗"的空间，卡片才有地方浮。
+   * 这两层只改明暗，不带颜色，深色下也不会像品牌光晕那样发花 */
   padding: 44px 24px 104px;
-  background: var(--bg);
+  background:
+    var(--bg-noise) 0 0 / 128px 128px repeat,
+    radial-gradient(72% 44% at 50% -14%, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 72%),
+    radial-gradient(96% 52% at 50% 114%, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0) 74%),
+    var(--bg);
+  /* 首页三层的前后关系：输入卡最靠前、设备行居中、底部文案胶囊最靠后。
+   * 深色下 --lift 是 none（大范围黑投影在深底上会压出一圈"暗云"），所以分层靠
+   * 「页面明暗自上而下 + 卡面明度差 + 顶边一线高光 + 收紧的小投影」叠出来 */
+  --nt-shadow-1:
+    inset 0 1px 0 rgba(255, 255, 255, 0.075), 0 2px 6px rgba(0, 0, 0, 0.4),
+    0 16px 30px -14px rgba(0, 0, 0, 0.7);
+  /* 设备行是「贴在地上的瓦片」：靠顶边一线高光和贴地 1px 影立起来。
+   * 大半径软影在深底上不会读成"浮起"，反而像卡片周围被压黑了一圈、看着凹下去 */
+  --nt-shadow-2:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.45),
+    0 6px 14px -11px rgba(0, 0, 0, 0.6);
+  --nt-shadow-3: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+/* 深底渐变的阶梯（用户看到的"一圈一圈的光晕"）：上面那两层径向渐变在 #1C1C1C 上
+ * 只有 10~18 个 8bit 色阶可用，跨度又铺满整页，于是每级 1/255 的色阶都成了一圈可见的
+ * 环带。纯 CSS 调色改不掉量化误差，只能叠一层极细噪点做抖动（dither）：把每个色阶的
+ * 边界打散成随机颗粒，眼睛读到的还是那条平滑的明暗过渡。
+ * 噪点做进 .newtab 自己的背景层（而不是 ::before 绝对定位层）：.newtab 是滚动容器，
+ * 背景跟着元素走，整页到哪都有噪点。颗粒强度由 SVG 里的 rect opacity 控制，
+ * 深色 0.035、浅色 0.014（浅底对比低，给多了能看见颗粒）。 */
+:root {
+  --bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
 }
 .nt-wrap {
   position: relative;
@@ -1511,17 +1670,6 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 30px;
-}
-/* 卡片后面不再放光团；留一条极淡的竖向辅助线，只是让版面有个骨架 */
-.nt-wrap::before {
-  content: "";
-  position: absolute;
-  left: -28px;
-  top: 8px;
-  bottom: 8px;
-  width: 1px;
-  background: var(--line);
-  pointer-events: none;
 }
 .nt-wrap > * {
   position: relative;
@@ -1536,13 +1684,15 @@ kbd {
   align-self: center;
   padding: 22px 24px;
   border-radius: 16px;
-  /* 登录 / 控制码卡：和下方 .device-item 设备行**同一套卡面**（白光 5.5%→2% 叠在 #1C1C1C 上），
+  /* 登录 / 控制码卡：和下方 .device-item 设备行**同一套卡面配方**（白光叠在 #1C1C1C 上），
+   * 但它是首页第一层——卡面比起设备行再提亮半档（28 盖 24/26），描边也亮一档，
+   * 底下压一层收紧的小投影、顶边压一线白光，浮在页面之上
    * 以前是实色 #252a36（偏蓝），和下面的设备行摆在一起像两块不同产品的卡 */
-  background: var(--surface);
-  border: 1px solid var(--edge);
+  background: linear-gradient(180deg, #2f2f2f 0%, #272727 100%);
+  border: 1px solid var(--edge-2);
   /* 深底上不要大黑投影：0 24px 56px 那层会把卡片下方压成比背景暗一截的一片"暗云"，
-     左右两侧又只压一点点，看上去就是一圈不均匀的脏影。分层交给 1px 边框和卡面明度差。 */
-  box-shadow: var(--lift);
+     左右两侧又只压一点点，看上去就是一圈不均匀的脏影。分层交给明度差 + 顶边高光 + 收紧的小投影 */
+  box-shadow: var(--nt-shadow-1);
 }
 /* 标题与提示在卡片外、左对齐（与移动端首页同一结构） */
 .nt-sec-head {
@@ -1706,9 +1856,10 @@ kbd {
   color: var(--text-2);
   white-space: nowrap;
   pointer-events: none;
+  /* 第三层：纯装饰的文案胶囊，压在最后面——只剩一线顶边高光，不抢视线 */
   background: var(--surface-2);
   border: 0.8px solid var(--edge-2);
-  box-shadow: var(--lift);
+  box-shadow: var(--nt-shadow-3);
 }
 
 /* 我的设备 */
@@ -1814,9 +1965,10 @@ kbd {
   min-height: 62px;
   padding: 9px 8px 9px 10px;
   border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--edge);
-  box-shadow: var(--lift);
+  /* 第二层：卡面比方框卡暗半档、比页面亮一档，顶亮底暗一点点，读成"贴在地上的瓦片" */
+  background: linear-gradient(180deg, #282828 0%, #232323 100%);
+  border: 1px solid var(--edge-2);
+  box-shadow: var(--nt-shadow-2);
   cursor: pointer;
   outline: none;
   transition:
@@ -1826,8 +1978,12 @@ kbd {
 }
 .device-item:hover,
 .device-item:focus-visible {
+  /* 悬停：卡面整体抬亮一档，影也跟着收紧（渐变换成同高度的纯色，免得悬停时忽然变实） */
   background: var(--surface-3);
-  border-color: var(--edge-2);
+  border-color: var(--edge-3);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 4px rgba(0, 0, 0, 0.45),
+    0 10px 20px -12px rgba(0, 0, 0, 0.65);
 }
 .device-item:not(.disabled):not(.editing):active {
   transform: translateY(1px);
@@ -2288,6 +2444,22 @@ kbd {
   padding: 0;
   justify-content: center;
 }
+/* 图标单独一档亮色（--icon），按钮上的文字仍是 --text-2：文字读的是字形本身，图标是
+   hierarchical 渲染的多层图形，次要层被系统压到 50% 不透明度，同色看着明显更暗（见 --icon 注释）。
+   原生画图标时取的是这些 svg 自己的计算色（lib/nativeBar.ts 的 textColorOf），所以这一条同时
+   决定了网页与原生两侧的图标亮度，不会出现「一半亮一半灰」。
+   hover / 选中态不再改图标色（以前 hover 时图标跟着变 --text，其实就是现在这档亮度）。 */
+.tb-btn svg,
+.icon-btn svg {
+  color: var(--icon);
+}
+/* 静息态把图标亮度压 20%（0.8），鼠标停上来才回到全亮：这一排图标没有常驻底色，靠这点亮度差
+   就能看出指针正指着哪一颗，也不用给每颗按钮铺一块底。原生工具条那侧同一个效果由
+   glass.rs 的 paint_bar 按 hover 槽自己算（原生上屏时网页 pointer-events 已关掉、:hover 不命中，
+   报上去的颜色只有静息那一档），这条只管降级回网页实色时的手感。 */
+.tb-btn:not(:hover) svg {
+  opacity: 0.8;
+}
 /* 抓手：专注模式下按住它拖窗口（没有标题栏可拖） */
 .tb-grip {
   cursor: grab;
@@ -2296,10 +2468,34 @@ kbd {
 .tb-grip:active {
   cursor: grabbing;
 }
-.tb-btn:hover,
-.tb-btn.on {
+.tb-btn:hover {
   color: var(--text);
   background: var(--surface-3);
+}
+/* 开启态（.on）不铺底色块，只把图标点亮：原生工具条会把按钮的 backgroundColor 原样画成
+   一块实心方块，压在玻璃材质上就是个"黑底"，看着像没画完。改成图标自己换一档高亮色，
+   网页与原生两边读的是同一个 `svg` 计算色（见 lib/nativeBar.ts 的 textColorOf），观感一致。 */
+.tb-btn.on {
+  color: var(--text);
+}
+/* 开启态统一用橙色（--hot），不分按钮：金色在深玻璃上太接近普通图标的白，看不出"开着"。 */
+.tb-btn.on svg {
+  color: var(--hot);
+}
+/* 电源键是唯一的例外：红色是它的语义（按下去就断开连接），不是"开着"的意思。
+   菜单展开态会给它挂上 .on，上面那条 --hot 会把它染成橙色，所以这里连同 .on 一起钉回 --danger，
+   展开与否都是一颗红电源。hover 时底色铺红，图标跟着翻白，和 .danger:hover 的规则对齐。 */
+.tb-btn.power,
+.tb-btn.power.on,
+.tb-btn.power.on svg {
+  color: var(--danger);
+}
+.tb-btn.power:hover {
+  color: #fff;
+  background: rgba(229, 72, 77, 0.9);
+}
+.tb-btn.power:hover svg {
+  color: #fff;
 }
 .tb-btn.danger:hover {
   color: #fff;
@@ -2351,16 +2547,6 @@ kbd {
   .tb-btn > span:not(.tb-dot) {
     display: none;
   }
-  /* 「1:1」这种纯文字按钮没有图标可退，窄屏也得留着字 */
-  .tb-btn > span.tb-tag {
-    display: inline;
-  }
-}
-/* 实际大小（1:1）按钮上的字样：纯文字，别让它比图标按钮宽太多 */
-.tb-tag {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.2px;
 }
 @container toolbar (max-width: 720px) {
   .popover {
@@ -2968,9 +3154,12 @@ kbd {
   /* 收起态没有投影：元素只是往上平移出可视区，仍然在绘制，
      带 shadow 的话向下 22px 的偏移 + 56px 的模糊会渗进画面顶部，看起来像蒙了一层灰。 */
   box-shadow: none;
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+  /* 滑入过程里只跑 transform：box-shadow 那条过渡每帧都要按新偏移重算一次 56px 模糊
+   * （外投影 + 内高光两层），整条浮条跟着重绘，是「弹出来卡卡的」网页这一侧的成本。
+   * 影子不做过渡、随 revealed 直接到位，肉眼几乎看不出差别。
+   * will-change 把这一条提到合成层，translateY 就只剩合成，不牵动子树重绘。 */
+  will-change: transform;
+  transition: transform 0.2s ease;
 }
 
 /* 专注模式：宽度和全屏用同一条公式（三个模式的条一样长），居中浮在画面上。
@@ -3013,9 +3202,10 @@ kbd {
   /* 下拉面板要能溢出这一条（所以不设 overflow: hidden） */
   overflow: visible;
   visibility: visible;
+  /* 同 bar-overlay：滑入只跑 transform + opacity，影子不做过渡；提合成层减少逐帧重绘 */
+  will-change: transform;
   transition:
     transform 0.2s ease,
-    box-shadow 0.2s ease,
     opacity 0.15s ease;
 }
 .session-view.float-bar .toolbar.revealed,
@@ -3460,6 +3650,12 @@ input[type="range"]::-webkit-slider-thumb {
   /* 浅底凹槽：只留一丝，深了像脏印子 */
   --inset-1: inset 0 1px 2px rgba(17, 20, 28, 0.09);
   --pop: #ffffff;
+  /* 玻璃衬底 / 离线胶囊：浅色那一套（语义见文件开头的 --scrim 注释） */
+  --scrim: rgba(255, 255, 255, 0.9);
+  --scrim-bar: rgba(238, 240, 242, 0.9);
+  --offline-bg: #fbe4e7;
+  --offline-bg-hover: #f7d3d8;
+  --offline-text: #a32330;
   --surface: #ffffff;
   --well-solid: #e9eaee;
   --line: #e6e6e9;
@@ -3467,15 +3663,23 @@ input[type="range"]::-webkit-slider-thumb {
   --line-3: #cdcdd3;
   --hover: #e6e8ec;
   --hover-2: #dee1e6;
+  /* 图标按钮的两档纯色反馈（语义见文件开头 --icon-btn-hover 那一段）：浅色下换成极淡的黑。
+     原生按钮在 macOS 26+ 上由系统画盘，这里只是没有原生材质时的兜底。 */
+  --icon-btn-hover: rgba(0, 0, 0, 0.07);
+  --icon-btn-press: rgba(0, 0, 0, 0.12);
   --text: #1b1b1e;
   --text-2: #55555c;
   --text-3: #717177;
+  /* 图标色（语义见 :root 那一段）：浅色外观下是近黑，主层 19:1、次要层 3.4:1 */
+  --icon: #17171a;
   /* 主按钮、图标底在浅色下是深墨色，字反过来用浅色 */
   --brand-1: #2c2c31;
   --brand-2: #1a1a1d;
   --brand-3: #3d3d44;
   --on-brand: #fbfbfc;
   --accent: #846836;
+  /* 浅底上的同一种橙：压深到 5.5:1，白底上不刺眼也读得清 */
+  --hot: #a8500a;
   --good: #117b59;
   --ok: #98600e;
   --bad: #c53846;
@@ -3504,6 +3708,9 @@ input[type="range"]::-webkit-slider-thumb {
   --sheen: inset 0 0 0 1px transparent;
   --well: #141414;
   --pop: #262626;
+  /* 舞台/弹窗里变量换回深色那一套，衬底必须跟着换：留着浅色那份白底，
+     弹层就是「白底 + 深色主题的浅色字」，比不铺底还糟 */
+  --scrim: rgba(38, 38, 38, 0.9);
   --surface: #262626;
   --well-solid: #181818;
   --line: #2b2b2b;
@@ -3518,8 +3725,9 @@ input[type="range"]::-webkit-slider-thumb {
   --shadow-soft: 0 10px 30px rgba(0, 0, 0, 0.28);
   color-scheme: dark;
 }
-/* 深色底上原本写死的几处浅色状态文字，浅色外观下用深一点的同色系 */
-:root[data-theme="light"] .server-ind.offline,
+/* 深色底上原本写死的几处浅色状态文字，浅色外观下用深一点的同色系。
+   离线胶囊不在这组里：它的前景由 --offline-text 给（浅色下 #a32330，压在 --offline-bg
+   浅红底上 5.6:1），换成 --bad 只有 4.1:1，12px 小字不达标 */
 :root[data-theme="light"] .am-update.failed,
 :root[data-theme="light"] .sp-invalid,
 :root[data-theme="light"] .error-box,
@@ -3574,9 +3782,26 @@ input[type="range"]::-webkit-slider-thumb {
  * 上面加一层顶部白光的径向渐变（浅色下白光=提亮，不会像暗色光晕那样压出暗云），
  * 下面转成极缓的竖向渐变，页面本身先有一个"上亮下暗"的空间感，卡片再靠 --lift 浮在上面。 */
 :root[data-theme="light"] .newtab {
+  /* 浅底上拉大渐变的对比本身就低（白→#eff2f5 只有几级色阶），噪点只留一点点防带，
+     给多了会在白底上看见颗粒，所以浅色换一版更淡的噪点（rect opacity 0.014） */
+  --bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.014'/%3E%3C/svg%3E");
   background:
+    var(--bg-noise) 0 0 / 128px 128px repeat,
     radial-gradient(92% 44% at 50% -10%, #ffffff 0%, rgba(255, 255, 255, 0) 78%),
     linear-gradient(180deg, #fafcfd 0%, #eff2f5 36%, #dfe4ea 100%);
+  /* 浅色下三层同样排：输入卡最前（贴边一层压轮廓 + 离地一层 + 散开一层）、设备行居中、文案胶囊最轻 */
+  --nt-shadow-1:
+    0 1px 2px rgba(17, 20, 28, 0.08), 0 6px 14px rgba(17, 20, 28, 0.08),
+    0 20px 40px rgba(17, 20, 28, 0.13);
+  --nt-shadow-2:
+    0 1px 2px rgba(17, 20, 28, 0.07), 0 4px 10px rgba(17, 20, 28, 0.06),
+    0 12px 26px rgba(17, 20, 28, 0.1);
+  --nt-shadow-3: 0 1px 2px rgba(17, 20, 28, 0.06), 0 6px 16px rgba(17, 20, 28, 0.09);
+}
+/* 浅色下卡面回到纯白：深色那几层渐变是给 #2b2b2b 一族用的，浅底上会显脏 */
+:root[data-theme="light"] .nt-card,
+:root[data-theme="light"] .device-item {
+  background: var(--surface);
 }
 /* 首页卡面：浅色下描边改成一点点柔和黑线（比 --edge #dcdce1 更细更柔），和三级投影一起给出层次 */
 :root[data-theme="light"] .nt-card,
@@ -3602,10 +3827,6 @@ input[type="range"]::-webkit-slider-thumb {
 /* 上面这条比 :focus-within 的特异性高，焦点态要显式补回来，否则强调色描边会被吃掉 */
 :root[data-theme="light"] .nt-search:focus-within {
   border-color: var(--accent);
-}
-/* 版面骨架竖线：--line #e6e6e9 压在渐变底上等于看不见，浅色下换成一点点黑，保留"骨架"的意思 */
-:root[data-theme="light"] .nt-wrap::before {
-  background: rgba(17, 20, 28, 0.08);
 }
 
 /* 专注模式的悬浮球：底色、描边、投影原本是按「常驻在深色画面上」写死的深色，
@@ -3746,14 +3967,14 @@ html.os-mac .titlebar.native-buttons::after {
   pointer-events: none;
 }
 
-/* 窗口底色的分层（窗口层的材质见 src-tauri/src/lib.rs 的 windowEffects）：
-   窗口最底下铺的是系统的材质——macOS 26 起是 Liquid Glass 的 regular 变体，更早的系统是
-   「窗口背面」（UnderWindowBackground）。按 Apple HIG《Materials》，Liquid Glass 只用在功能层：
-   * 功能层 = 顶部标签栏这一条，保持透明，让玻璃连着桌面/背后的窗口透出来（玻璃自己会模糊、调明暗）；
-   * 内容层不用 Liquid Glass（HIG 明确说内容层不该用，会打乱层次、压不住内容），
-     换成一层厚的等效材质：实色 --bg + 原来那层很淡的顶光，保证列表和远程画面上的字有足够对比度。
-   窗口本身是透明的（lib.rs 里的 transparent(true)），所以 html/body 不能铺底色，
-   否则会把最底下的玻璃整个盖住 */
+/* 窗口底色的分层（窗口层没有材质：lib.rs 的 macOS 分支是 transparent(true)，连
+   set_background_color 都跳过——窗口底色只要是不透明色，就会把挂在 webview 之下的玻璃挡死）。
+   同一处位置从下往上依次是：
+     NSWindow（透明）→ 矩形玻璃（系统材质，glass.rs）→ WKWebView（网页画的文字 / 图标 / 远程画面）
+   * 功能层 = 顶部标签栏这一条 + 浮在画面上的浮条 / 弹层，材质由原生视图给；
+   * 内容层不用 Liquid Glass（HIG 明确说内容层不该用），仍旧是实色 --bg，保证列表和远程画面上
+     的字有足够对比度，也保证玻璃不会盖到画面上去（没有错层）。
+   窗口透明之后 html/body 不能铺底色，否则会把挂在下面的玻璃整个盖住 */
 html.os-mac,
 html.os-mac body {
   background: transparent;
@@ -3765,10 +3986,31 @@ html.os-mac .app:not(.immersive) {
 html.os-mac .app:not(.immersive) > .main {
   background: var(--bg);
 }
+/* 标签栏条带自己的底。窗口透明之后这一条不能空着，否则桌面像素直接从标题栏透上来，
+   标签、服务器指示、自绘按钮全压在桌面内容上，读不清。
+   两种底二选一：
+   1) `.native`（见 lib/nativeGlass.ts，TitleBar 把这一条报给原生）：glass.rs 给这条挂一块
+      矩形玻璃，玻璃在 webview 之下，而网页在这一条没有铺任何不透明像素，所以玻璃真的透得出来，
+      网页这层同时让位成 transparent；
+   2) 其余场合（非 macOS、系统要求降低透明度 / 提高对比度、玻璃后端建不出来、首帧还没挂上）
+      铺一档中性实色 --bg —— 这一档也是首帧的底：窗口一建好就显示，网页还没画时看到的必须是
+      深色实底，不能是桌面。 */
+html.os-mac .titlebar {
+  background: var(--bg);
+}
+/* 原生玻璃挂上后（`.native`）：**不再整条让成 transparent**。
+   这块玻璃是 behindWindow —— 挂在 webview 之下、只采得到窗口之外的像素，也就是桌面壁纸；
+   标签栏上的标签文字、服务器胶囊、窗口按钮全都由网页画在它上面，整条一透明就等于让这些字
+   直接压在壁纸上。所以这里留一成玻璃做氛围，其余铺成 --scrim-bar（--bg 的 90%）：
+   底色对任意壁纸都几乎不变，深/浅两色下正文都 ≥ 9:1、次要文字 ≥ 4.8:1。 */
+html.os-mac .titlebar.native {
+  background: var(--scrim-bar);
+}
 /* 系统开了「降低透明度」：不让玻璃透出来，整窗铺实色（内容层本来就是实色，这里连标签栏一起） */
 @media (prefers-reduced-transparency: reduce) {
   html.os-mac .app:not(.immersive),
-  html.os-mac .app:not(.immersive) > .main {
+  html.os-mac .app:not(.immersive) > .main,
+  html.os-mac .titlebar {
     background: var(--bg);
   }
 }
@@ -3777,11 +4019,18 @@ html.os-mac .app:not(.immersive) > .main {
  * 按 Apple HIG《Materials》：Liquid Glass 只给「控制和导览元素」那层功能层用，而且
  * 必须是系统给的材质——网页里拿模糊 + 高光 + 透镜边缘仿出来的不是系统玻璃，
  * 和系统自己的玻璃叠在一起时两层材质互相打架，这正是之前越改越乱的原因。
- * 所以网页这层不再做任何"玻璃感"：功能层（工具栏浮条、悬浮球、当前标签、弹层）
- * 用 HIG 认可的中性实色面 + 细分隔线 + 标准投影来分层，文字对比度不随底下的
- * 远程画面内容变化；内容层（列表、卡片、远程画面、设置面板主体）本来就是实底。
- * 真正的 NSGlassEffectView/Liquid Glass 只能由原生的控件层给出（网页是单层合成，
- * 玻璃盖上去会连带盖住控件自己的文字），所以不在这里用 CSS 假装。 */
+ *
+ * 所以这里分两套，同一块元素按运行情况二选一：
+ * 1) 真材质：功能层（工具栏浮条、沉浸工具条、弹层）的原生玻璃由 src-tauri/src/glass.rs
+ *    的矩形玻璃视图画（NSGlassEffectView，取不到退回 NSVisualEffectView），网页只算位置
+ *    （见 lib/nativeGlass.ts）。玻璃挂上后元素带 `.native`，下面那条让位规则把底色、描边、
+ *    投影全部交出去，网页这层只剩内容与点击。
+ * 2) 实色兜底：原生不上报的场合（非 macOS、系统开了「降低透明度 / 提高对比度」、元素被推出
+ *    画面、玻璃后端建不出来）仍旧用 HIG 认可的中性实色面 + 细分隔线 + 标准投影来分层，
+ *    文字对比度不随底下的远程画面内容变化。
+ * 内容层（列表、卡片、远程画面、设置面板主体）本来就是实底，两套都不动它。
+ * 网页是单层合成，玻璃盖上去会连带盖住控件自己的文字——所以 CSS 一律不假装玻璃，
+ * 真正的材质只由原生视图给（WEB-01 / A-06 / A-07）。 */
 html.os-mac .session-view.bar-overlay .toolbar.revealed,
 html.os-mac .session-view.float-bar .toolbar.revealed,
 html.os-mac .session-view:has(.popover) .toolbar,
@@ -3793,7 +4042,70 @@ html.os-mac .popout.immersive .popout-bar.revealed {
     var(--sheen);
 }
 
-/* 悬浮球：常驻在画面上，实底 + 描边，亮背景上也分得清（不再用径向高光冒充玻璃） */
+/* 原生接管之后（元素的 `.native` 类，见 lib/nativeBar.ts / lib/nativeGlass.ts）：工具条这一层
+   的材质**和内容**都由 glass.rs 画在 webview **之上**（`addSubview:` 置顶：先材质、再内容视图）。
+   材质只有这样盖在上层才透得出来；而一旦盖上去，系统玻璃会对底下做透镜与模糊，网页画在下面的
+   按钮文字 / 图标就会被一起糊掉——所以内容也得交给原生画（图标用 SF Symbol、文字用原生文本）。
+   网页这一层因此只剩「占位 + 上报几何与样式」两件事：整块必须彻底不可见，否则原生画的文字会和
+   网页的同一份文字重叠成双影。opacity / pointer-events 只影响命中与合成，不影响布局与
+   getComputedStyle，所以 nativeBar.ts 那边照样能量到尺寸、颜色、字号，几何上报不受影响；
+   点击由原生内容视图接住，再 `airhand-native-bar` 事件回来触发同一颗按钮原来的 onClick。
+   回退开关：lib/nativeBar.ts 的 `NATIVE_BARS` 与 glass.rs 的 `mac::NATIVE_BARS` 同时置 false，
+   元素就不会带 `.native`，自动退回下面那套实色兜底。
+   已知限制（0.4.12 复核后仍然留给下一轮）：整块不可见之后，键盘 Tab 进工具条时网页那圈的
+   `:focus-visible` 焦点环也看不见了；而且 `visibility: hidden` 本身就把这颗按钮踢出了 Tab 序，
+   键盘根本到不了这里。要补，得在 glass.rs 那侧给 BarView 加键盘接管（acceptsFirstResponder +
+   Tab/Shift-Tab 在各 slot 间轮转 + 回车/空格触发 emit_click）并自己画焦点环——BarView 现在
+   一行键盘代码都没有，这属于新做一块能力，不是改个样式，且没法在改样式的这轮里验证到可交付，
+   所以本轮只保证了「键盘能到达的弹层」里的焦点可见（见 .switch:focus-visible 那条），
+   工具条的键盘可达性明确留待下一轮。 */
+html.os-mac .session-view.bar-overlay .toolbar.native,
+html.os-mac .session-view.float-bar .toolbar.native,
+html.os-mac .session-view:has(.popover) .toolbar.native,
+html.os-mac .popout:not(.immersive) .popout-bar.native,
+html.os-mac .popout.immersive .popout-bar.revealed.native {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  /* 让位用 visibility 而不是 opacity：opacity 属于「整组合成」，父级一旦小于 1，子树里任何
+     元素都无法局部恢复（子元素写 opacity:1 也没用），而工具条里还挂着下拉菜单（`.popover`，
+     走 nativeGlass 那条路，不进原生绘制），父级一透明就连菜单一起被抹掉——现象正是「按钮点
+     得下去、菜单不出来」。visibility 可被子元素用 `visible` 单独恢复，所以菜单还能画、还能点。
+     两者都不影响布局，`getComputedStyle` 与 `getBoundingClientRect` 照常可量（见 nativeBar.ts）。 */
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 下拉菜单是被摘出来的那一块：重新可见、可点（`pointer-events` 同样可被子元素恢复，
+   而 `opacity` 不行）。菜单不进原生绘制（nativeBar.ts 的 `skipped()`），这里放行不会双影。 */
+html.os-mac .session-view.bar-overlay .toolbar.native .popover,
+html.os-mac .session-view.float-bar .toolbar.native .popover,
+html.os-mac .session-view:has(.popover) .toolbar.native .popover,
+html.os-mac .popout:not(.immersive) .popout-bar.native .popover,
+html.os-mac .popout.immersive .popout-bar.revealed.native .popover {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 弹层（菜单、下拉面板、画质面板、设置浮窗）：**不再挂玻璃，改成实底面板**（0.4.13）。
+   用户的原话是「点开后的菜单没必要做玻璃，做成和系统关于里一样的质感」——系统的「关于本机」
+   就是一块不发光的实色面板：整块 --pop 铺满、1px 常规描边、一层中性投影，没有任何透光。
+   为什么不能留玻璃：弹层走过两条玻璃路线都不成立——挂在 webview 之下（behindWindow）时，
+   采到的是桌面壁纸，正文压上去就跟着壁纸变（0.4.11 的可读性事故）；挂在之上又会把网页画的
+   正文糊掉、得把内容也搬去原生画（那是整块新增设计）。实底一次解决两个问题：正文对比度恒定，
+   也没有材质与内容谁先谁后的问题。
+   连带影响：Popover.tsx 不再调用 lib/nativeGlass.ts，元素上不再有 `.native`；
+   glasses 的入口只剩标签栏（TitleBar.tsx）。scripts/check-design.mjs 里「玻璃层上的文字必须有
+   衬底」这条检查从此针对 `html.os-mac .popover` 本身（实底，天然过）。 */
+html.os-mac .popover {
+  background: var(--pop);
+  border-color: var(--edge-2);
+  box-shadow:
+    var(--shadow),
+    var(--sheen);
+}
+
+/* 悬浮球（实色兜底）：常驻在画面上，实底 + 描边，亮背景上也分得清（不再用径向高光冒充玻璃） */
 html.os-mac .orb {
   background: #161618;
   border-color: var(--edge-3);
@@ -3810,9 +4122,11 @@ html.os-mac .orb:active {
   transform: scale(0.94);
 }
 /* macOS：球本体不是网页画的，是一颗系统材质的玻璃按钮（NSGlassEffectView，
-   见 src-tauri/src/glass.rs）。Apple HIG 要求功能层的材质必须是系统给的，
-   网页仿不出来，硬仿还会和系统玻璃互相打架。这颗元素只剩「占位 + 算位置」，
-   位置报给原生，指针也不拦（球由原生视图自己接）。 */
+   见 src-tauri/src/glass.rs，由 FloatingBall.tsx 的 GLASS_ENABLED 打开）。
+   Apple HIG 要求功能层的材质必须是系统给的，网页仿不出来，硬仿还会和系统玻璃互相打架。
+   玻璃挂上后这颗元素只剩「占位 + 算位置」：位置报给原生，指针也不拦（球由原生视图自己接），
+   所以整颗不可见。上面那套实色只留给原生没接管的场合——非 macOS，以及 macOS 上系统要求
+   降级（下面的 prefers-reduced-transparency / prefers-contrast 分支）或玻璃建不出来时。 */
 html.os-mac .orb.native {
   opacity: 0;
   pointer-events: none;
@@ -3837,14 +4151,8 @@ html.os-mac[data-theme="light"] .tab.active {
   box-shadow: 0 1px 2px rgba(15, 15, 20, 0.06);
 }
 
-/* 弹层（菜单、下拉面板）：临时浮在画面之上，实底 + 投影，压在任何内容上都读得清 */
-html.os-mac .popover {
-  background: var(--pop);
-  border-color: var(--edge-2);
-  box-shadow:
-    var(--shadow),
-    var(--sheen);
-}
+/* 弹层（菜单、下拉面板）的实底 + 投影见上面「功能层的材质」一节里 `html.os-mac .popover` 那条
+   （0.4.13 起不再挂原生玻璃，全站只有这一处定义，避免两条同样的规则各自长毛）。 */
 
 /* 系统开了「降低透明度 / 提高对比度」：HIG 要求这时不出现任何半透明面，
    一律退回实底并把描边提亮 */
@@ -3859,11 +4167,36 @@ html.os-mac .popover {
     background: var(--pop);
   }
 }
+/* 图标按钮同样受这条约束。这个降级下原生按钮不上屏（useNativeTitleButtons 直接返回 false），
+   网页这侧就只有纯色反馈：悬停 / 按下各换一档**实色**面，不出现任何半透明面。 */
+@media (prefers-reduced-transparency: reduce) {
+  .title-btn:hover,
+  .title-btn.on:hover,
+  .title-btn[aria-pressed="true"]:hover,
+  .tab-add:hover,
+  .tab-close:hover {
+    background: var(--surface-3);
+  }
+  .title-btn:active,
+  .title-btn.on:active,
+  .title-btn[aria-pressed="true"]:active,
+  .tab-add:active,
+  .tab-close:active {
+    background: var(--hover-2);
+  }
+}
+/* 提高对比度：这个降级下原生按钮同样不上屏，网页这侧必须让按钮自己看得出边界，
+   所以只在这里给一圈实描边（--edge-3）——那是可见性要求，不是拿它去模拟玻璃。 */
 @media (prefers-contrast: more) {
   html.os-mac .session-view .toolbar.revealed,
   html.os-mac .popover,
   html.os-mac .orb {
     border-color: var(--edge-3);
+  }
+  .title-btn,
+  .tab-add,
+  .tab-close {
+    border: 1px solid var(--edge-3);
   }
 }
 
@@ -3905,6 +4238,12 @@ html.os-linux .win-btn {
     background: Canvas;
     border-bottom: 1px solid CanvasText;
   }
+  /* macOS 的标签栏平时让位给原生玻璃（`html.os-mac .titlebar.native` 是 transparent）。
+     高对比模式下系统只重映射程序画的颜色，不保证原生材质还看得清，这里把底强制压回 Canvas，
+     宁可不要玻璃也不能让桌面内容从标题栏透上来。 */
+  html.os-mac .titlebar.native {
+    background: Canvas;
+  }
   /* 窗口按钮：高对比下 hover 的红色会被系统改写成 ButtonText，统一按系统按钮来 */
   .win-btn {
     color: ButtonText;
@@ -3937,6 +4276,24 @@ html.os-linux .win-btn {
   .toolbar {
     background: Canvas;
     border-bottom: 1px solid CanvasText;
+  }
+  /* 图标按钮的玻璃底在高对比下换成系统按钮面：半透明白在这里会被系统整片改写，
+     不如直接用 ButtonFace / ButtonBorder，图标靠 systems 的 ButtonText 保证对比 */
+  .title-btn,
+  .title-btn:hover,
+  .title-btn.on,
+  .title-btn[aria-pressed="true"],
+  .title-btn:active,
+  .tab-add,
+  .tab-add:hover,
+  .tab-add:active,
+  .tab-close,
+  .tab-close:hover,
+  .tab-close:active {
+    background: ButtonFace;
+    border: 1px solid ButtonBorder;
+    box-shadow: none;
+    color: ButtonText;
   }
 }
 

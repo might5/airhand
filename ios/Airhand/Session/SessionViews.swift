@@ -449,28 +449,12 @@ struct TurnOrb: View {
         // 卡片固定成正方形（和 Android 的 `TurnOrb`、桌面端的 `.turn-orb` 同一个尺寸）：
         // 长宽比不再跟着文案和尺寸那行的长短走
         .frame(width: Self.cardSide, height: Self.cardSide)
-        // 深色玻璃：material 打底（自带模糊与通透），再压一层薄薄的卡片色，最后一道由亮到暗的描边，
-        // 不用纯色块——纯色块就是「廉价感」的来源
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(Theme.cardHi.opacity(0.55))
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.16), Color.white.opacity(0.04)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-        )
-        .shadow(color: .black.opacity(0.45), radius: 24, x: 0, y: 12)
+        // 卡片浮在远程画面之上（功能层），材质必须由系统给：走 `orbGlass` 这一个入口
+        // （iOS 26 上是 `glassEffect(.regular)`，老系统退回单层 `.ultraThinMaterial` +
+        // 细描边）。原来那套「material 打底 + 卡片色叠一层 + 白渐变内高光描边」是自绘模拟，
+        // 不算系统玻璃（WEB-02 / A-06），已整块去掉，也不再额外给玻璃压一层投影。
+        // 尺寸、圆角 22、文字与转屏动画都没动。
+        .orbGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .onAppear { outer = true; inner = true }
         .preferredColorScheme(.dark)
     }

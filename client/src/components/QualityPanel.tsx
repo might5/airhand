@@ -242,6 +242,8 @@ export function QualityPanel({
 
   if (embed) return <div className="quality-panel embed">{body}</div>;
   return (
+    // 「更多」面板也是功能层的一块弹层：材质由玻璃层统一给（外面的 Popover 已经接了
+    // 原生玻璃与让位，见 lib/nativeGlass.ts），这里不再自己叠任何背景/描边。
     <Popover className="quality-panel" onClose={onClose}>
       {body}
     </Popover>

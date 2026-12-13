@@ -137,7 +137,12 @@ const PAIRS = [
   ['--text', ['--bg', '--pop']],
   ['--text-2', ['--bg', '--pop']],
   ['--text-3', ['--bg', '--pop']],
+  // 工具条图标（--icon，0.4.13）：图标是 SF Symbol 的 hierarchical 渲染，次要层约 50% 不透明，
+  // 主层这一档必须够亮/够深，次要层才站得住（3:1 是图形元素的下限，见 WCAG 1.4.11）
+  ['--icon', ['--bg', '--pop']],
   ['--accent', ['--bg', '--pop']],
+  // 工具条图标开启态（--hot，橙色）：图标是图形元素，3:1 是底线，这里按文字档 4.5:1 卡
+  ['--hot', ['--bg', '--pop']],
   ['--good', ['--bg', '--pop']],
   ['--ok', ['--bg', '--pop']],
   ['--bad', ['--bg', '--pop']],
@@ -272,9 +277,140 @@ for (const f of tsxFiles) {
   }
 }
 
+/* ---------------- 检查 5：玻璃层上的文字必须有衬底 ----------------
+ *
+ * 背景（0.4.11 的可读性事故）：弹层 `.popover` 与标签栏 `.titlebar` 的原生玻璃由
+ * src-tauri/src/glass.rs 挂在 webview **之下**（behindWindow），只采得到窗口之外的像素，
+ * 也就是桌面壁纸。这两层里一旦把网页底色让成 transparent，正文就是压在壁纸上——壁纸换成
+ * 亮蓝色，灰色副标题（--text-3）当场消失，白字悬空。
+ *
+ * 所以凡是「承载文字 + 底下是 behindWindow 玻璃」的容器，必须声明一档近实底衬底：
+ * 不透明度 >= GLASS_TEXT_MIN_ALPHA，并且把衬底压在三种最坏壁纸（纯白 / 纯黑 / 高饱和蓝）上，
+ * 正文 >= 4.5:1、次要文字 >= 3:1（深浅两色都要过）。缺衬底或者衬底太透，这里直接报错。
+ */
+const GLASS_TEXT_MIN_ALPHA = 0.85;
+
+/** 最坏情况壁纸：纯白、纯黑、高饱和蓝（用户截图里那张） */
+const WALLPAPERS = [
+  { name: '纯白', c: { r: 255, g: 255, b: 255, a: 1 } },
+  { name: '纯黑', c: { r: 0, g: 0, b: 0, a: 1 } },
+  { name: '高饱和蓝', c: { r: 30, g: 111, b: 255, a: 1 } },
+];
+
+const GLASS_TEXT_SURFACES = [
+  {
+    // 0.4.13 起弹层不再挂原生玻璃（Popover.tsx 不再调 nativeGlass），自己就是一块实底面板；
+    // 这里继续把它列进来，是因为「正文底下必须有实底」这条要求对弹层依然成立（--pop 全不透明，天然过），
+    // 将来谁再把它的底色让成 transparent / 半透明，这条检查会立刻报出来。
+    sel: 'html.os-mac .popover',
+    label: '弹层（设置 / 视频设置浮窗 / 各下拉菜单）',
+    texts: ['--text', '--text-2', '--text-3'],
+  },
+  {
+    sel: 'html.os-mac .titlebar.native',
+    label: '标签栏（标签文字、服务器状态胶囊）',
+    texts: ['--text', '--text-2'],
+  },
+  {
+    sel: '.server-ind.offline',
+    label: '顶部「离线」状态胶囊',
+    texts: ['--offline-text'],
+  },
+];
+
+/** 取某条选择器最后一条声明块（层叠里最后一条最接近生效值） */
+function lastBlockFor(selector) {
+  let body = null;
+  const re = /([^{}]+)\{/g;
+  let m;
+  while ((m = re.exec(css))) {
+    const prelude = m[1];
+    // 前导部分可能是上一条规则的尾巴（`}` 之后），只取最后一行
+    const sels = prelude
+      .split('\n')
+      .pop()
+      .split(',')
+      .map((s) => s.trim());
+    let depth = 1;
+    let i = re.lastIndex;
+    const start = i;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth++;
+      else if (css[i] === '}') depth--;
+      i++;
+    }
+    if (sels.includes(selector)) body = css.slice(start, i - 1);
+    re.lastIndex = i;
+  }
+  return body;
+}
+
+function declOf(block, prop) {
+  const re = new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;]+)`, 'i');
+  const m = block?.match(re);
+  return m ? m[1].trim() : null;
+}
+
+const glassTextRows = [];
+for (const surface of GLASS_TEXT_SURFACES) {
+  const block = lastBlockFor(surface.sel);
+  let problem = null;
+  let alpha = null;
+  if (!block) {
+    problem = `找不到 ${surface.sel} 的声明块`;
+  } else {
+    const raw = declOf(block, 'background-color') ?? declOf(block, 'background');
+    const ref = raw?.match(/^var\((--[a-z0-9-]+)\)$/i);
+    if (!raw || /^(transparent|none)$/i.test(raw)) {
+      problem = `${surface.sel} 没有衬底（background: ${raw ?? '未声明'}），文字会直接压在壁纸上`;
+    } else if (ref) {
+      // token 在深/浅两套里各算一次：两边都必须够不透明
+      for (const [themeName, tokens] of [
+        ['dark', dark],
+        ['light', light],
+      ]) {
+        const c = resolve(ref[1], tokens);
+        if (!c) {
+          problem = `${surface.sel} 的衬底 ${raw} 在 ${themeName} 主题里解析不出来`;
+          continue;
+        }
+        if (c.a < GLASS_TEXT_MIN_ALPHA) {
+          problem = `${surface.sel} 的衬底 ${raw} 在 ${themeName} 主题里只有 ${Math.round(c.a * 100)}% 不透明（下限 ${Math.round(GLASS_TEXT_MIN_ALPHA * 100)}%）`;
+        }
+        // 衬底压在三种最坏壁纸上，再逐档正文算对比度
+        for (const wp of WALLPAPERS) {
+          const base = flatten(c, wp.c);
+          for (const t of surface.texts) {
+            const fg = resolve(t, tokens);
+            if (!fg) continue;
+            const ratio = contrast(fg, base);
+            const need = t === '--text' || t === '--offline-text' ? 4.5 : 3;
+            if (ratio < need) {
+              problem = `${surface.sel} 在 ${themeName} 主题 + ${wp.name}壁纸下：${t} 只有 ${ratio.toFixed(2)}:1（要求 ${need}:1）`;
+            }
+          }
+        }
+        if (themeName === 'dark') alpha = Math.round(c.a * 100) / 100;
+      }
+    } else {
+      const c = parseColor(raw);
+      if (!c) {
+        problem = `${surface.sel} 的衬底 ${raw} 解析不出来`;
+      } else if (c.a < GLASS_TEXT_MIN_ALPHA) {
+        alpha = Math.round(c.a * 100) / 100;
+        problem = `${surface.sel} 的衬底 ${raw} 只有 ${Math.round(c.a * 100)}% 不透明（下限 ${Math.round(GLASS_TEXT_MIN_ALPHA * 100)}%）`;
+      } else {
+        alpha = Math.round(c.a * 100) / 100;
+      }
+    }
+  }
+  glassTextRows.push({ sel: surface.sel, label: surface.label, alpha, problem });
+}
+
 /* ---------------- 报告 ---------------- */
 
 const fails = contrastRows.filter((r) => !r.passAA);
+const glassFails = glassTextRows.filter((r) => r.problem);
 
 const report = {
   css: relative(ROOT, CSS_PATH),
@@ -285,6 +421,7 @@ const report = {
     worst: [...contrastRows].sort((a, b) => a.ratio - b.ratio).slice(0, 8),
   },
   typography: { tiers: fontTiers, tierCount: fontTiers.length, under11px: tinyText },
+  glassText: { minAlpha: GLASS_TEXT_MIN_ALPHA, rows: glassTextRows, fails: glassFails },
   motion: { backdropBlurDeclarations: backdropBlurs.length, mediaQueries: mediaQueries.length },
   flags,
   breakpoints,
@@ -313,6 +450,16 @@ if (AS_JSON) {
     for (const f of fails) {
       L.push('  ' + f.theme.padEnd(6) + f.fg.padEnd(12) + f.bg.padEnd(10) + f.ratio + ':1');
     }
+  }
+  L.push('');
+  L.push('【玻璃层文字衬底】behindWindow 玻璃上的文字必须有近实底衬底');
+  L.push(`  不透明度下限 ${Math.round(GLASS_TEXT_MIN_ALPHA * 100)}%，且要在纯白/纯黑/高饱和蓝壁纸下达标`);
+  for (const r of glassTextRows) {
+    L.push(
+      `  ${r.problem ? '❌' : '✅'} ${r.label}` +
+        (r.alpha !== null ? `（衬底 ${Math.round(r.alpha * 100)}%）` : '') +
+        (r.problem ? `\n     ${r.problem}` : ''),
+    );
   }
   L.push('');
   L.push('【字号】各平台均要求正文不小于 11px（移动端建议 14px 起）');
@@ -348,6 +495,12 @@ if (AS_JSON) {
   console.log(L.join('\n'));
 }
 
-if (STRICT && (fails.length > 0 || !flags.prefersReducedMotion || !flags.focusVisible)) {
+if (
+  STRICT &&
+  (fails.length > 0 ||
+    glassFails.length > 0 ||
+    !flags.prefersReducedMotion ||
+    !flags.focusVisible)
+) {
   process.exit(1);
 }

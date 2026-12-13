@@ -81,6 +81,12 @@ interface State {
   barShown: boolean;
   /** 原生菜单 / Command+, 要求打开设置面板：每次加一，设置按钮看到变了就展开 */
   settingsSignal: number;
+  /**
+   * 当前展开的是哪个弹出层（工具栏菜单、标题栏的服务器详情 / 设置面板），null 是没有。
+   * 全应用共用这一个值：弹出层之间必须互斥，点另一个按钮时先前那个先收回；
+   * 各按钮不能各存一份开关状态，否则几块面板会同时浮在画面上
+   */
+  openMenu: string | null;
   /** 画面增强（所有会话通用，见 enhance.ts） */
   enhance: EnhanceLevel;
   /** 触摸方式：所有会话通用，记在本机（和手机端一样，见 store 的 setTouchMode） */
@@ -272,6 +278,7 @@ let state: State = {
   chrome: loadChrome(),
   barShown: loadBarShown(),
   settingsSignal: 0,
+  openMenu: null,
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
   adaptiveMode: loadAdaptiveMode(),
@@ -366,6 +373,14 @@ export const store = {
   },
   /** 要求打开设置面板（原生菜单的「设置…」、Command+,）：设置按钮自己听着 */
   askSettings: () => set({ settingsSignal: state.settingsSignal + 1 }),
+  /**
+   * 谁家的弹出层当前展开着（见 State 的 openMenu）。
+   * key 传 null 表示收起；传别的 key 就是「先收回原来那个、再展开这个」，一步到位，不会两块面板同时在
+   */
+  setOpenMenu: (openMenu: string | null) => {
+    if (openMenu === state.openMenu) return;
+    set({ openMenu });
+  },
   /** 窗口模式的工具栏展开 / 收起：只改可见性，不碰画面尺寸 */
   setBarShown: (barShown: boolean) => {
     if (barShown === state.barShown) return;

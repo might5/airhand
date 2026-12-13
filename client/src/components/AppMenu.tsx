@@ -28,14 +28,29 @@ import {
 import { Logo } from "./Logo";
 import { Popover } from "./Popover";
 
-/** 弹出层的开关：关掉后键盘回到远程画面 */
-function useMenu() {
-  const [open, setOpen] = useState(false);
+/**
+ * 弹出层的开关：关掉后键盘回到远程画面。
+ *
+ * 开关状态存在 store 的 openMenu 里（全应用一份），不各存各的：标题栏的服务器详情 / 设置，
+ * 和会话工具栏上那一排菜单必须互斥——点另一个按钮时，先前展开的那个先收回，
+ * 不会几块面板同时浮在画面上（见 store 的 setOpenMenu）
+ */
+function useMenu(key: string) {
+  const open = useStore((s) => s.openMenu === key);
   const close = useCallback(() => {
-    setOpen(false);
+    if (store.get().openMenu === key) store.setOpenMenu(null);
     focusActive();
-  }, []);
-  const toggle = useCallback(() => setOpen((o) => !o), []);
+  }, [key]);
+  const toggle = useCallback(() => {
+    store.setOpenMenu(store.get().openMenu === key ? null : key);
+  }, [key]);
+  const setOpen = useCallback(
+    (v: boolean) => {
+      const cur = store.get().openMenu;
+      store.setOpenMenu(v ? key : cur === key ? null : cur);
+    },
+    [key],
+  );
   return { open, close, toggle, setOpen };
 }
 
@@ -43,7 +58,7 @@ function useMenu() {
 
 export function SettingsButton() {
   const t = useT();
-  const { open, close, toggle, setOpen } = useMenu();
+  const { open, close, toggle, setOpen } = useMenu("app:settings");
   // 原生菜单的「设置…」和 Command+,：展开面板（已经展开就保持，别来回切）
   const settingsSignal = useStore((s) => s.settingsSignal);
   const seen = useRef(settingsSignal);
@@ -59,6 +74,7 @@ export function SettingsButton() {
     <div className="menu-anchor">
       <button
         className={`title-btn ${open ? "on" : ""}`}
+        data-native-btn="settings"
         title={title}
         aria-label={title}
         aria-expanded={open}
@@ -397,12 +413,17 @@ export function ServerIndicator() {
   const status = useStore(serverStatus);
   const server = useStore((s) => s.server);
   const app = useStore((s) => s.app);
-  const { open, close, toggle } = useMenu();
+  const { open, close, toggle } = useMenu("app:server");
   const label = t(`server.${server.state}`);
   return (
     <div className="menu-anchor">
+      {/* 这颗也是标题栏里的原生玻璃键，只是内容换成「圆点 + 文字」：data-native-text 给出
+          网页当前显示的那段字，圆点 / 文字的颜色由 nativeTitleButtons.ts 从计算样式里读，
+          原生按同一套玻璃底画成胶囊（形状、内距、悬停提亮全部来自 AppKit）。 */}
       <button
         className={`server-ind ${status} ${server.state === "connecting" ? "trying" : ""} ${open ? "on" : ""}`}
+        data-native-btn="server-status"
+        data-native-text={t(`server.short.${status}`)}
         title={`${t("server.title")} · ${label}${app && server.state === "connected" ? ` · ${app.server}` : ""}`} aria-label={`${t("server.title")} · ${label}${app && server.state === "connected" ? ` · ${app.server}` : ""}`}
         aria-expanded={open}
         onClick={toggle}

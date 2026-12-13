@@ -29,8 +29,8 @@ mod devices;
 mod e2e;
 mod ephemeral;
 mod fullscreen;
-// 原生玻璃后端：当前「先不做任何玻璃」，暂不启用（见下方 glass::init 的注释）。
-#[allow(dead_code)]
+// 原生玻璃后端：功能层的真实材质（悬浮球 + 工具栏浮条 / 弹层 / 沉浸工具条的矩形玻璃）。
+// 材质与退路都在 glass.rs 里，启用点是下方 `glass::init`（只在 macOS 上建视图）。
 mod glass;
 pub mod host;
 mod keychain;
@@ -329,13 +329,13 @@ fn open_console(app: &AppHandle) {
             .disable_drag_drop_handler()
             .theme(theme.native())
             .theme(theme.native());
-        // 窗口不透明，先铺一层和界面 --bg 完全一样的实色：网页首帧画出来之前，用户看到的是这层
-        // 深色底，而不是 WKWebView 默认的白色 under-page（0.4.7 就是这么做的，所以它开窗不闪白）。
-        // 窗口也不再 visible(false)：WKWebView 在没 order front 的窗口里会挂起渲染，
-        // 首帧被拖到显示之后才画，闪白只会更明显。
-        // Windows 例外：那边整窗透明、标题栏让给系统材质（见下面的 transparent + set_effects），
-        // 铺一层实色会把材质整片盖住，首帧防闪白改由界面自己的 --bg 兜底。
-        #[cfg(not(target_os = "windows"))]
+        // 窗口底色分端处理：
+        // * Windows：整窗透明、标题栏让给系统材质（见下面的 transparent + set_effects），铺一层实色会把
+        //   材质整片盖住，首帧防闪白改由界面自己的 --bg 兜底；
+        // * macOS：同样开透明（功能层的矩形玻璃要挂在 webview 之下才看得见，见 glass.rs），窗口层不能铺
+        //   任何实色——NSWindow 的 backgroundColor 只要是不透明色，就会把 webview 之下的玻璃挡死；
+        // * Linux / 网页版：窗口本来就是实底，铺一层和 --bg 完全一样的实色防首帧闪白。
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
         let builder = builder.background_color(theme::background(theme.dark().unwrap_or(true)));
         // 无边框：标题栏就是控制台顶部的标签栏（拖动、双击最大化、窗口按钮都由界面处理）。
         // macOS 保留系统的红绿灯按钮，叠在标签栏左侧（垂直居中于 52px 高的标签栏）
@@ -343,13 +343,24 @@ fn open_console(app: &AppHandle) {
         let builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            // 窗口本身是实底的（见上面的 background_color），【不在窗口层铺任何系统材质】。
-            // 按 Apple HIG《材质》的原文：Liquid Glass 是给「控制和导览元素」的功能层用的，
-            // 「不要在内容层中使用 Liquid Glass」；而窗口背景恰恰属于内容层，
-            // 之前把 Liquid Glass 铺成整窗最底层，等于让内容层坐在玻璃上，既违反规范，
-            // 又因为窗口变透明、露出 WKWebView 的白色 under-page，开窗时闪得更厉害。
-            // 玻璃只出现在功能层（标签栏、工具栏浮条、悬浮球、弹出层），由客户端自己控制，
-            // 见下面的 glass（原生 NSGlassEffectView）/ 样式里的 --glass-* 。
+            // 整窗透明（需要 tauri 的 macos-private-api，见 Cargo.toml 与 tauri.conf.json 的
+            // app.macOSPrivateApi）。透明只为一件事：功能层的矩形玻璃挂在 webview **之下**
+            // （glass.rs 的 attach_below_webview），窗口层只要画了底色，玻璃就永远露不出来。
+            //
+            // 叠放顺序（从下往上）：窗口（透明）→ 矩形玻璃（系统材质）→ WKWebView（网页画的文字/图标）
+            // → 悬浮球（原生视图）。文字由网页画在玻璃之上，所以不会被材质糊掉；
+            // 网页在内容区铺的是 --bg 实色（styles.css 的 html.os-mac 段），远程画面照旧压在最上面，
+            // 玻璃不会盖到视频上，没有错层。
+            //
+            // 透明之后的两个副作用都已在界面侧兜住：
+            //   · 网页首帧之前看到的不是白底而是桌面——所以窗口仍是一建好就显示（见下面的 visible），
+            //     标签栏那一条由样式铺一档中性实色（styles.css 的 .app > .titlebar），不会露出桌面；
+            //   · WKWebView 自己那层白色 under-page 由 glass::clear_webview_background 关掉。
+            //
+            // 【不在窗口层铺任何系统材质】：按 Apple HIG《材质》的原文，Liquid Glass 是给「控制和导览元素」
+            // 的功能层用的，「不要在内容层中使用 Liquid Glass」；窗口背景属于内容层。玻璃只出现在功能层，
+            // 由客户端自己控制，见 glass.rs（原生 NSGlassEffectView）/ 样式里的 --glass-* 。
+            .transparent(true)
             // 对齐系统原生窗口（标尺是 macOS 27 上的 Safari，实测于 1920×1020@1x）：
             // 统一标题栏高 52pt、红绿灯直径 14pt、圆心距窗口左边 26pt、距窗口顶 26pt、圆心间距 23pt。
             // tao 的 y 不是按钮位置，它只把标题栏容器高度设成「按钮高 + y」
@@ -374,14 +385,30 @@ fn open_console(app: &AppHandle) {
         let built = builder.build();
         match built {
             Ok(w) => {
-                // macOS / Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色
-                // （Windows 跳过：那边窗口是透明的，铺底色等于把系统材质盖掉）
-                #[cfg(not(target_os = "windows"))]
+                // Linux 问不到系统用深色还是浅色：窗口建好之后按窗口的外观定底色。
+                // macOS 跳过：窗口是透明的，set_background_color 会把不透明底色刷回去，
+                // webview 之下的功能层玻璃就被这层底色挡死了（Windows 同理）。
+                #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
                 if theme.dark().is_none()
                     && let Ok(t) = w.theme()
                 {
                     let _ =
                         w.set_background_color(Some(theme::background(t == tauri::Theme::Dark)));
+                }
+                // macOS：让 WKWebView 自己不画背景。窗口透明只能去掉 NSWindow 那层白，
+                // webview 内部还有一层白色 under-page，它会盖住挂在 webview 之下的矩形玻璃
+                // （见 glass.rs 的 attach_below_webview）。第一次在下面那段主线程任务里设；
+                // 网页加载过程中 wry 可能又把 drawsBackground 打开，所以过 400ms 补一次。
+                #[cfg(target_os = "macos")]
+                {
+                    let again = w.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        let run = again.clone();
+                        let _ = again.run_on_main_thread(move || {
+                            glass::clear_webview_background(run.app_handle(), CONSOLE);
+                        });
+                    });
                 }
                 // Windows 的系统背景材质：由 DWM 画（tauri 的 set_effects 在 Windows 上就是
                 // DwmSetWindowAttribute + DWMWA_SYSTEMBACKDROP_TYPE），不在网页层做 backdrop-filter。
@@ -410,6 +437,8 @@ fn open_console(app: &AppHandle) {
                     let _ = handle.run_on_main_thread(move || {
                         layout_title_bar(&target);
                         traffic_lights_now(&target);
+                        // 先关掉网页层自己的白底，否则它会把 webview 之下的功能层玻璃盖住
+                        glass::clear_webview_background(target.app_handle(), CONSOLE);
                         let _ = target.show();
                         let _ = target.set_focus();
                         settle_traffic_lights(&target);
@@ -1437,6 +1466,13 @@ pub fn run() {
             console_url,
             console_ready,
             glass::orb_sync,
+            glass::glass_rect_sync,
+            glass::glass_rect_hide,
+            glass::glass_bar_sync,
+            glass::glass_bar_content,
+            glass::glass_bar_hide,
+            glass::glass_title_buttons_sync,
+            glass::glass_title_buttons_hide,
             set_language,
             clipboard_text,
             set_fullscreen,
@@ -1500,12 +1536,12 @@ pub fn run() {
             if dev_controller {
                 set_mode(&handle, Mode::Controller);
             }
-            // 功能层的原生材质控件（悬浮球的玻璃球，见 glass.rs）：点击 / 拖动要回调网页。
-            // 当前阶段「先不做任何玻璃」：这里不建视图（玻璃后端 glass.rs 保留，命令 orb_sync 也还注册着），
-            // 悬浮球回到网页自己画的实色圆。恢复玻璃时把下面一行取消注释，并打开 FloatingBall.tsx 的 GLASS_ENABLED。
-            // glass::init(handle.clone());
+            // 功能层的原生材质控件（见 glass.rs）：悬浮球的玻璃球、工具栏浮条 / 弹层 / 沉浸工具条的矩形玻璃。
+            // 球的点击与拖动要回调网页，得先把 AppHandle 交给原生视图；必须进 macos 块——玻璃视图是 AppKit
+            // 的东西，别的平台上 glass::init 什么都不做，放在 cfg 外面只会变成一句空调用。
             #[cfg(target_os = "macos")]
             {
+                glass::init(handle.clone());
                 // 直接进入控制端时用不到被控端的权限，切回被控端时再请求
                 if !dev_controller {
                     host::macos::request_permissions();

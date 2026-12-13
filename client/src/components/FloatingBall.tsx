@@ -7,9 +7,10 @@
 // 工具栏是浮在画面上的一整条，球被拖进它那一块就会被完全盖住、再也点不到。
 // 工具栏的右边界会一直为它让出那一列（见 styles.css），所以二者始终是同一条横线。
 //
-// 当前阶段「先不做任何玻璃」：球由网页自己画——实色圆 + 描边 + 投影，不模糊不透光。
-// macOS 的原生玻璃后端（NSGlassEffectView，见 src-tauri/src/glass.rs）仍然留在仓库里，
-// 但由下面 GLASS_ENABLED 关掉，不建视图、不报位置、不接管点击。
+// macOS 上球的材质由原生的玻璃视图给（NSGlassEffectView，macOS 26+，取不到退回
+// NSVisualEffectView，见 src-tauri/src/glass.rs）：球上的图标也是原生用 SF Symbol 画的。
+// 这颗元素只剩「占位 + 算位置」——位置报给 orb_sync，指针让给原生视图（.orb.native 让位）。
+// 其他平台（以及原生建不出玻璃时）仍由网页自己画：实色圆 + 描边 + 投影。
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useEffect,
@@ -30,10 +31,11 @@ const EDGE = 12; // 和 styles.css 里 .orb 的 right/bottom 保持一致
 const GAP = 8;
 /** 移动超过这么多像素才算拖动 */
 const DRAG = 3;
-/** 「先不做任何玻璃」总开关：关掉后原生玻璃球不建、不报位置，
- *  球回到网页自己画的实色圆（材质见 styles.css 的 .orb）。
- *  恢复玻璃时把它改回 true 即可，glass.rs 的后端一直留着。 */
-const GLASS_ENABLED = false;
+/** 原生玻璃球总开关（后端见 src-tauri/src/glass.rs，lib.rs 里对应 `glass::init`）。
+ *  开着：macOS 上球由原生的玻璃视图画，网页只报位置、让位（材质见 styles.css 的 .orb.native）；
+ *  关掉：球回到网页自己画的实色圆。球上只有一颗图标、由原生画，不存在「玻璃盖住网页文字」
+ *  的问题，所以这里可以放心打开。 */
+const GLASS_ENABLED = true;
 /** macOS 桌面版：球由原生玻璃视图画，网页只算位置 */
 const NATIVE_ORB = GLASS_ENABLED && isTauri() && OS === "mac";
 
@@ -186,8 +188,12 @@ export function FloatingBall({
     const host = ref.current?.parentElement?.getBoundingClientRect();
     const x = shown ? (host?.left ?? 0) + shown.x : window.innerWidth - SIZE - EDGE;
     const y = shown ? (host?.top ?? 0) + shown.y : window.innerHeight - SIZE - EDGE;
-    void invokeOrbSync(x, y, open, true);
+    void showOrb(x, y, open);
   };
+  // 点击回调（原生那颗球被点 / 网页那颗球被点）。父组件传下来的 onToggle 每次重渲染都是新函数，
+  // 挂到 ref 上，下面那两个 effect 才能只依赖真正该依赖的东西，不会一重渲染就把球收掉。
+  const toggleRef = useRef(onToggle);
+  toggleRef.current = onToggle;
 
   useLayoutEffect(() => {
     report.current();
@@ -197,7 +203,13 @@ export function FloatingBall({
     if (!NATIVE_ORB) return;
     const fit = () => report.current();
     window.addEventListener("resize", fit);
-    const click = () => onToggle();
+    // 回调走 ref：父组件（SessionView）每次重渲染都会传一个新箭头函数进来，直接依赖 onToggle 的话
+    // 这个 effect 会跟着重跑——而它的清理函数会把原生那颗球 **藏起来**（invokeOrbSync visible=false）。
+    // 于是专注模式里每来一帧统计（帧率 / 延迟都在刷）球就被藏一次，而回写位置的那条 layout effect
+    // 依赖只有 shown.x / shown.y / open，不会跟着跑，球就再也不出来：画面只剩对方桌面，
+    // 没有任何按钮能叫回工具栏，只能关窗口（用户报的「悬浮球消失了，开了专注模式就回不去」）。
+    // 现在 effect 只在挂载 / 卸载时跑一次，清理函数只在真正卸载时收球。
+    const click = () => toggleRef.current();
     const moved = (wx: number, wy: number) => {
       const host = ref.current?.parentElement?.getBoundingClientRect();
       // 球已经在原生那边挪到新位置了：这次展开不再吸附，位置记在本机
@@ -217,10 +229,11 @@ export function FloatingBall({
       window.removeEventListener("resize", fit);
       delete w.__airhandOrbClick;
       delete w.__airhandOrbMoved;
-      // 切出专注模式 / 关窗：原生那颗球一起收掉
-      void invokeOrbSync(0, 0, false, false);
+      // 切出专注模式 / 关窗：原生那颗球一起收掉。走 hideOrb（延迟 + 对代次），
+      // 免得这次收球跑赢紧接着的那次「显示」，把球永久藏住。
+      hideOrb();
     };
-  }, [onToggle]);
+  }, []);
 
   return (
     <button
@@ -244,11 +257,30 @@ export function FloatingBall({
   );
 }
 
-/** 报位置给原生玻璃球（见 src-tauri/src/glass.rs） */
+/** 报位置给原生玻璃球（见 src-tauri/src/glass.rs）。
+ *  每条报文带一代（gen）：收球（visible=false）是异步 invoke，可能晚于随后那次「显示」才到原生，
+ *  把刚露头的球又藏回去（专注模式开关、窗口尺寸变化都会让这个组件卸载再挂载）。收球前对一下代次，
+ *  只有还是最后一代才真的收 —— 否则球会一直藏着，画面上再没有任何东西能叫回工具栏。 */
+let orbGen = 0;
+
 async function invokeOrbSync(x: number, y: number, open: boolean, visible: boolean) {
   try {
     await invoke("orb_sync", { x, y, size: SIZE, open, visible });
   } catch {
     // 老版本 / 非 macOS：没有这个命令，网页自己画
   }
+}
+
+/** 显示球：代次 +1，任何更早排队的「收球」都作废 */
+function showOrb(x: number, y: number, open: boolean) {
+  orbGen += 1;
+  void invokeOrbSync(x, y, open, true);
+}
+
+/** 收球：延迟一小段，期间又有显示报文就不收（见 orbGen 注释） */
+function hideOrb() {
+  const my = orbGen;
+  setTimeout(() => {
+    if (my === orbGen) void invokeOrbSync(0, 0, false, false);
+  }, 150);
 }

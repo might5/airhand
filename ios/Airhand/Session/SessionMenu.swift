@@ -78,7 +78,8 @@ struct GamePage: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Theme.bg.opacity(0.55))
+        // 这里原来垫了一层 Theme.bg 的 55% 半透明底：sheet 的内容视图不该再塞自己的材质
+        // （A-07），系统 sheet 的形状、圆角与层级全交给系统。删掉这层，内容直接贴在系统底上。
         .navigationTitle(L.t("menu_game"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
