@@ -256,8 +256,11 @@ jobs:
           echo "ver=$VER" >> "$GITHUB_OUTPUT"
 
       # scripts/build-ipa.sh：先 xcodegen generate，再用 build-rust.sh 编真机静态库，最后打包成 ipa。
-      # 没有 TEAM_ID（仓库 secret IOS_TEAM_ID）时产出的是 ad-hoc 签名、未正式签名的 ipa，
-      # 要用 Sideloadly / AltStore 或自己重新签名才能装到手机上；配了 TEAM_ID 就自动签名并导出。
+      # 不设 TEAM_ID（仓库 secret IOS_TEAM_ID）时默认产出**不带 App Group**的 ad-hoc 签名 ipa：
+      # 免费的 Apple ID 用 Sideloadly / AltStore 重新签名后可直接装（带 App Group 会被拒，报 -22410），
+      # 代价是 App 与广播扩展各自用自己的目录，「共享本机」（屏幕广播）不可用，远程控制照常；
+      # 需要 App Group 时给这一步加 env KEEP_APP_GROUP: "1" 出包（要能用申请到该能力的账号重签）。
+      # 配了 TEAM_ID 就自动签名并导出到 build/export。
       - name: 构建 ipa
         working-directory: ios
         env:

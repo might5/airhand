@@ -65,7 +65,7 @@ Tap **Start sharing the screen** on the Share page and choose “Start Broadcast
 
 ## Data
 
-Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.airhand.ios`) container, readable only by Airhand and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Airhand (visible in Files). Logs go to the system log (subsystem `app.airhand`).
+Settings, saved devices, the end-to-end identity, control code, pairing state and game layouts live in the App Group (`group.app.airhand.ios`) container, readable only by Airhand and its broadcast extension, not backed up, deleted with the app. Received files are in the app's Documents/Airhand (visible in Files). Logs go to the system log (subsystem `app.airhand`). A build without the App Group (the default unsigned IPA, see Building) falls back to the app's own container, which the extension can't read, so sharing a device doesn't work.
 
 ## Building
 
@@ -73,15 +73,18 @@ On a Mac with Xcode 27+ (which needs Apple silicon and macOS 26.6 or later; the 
 
 ```bash
 cd ios
-# IPA without a real signature (ad-hoc signed, entitlements included): build/Airhand.ipa
+# IPA without a real signature (ad-hoc signed): build/Airhand.ipa
+# No App Group by default: free Apple IDs can't get that capability, and an IPA carrying it fails in AltStore / Sideloadly with -22410
 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<fingerprint> scripts/build-ipa.sh
+# Keep the App Group (group.app.airhand.ios) in the entitlements: only useful when re-signing with an account that can request it
+KEEP_APP_GROUP=1 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<fingerprint> scripts/build-ipa.sh
 # Signed with your Apple developer account (signed in to Xcode): build/export/Airhand.ipa
 TEAM_ID=<team id> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
 ```
 
 `EXPORT_METHOD` can also be `ad-hoc`, `app-store-connect` (TestFlight / App Store) or `enterprise`. For development, run `xcodegen generate` and open `ios/Airhand.xcodeproj`; a build phase compiles the Rust core (`ios/native`) for the current SDK with `scripts/build-rust.sh`.
 
-iOS only runs signed apps: use your developer account, Xcode with a free Apple ID (re-install every 7 days; if the App Group capability isn't available, remote control still works but sharing doesn't), or re-sign the unsigned IPA with tools like Sideloadly / AltStore (the app and its extension must share one App Group).
+iOS only runs signed apps: use your developer account, Xcode with a free Apple ID (re-install every 7 days; the default IPA in the build snippet above has no App Group precisely so free accounts can side-load it), or re-sign the unsigned IPA with tools like Sideloadly / AltStore. Without the App Group the app and its broadcast extension use their own containers, so the extension can't read the settings and **sharing this device** (broadcasting the screen to someone else) doesn't work; controlling other devices still does. Sharing needs an account that can request the App Group: build with `KEEP_APP_GROUP=1` and make sure the re-signing keeps the app and its extension in the same group.
 
 ## How it works
 

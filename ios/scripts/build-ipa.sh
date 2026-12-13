@@ -3,8 +3,14 @@
 #
 #   AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
 #
-# 不设 TEAM_ID：生成没有正式签名的 build/Airhand.ipa（只做了 ad-hoc 签名，带着 App Group 等权限），
-#   用 Sideloadly / AltStore 之类的工具，或者 `codesign`、企业证书重新签名之后才能装到手机上；
+# 不设 TEAM_ID：生成没有正式签名的 build/Airhand.ipa（只做了 ad-hoc 签名），
+#   用 Sideloadly / AltStore 之类的工具，或者 `codesign`、企业证书重新签名之后才能装到手机上。
+#   默认**不带 App Group 权限**：免费的 Apple ID 不支持这项能力，带上的包在 AltStore 签名时会报
+#   `-22410`。没有 App Group 时 App 和扩展各自用自己的目录，远程控制（被控别人）照常可用，
+#   但「共享本机」（手机屏幕广播给别人）用不了。
+#   设 KEEP_APP_GROUP=1 则照旧写进 `group.app.airhand.ios`，适合有正式开发者账号（能申请 App Group）
+#   的工具链重新签名；
+#   例：KEEP_APP_GROUP=1 AIRHAND_SERVER=... scripts/build-ipa.sh
 # 设了 TEAM_ID（Apple 开发者账号的团队 ID，Xcode 里登录过这个账号）：用 Xcode 自动签名，
 #   EXPORT_METHOD 选 development（默认）/ ad-hoc / app-store-connect / enterprise，生成签好名、能直接安装的 build/export/Airhand.ipa。
 set -euo pipefail
@@ -66,9 +72,31 @@ APP=build/dd-release/Build/Products/Release-iphoneos/Airhand.app
 mkdir -p build/Payload
 cp -R "$APP" build/Payload/
 APP=build/Payload/Airhand.app
-# ad-hoc 签名并写进权限（App Group）：重新签名的工具据此给扩展和 App 申请同一个 App Group
-codesign --force --sign - --entitlements Broadcast/Broadcast.entitlements "$APP/PlugIns/AirhandBroadcast.appex"
-codesign --force --sign - --entitlements Airhand/Airhand.entitlements "$APP"
+# ad-hoc 签名。默认写空权限（没有任何 capability）：免费的 Apple ID 申请不到 App Group，
+# 带 App Group 的包在 AltStore / Sideloadly 里重新签名会报 -22410；用空字典签名还会把
+# 构建阶段可能残留的权限一并清掉。没有 App Group 时 SharedStore 退回 App 自己的目录，
+# 远程控制照常，但扩展读不到设置，「共享本机」用不了。
+if [ "${KEEP_APP_GROUP:-0}" = "1" ]; then
+  # 写进 App Group：重新签名的工具据此给扩展和 App 申请同一个 App Group（需要能申请该能力的开发者账号）
+  APP_ENTITLEMENTS=Airhand/Airhand.entitlements
+  EXT_ENTITLEMENTS=Broadcast/Broadcast.entitlements
+else
+  ENTITLEMENTS_DIR=build/entitlements-no-app-group
+  mkdir -p "$ENTITLEMENTS_DIR"
+  cat > "$ENTITLEMENTS_DIR/empty.entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict/></plist>
+PLIST
+  APP_ENTITLEMENTS=$ENTITLEMENTS_DIR/empty.entitlements
+  EXT_ENTITLEMENTS=$ENTITLEMENTS_DIR/empty.entitlements
+fi
+codesign --force --sign - --entitlements "$EXT_ENTITLEMENTS" "$APP/PlugIns/AirhandBroadcast.appex"
+codesign --force --sign - --entitlements "$APP_ENTITLEMENTS" "$APP"
 (cd build && zip -qry Airhand.ipa Payload)
 rm -rf build/Payload
-echo "已生成：$(pwd)/build/Airhand.ipa（未正式签名）"
+if [ "${KEEP_APP_GROUP:-0}" = "1" ]; then
+  echo "已生成：$(pwd)/build/Airhand.ipa（未正式签名，带 App Group：扩展与 App 可共用共享目录）"
+else
+  echo "已生成：$(pwd)/build/Airhand.ipa（未正式签名，不带 App Group：「共享本机」不可用，远程控制照常）"
+fi

@@ -77,7 +77,7 @@
 
 ## 数据保存在哪里
 
-设置、保存的设备、本机的端到端加密身份、控制码、配对状态、游戏按键方案都在 App Group（`group.app.airhand.ios`）的共享目录里，只有 Airhand 自己和它的屏幕广播扩展能读，不备份，**卸载时系统一并删除**。收到的文件在 App 自己的“文稿/Airhand”里（“文件” App 能看到）。日志写到系统日志（子系统 `app.airhand`，Mac 上用“控制台” App 看）。
+设置、保存的设备、本机的端到端加密身份、控制码、配对状态、游戏按键方案都在 App Group（`group.app.airhand.ios`）的共享目录里，只有 Airhand 自己和它的屏幕广播扩展能读，不备份，**卸载时系统一并删除**。没有 App Group 的包（见下面“构建”里默认的未签名包）退回 App 自己的目录，扩展读不到这些设置，“共享本机”因此用不了。收到的文件在 App 自己的“文稿/Airhand”里（“文件” App 能看到）。日志写到系统日志（子系统 `app.airhand`，Mac 上用“控制台” App 看）。
 
 ## 构建
 
@@ -89,8 +89,12 @@
 
 ```bash
 cd ios
-# 没有正式签名的 IPA（只做了 ad-hoc 签名，带着 App Group 等权限）：build/Airhand.ipa
+# 没有正式签名的 IPA（只做了 ad-hoc 签名）：build/Airhand.ipa
+# 默认**不带 App Group**：免费 Apple ID 不支持这项能力，带上的包在 AltStore / Sideloadly 里签名会报 -22410
 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> scripts/build-ipa.sh
+
+# 仍旧把 App Group（group.app.airhand.ios）写进权限：只适合用能申请 App Group 的开发者账号重新签名
+KEEP_APP_GROUP=1 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> scripts/build-ipa.sh
 
 # 用自己的 Apple 开发者账号签名（Xcode 里登录过这个账号），生成能直接安装的 build/export/Airhand.ipa
 TEAM_ID=<团队 ID> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
@@ -105,7 +109,7 @@ iOS 只运行签过名的 App：
 
 - **自己的 Apple 开发者账号**（个人或公司，每年 99 美元）：上面的 `TEAM_ID` 方式；`development` 装到登记过的设备上，`app-store-connect` 上传到 TestFlight（每个构建 90 天）或者 App Store
 - **免费的 Apple ID**：用 Xcode 直接装到自己的设备上（Signing & Capabilities 里选自己的 Team），7 天后要重新装。免费账号签名时如果 Xcode 提示不支持 App Group，去掉这项权限之后远程控制照样能用，只是“共享本机”用不了
-- **没有签名的 IPA**：用 Sideloadly、AltStore 之类的工具用自己的 Apple ID 重新签名后安装。注意重新签名后 App 和广播扩展要在**同一个 App Group** 里（工具一般会自动处理），否则“共享本机”读不到设置
+- **没有签名的 IPA**：用 Sideloadly、AltStore 之类的工具用自己的 Apple ID 重新签名后安装。这个包默认**不带 App Group**，正好配合免费的 Apple ID（免费账号申请不到 App Group，带着签会报 -22410）；代价是 App 和广播扩展各自用自己的目录，扩展读不到设置，**“共享本机”（把手机屏幕广播给别人）用不了**，反过来控制别人（远程画面、键盘鼠标）照常可用。要用“共享本机”就得有能申请 App Group 的开发者账号，用 `KEEP_APP_GROUP=1` 出包，并保证重新签名后 App 和广播扩展在**同一个 App Group** 里（工具一般会自动处理）
 
 上架 App Store 时要准备：在审核说明里给一个可用的测试服务器和被控端；出口合规（用了标准的加密算法）；在中国大陆上架还要做 App 备案。
 

@@ -519,7 +519,11 @@ jobs:
       - name: Set version
         run: node .github/scripts/set-version.mjs "$VERSION"
 
-      # 不设 TEAM_ID：ad-hoc 签名、带 App Group 权限的 IPA，安装前要重新签名（见 docs/ios.md）
+      # 不设 TEAM_ID：默认产出**不带 App Group**的 ad-hoc 签名 IPA，免费的 Apple ID 用 AltStore /
+      # Sideloadly 重新签名后可直接装（带 App Group 的包会被拒，报 -22410）。代价是 App 与广播
+      # 扩展各自用自己的目录，「共享本机」（屏幕广播）不可用，远程控制照常。
+      # 需要 App Group 时给这一步加 env KEEP_APP_GROUP: "1" 出包（要能用申请到该能力的账号重签），
+      # 详见 docs/ios.md 的「构建」。产物名仍是 ios-unsigned，安装前要重新签名。
       - name: Build
         run: ios/scripts/build-ipa.sh
 
