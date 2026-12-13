@@ -915,8 +915,14 @@ mod mac {
     // CSS 改了样式，原生层跟着变，不会出现两套对不上的数字。
 
     /// 原生工具条总开关（回退开关）：关掉之后前端按网页实色画，行为与改造前一致。
-    /// 与 `client/src/lib/nativeGlass.ts` 的 `NATIVE_BARS` 成对，两边都置 false 才是真回退。
-    pub const NATIVE_BARS: bool = true;
+    /// 与 `client/src/lib/nativeBar.ts` 的 `NATIVE_BARS` 成对，两边都置 false 才是真回退。
+    /// 只管会话浮条、沉浸工具条、弹出窗口顶栏三条；标题栏那颗原生按钮看 `NATIVE_TITLE_BUTTONS`。
+    pub const NATIVE_BARS: bool = false;
+
+    /// 标题栏原生按钮开关（多屏总览 / 收起 / 设置 / 新建标签）：与工具条开关拆开，
+    /// 工具条回退网页后这排按钮仍走原生玻璃。与 `client/src/lib/nativeTitleButtons.ts` 的
+    /// `NATIVE_TITLE_BUTTONS` 成对。
+    pub const NATIVE_TITLE_BUTTONS: bool = true;
 
     /// 工具条内容视图的类名（材质视图复用 RECT_CLASS，两者并排挂在 webview 之上）
     const BAR_CLASS: &CStr = c"AirhandNativeBar";
@@ -1758,14 +1764,14 @@ pub fn bar_debug_log(line: &str) {
         width: f64,
         height: f64,
         radius: f64,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let label = window_label.unwrap_or(crate::CONSOLE);
         let (_ns, content, win_h) = content_view_of(app, label);
         if content.is_null() {
             return Err(format!("窗口 {label} 没有 contentView"));
         }
         if width < 1.0 || height < 1.0 {
-            return Ok(());
+            return Ok(false);
         }
         // 换算基准取网页层自己的 frame（见 web_base）：全屏时 contentView 高度不等于网页视口高度
         let (bx, bt) = web_base(content, win_h);
@@ -1804,7 +1810,10 @@ pub fn bar_debug_log(line: &str) {
 
             // 2) 内容：原生画的图标与文字，必须在材质之后再 addSubview 才压在它上面
             let mut bar = find_view(content, &bar_id, BAR_CLASS);
+            // 内容视图本次新建：里面还是空的，前端必须重发一次内容，否则这一层是块空白玻璃
+            let mut created = false;
             if bar.is_null() {
+                created = true;
                 let built =
                     build_bar(label, id, frame).ok_or_else(|| "建不出工具条内容视图".to_string())?;
                 let ptr = Retained::as_ptr(&built) as *mut NSView;
@@ -1819,8 +1828,8 @@ pub fn bar_debug_log(line: &str) {
             }
             let _: () = msg_send![bar, setFrame: frame];
             let _: () = msg_send![bar, setHidden: false];
+            return Ok(created);
         }
-        Ok(())
     }
 
     /// 网页把工具条的绘制内容报过来（只在内容变化时调，不是每帧）
@@ -2390,7 +2399,7 @@ pub fn glass_bar_sync(
     height: f64,
     radius: f64,
     window_label: Option<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
         if !mac::NATIVE_BARS {
@@ -2466,7 +2475,7 @@ pub fn glass_title_buttons_sync(
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        if !mac::NATIVE_BARS {
+        if !mac::NATIVE_TITLE_BUTTONS {
             return Err("原生按钮已关闭".to_string());
         }
         mac::title_buttons_sync(

@@ -26,15 +26,18 @@
 // 回到实色——不留空白，也不回退成「原生玻璃 + 网页实底」的错层。
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { OS } from "./platform";
 
 /**
  * 原生工具条总开关。要一键回退成「纯网页实色」：把这里改成 false，
  * 同时把 src-tauri/src/glass.rs 里 `mac::NATIVE_BARS` 改成 false（两边成对，缺一边会出现
  * 「网页画了、原生不画」或「原生画了、网页也让位」的空白）。
+ *
+ * 只管会话浮条 / 沉浸工具条 / 弹出窗口顶栏。顶部标签栏玻璃看 nativeGlass.ts 的 `ENABLED`，
+ * 标题栏那颗原生按钮看 nativeTitleButtons.ts 的 `NATIVE_TITLE_BUTTONS`，都不受这里影响。
  */
-export const NATIVE_BARS = true;
+export const NATIVE_BARS = false;
 
 const AVAILABLE = NATIVE_BARS && isTauri() && OS === "mac";
 
@@ -440,15 +443,22 @@ export function useNativeBar(
   windowLabel?: string,
 ): boolean {
   const [native, setNative] = useState(false);
+  // 原生内容视图里是否已经挂过内容。放在 ref 里（而不是 effect 内的局部变量）：收起/展开会让
+  // effect 重跑，局部变量一重跑就归零，于是展开时又得「等内容 IPC 回来才让位」——那段时间网页
+  // 实色工具条已经滑进来了，正是要消掉的那一帧。视图本身是跨 effect 保留的（hide 只 setHidden），
+  // 所以内容标记也必须跟着一起保留。
+  const contentedRef = useRef(false);
 
   useEffect(() => {
     const el = ref.current;
     if (!AVAILABLE || !active || !el) {
       setNative(false);
       if (AVAILABLE && !active) {
-        // 收起：网页那条已经平移走了，原生这一层必须真的撤掉——留着就是「点了收起，工具条还浮在
-        // 原处」。cleanup 里已经发过一次，这里幂等再发一次，防止 React 少跑 / 丢掉先前那次卸载
-        void invoke("glass_bar_hide", { id, destroy: true, windowLabel: windowLabel ?? null }).catch(() => {});
+        // 收起：网页那条已经平移走了，原生这一层必须立刻藏起来——留着就是「点了收起，工具条还浮在
+        // 原处」。这里只 setHidden，**不销毁**：视图和它里面的内容留着，下次展开首帧 sync 一下
+        // 就能直接上屏，不必等内容 IPC 往返，也就没有「先闪一段网页实色工具条」的窗口期。
+        // cleanup 里已经发过一次，这里幂等再发一次，防止 React 少跑 / 丢掉先前那次卸载
+        void invoke("glass_bar_hide", { id, destroy: false, windowLabel: windowLabel ?? null }).catch(() => {});
       }
       return;
     }
@@ -459,12 +469,18 @@ export function useNativeBar(
     let lastGeoBasic = "";
     let lastRadius = 0;
     // 工具条展开 / 收起是 0.2s 的 transform 过渡（见 styles.css 的 .float-bar .toolbar）。
-    // 这段时间里**不做**原生同步（判据见下面 moving()）：网页那一条自己就是合成层上的
-    // translateY，本来很顺；而每帧跟一次 sync 等于让原生玻璃视图逐帧换 frame（NSGlassEffectView
-    // 每动一次都要重新对底下采样模糊）、并且 sync 的 then 里会把 lastJson 清掉，下一帧又要
-    // 全量重扫一遍工具条（compileBar 要读遍每颗按钮的 getComputedStyle）再走一次 IPC ——
-    // 主线程在这 200ms 里被打满，观感就是「条子弹出来一顿一顿」。改成等它停稳再一次性接管：
-    // 过渡期间网页层照常可见（`.native` 还没加上），动画全程只跑合成，停稳后 sync + content 各发一次。
+    //
+    // 这里踩过两次坑，两条约束必须同时满足：
+    //   1) 过渡期间**必须**逐帧跟着原生走。曾经为了省 IPC 改成「停稳前不接管」，结果展开时网页
+    //      那条实色工具条先自己滑进来（`.native` 还没加上、网页 chrome 没让位），200ms 后才切成
+    //      原生玻璃 —— 观感就是「先弹出个旧版工具条，然后才变成玻璃」。
+    //   2) 过渡期间**绝不能**每帧重发内容。上一版每帧 sync 之后都清 lastJson + dirty，于是下一帧
+    //      全量 compileBar（读遍每颗按钮的 getComputedStyle）再发一次 content，主线程被 200ms 打满，
+    //      工具条一顿一顿。现在 sync 的回调只看 `created`：内容视图是新建的才补发一次内容，
+    //      视图本来就在（收起时只是 setHidden，内容仍挂在里面）就什么都不用发，直接让位。
+    //
+    // 收起 → 再展开能「第一帧就是玻璃」，靠的是收起时只 hide(false) 不销毁：视图与 BarData 都留着，
+    // 展开首帧 sync 一下 setHidden:false 就能立刻上屏，不必等 IPC 往返后才让位。
     let lastJson = "";
 
     const hide = (destroy: boolean) => {
@@ -549,12 +565,6 @@ export function useNativeBar(
     });
     resizer.observe(el);
 
-    // 过渡 / 动画一跑起来就先别接管：工具条是 0.2s 的 transform 过渡，等它停稳再一次性挂原生。
-    // 只认元素自己身上的过渡，图标旋转、按钮换色这些子元素的小过渡不该拖住接管，
-    // 所以取的是 subtree: false（e.target 过滤那套在事件上做不到「还在跑没跑完」的判断）。
-    const moving = () =>
-      el.getAnimations({ subtree: false }).some((a) => a.playState === "running");
-
     const tick = () => {
       raf = requestAnimationFrame(tick);
       if (degraded()) {
@@ -562,8 +572,11 @@ export function useNativeBar(
         return;
       }
       const r = el.getBoundingClientRect();
-      const view = el.ownerDocument.defaultView ?? window;
-      if (r.width < 2 || r.height < 2 || r.bottom <= 0 || r.top >= view.innerHeight) {
+      // 注意：不再因为「元素在视口之外」就撤掉原生层。展开动画的起点就在视口上方
+      // （`translateY(-100% - 16px)`），要是那时撤掉，工具条滑进来的前一段时间只有网页实色那条，
+      // 之后才切成原生玻璃——就是「先弹旧工具条再变玻璃」。让原生在屏幕外待命、跟着动画逐帧挪进来，
+      // 入场全程看到的都是玻璃。只有尺寸真的塌陷（元素被藏起来 / 卸载）才撤。
+      if (r.width < 2 || r.height < 2) {
         off();
         return;
       }
@@ -571,9 +584,6 @@ export function useNativeBar(
       const y = Math.round(r.top);
       const width = Math.round(r.width);
       const height = Math.round(r.height);
-      // 停稳前不接管（见上面 moving 那段）：位置还在过渡里变动时，网页层正在跑动画，
-      // 这期间量出来的每个中间位置都不值得让原生玻璃照着摆一遍
-      if (moving()) return;
       const basic = `${x},${y},${width},${height}`;
       if (basic !== lastGeoBasic) {
         // 尺寸变了才重算圆角：getComputedStyle 会强制样式重算，逐帧调用是白花的钱
@@ -587,7 +597,7 @@ export function useNativeBar(
       if (!on) on = true;
       if (geo !== lastGeo) {
         lastGeo = geo;
-        void invoke("glass_bar_sync", {
+        void invoke<boolean>("glass_bar_sync", {
           id,
           x,
           y,
@@ -596,10 +606,17 @@ export function useNativeBar(
           radius: lastRadius,
           windowLabel: windowLabel ?? null,
         })
-          .then(() => {
-            // 视图刚建出来（或挪了位置）：清单要再发一遍，挂在新建的视图上
-            lastJson = "";
-            dirty = true;
+          .then((created) => {
+            if (created || !contentedRef.current) {
+              // 内容视图本次新建（或内容未知）：清单必须补发一遍，否则原生层是块空白玻璃
+              lastJson = "";
+              dirty = true;
+              return;
+            }
+            // 视图和内容都还在（收起时只是 setHidden）：立刻让位，展开动画从第一帧起就是原生玻璃，
+            // 不再出现「网页实色工具条先滑进来」的那一段
+            if (!on) on = true;
+            setNative(true);
           })
           .catch(() => {
             on = false;
@@ -625,6 +642,7 @@ export function useNativeBar(
       void invoke("glass_bar_content", { id, json, windowLabel: windowLabel ?? null })
         .then(() => {
           // 材质与内容都上屏了，这时才让网页那层退场（`.native` → visibility hidden）：提前让位会闪一帧空白
+          contentedRef.current = true;
           setNative(true);
         })
         .catch(() => {
@@ -643,7 +661,10 @@ export function useNativeBar(
       resizer.disconnect();
       void unlisten.then((f) => f());
       on = false;
-      hide(true);
+      // 同样只藏不摘：active 翻转会先跑 cleanup 再跑新 effect，这里 destroy 掉就等于「每次收起都
+      // 把原生工具条删了」，下次展开又得重建 + 重发内容，第一帧必然是网页实色那条。真要卸载时
+      // 残留的也只是一层 hidden 视图，窗口关掉就一起没了。
+      hide(false);
       setNative(false);
     };
   }, [id, ref, active, windowLabel]);

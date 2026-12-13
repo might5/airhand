@@ -1,12 +1,15 @@
 // 内联线性图标（24×24，currentColor），不依赖任何图标库
+//
+// 造型基准：macOS「玻璃」那套（SF Symbols，regular 字重）。三端（macOS / Windows / Linux，含 Web 端）
+// 共用这一份 SVG，所以蓝本只有一套：线条走 1.7、端点圆头、图形撑满 24 网格但留 3 上下呼吸位，
+// 与原生控件的系统符号在同一个视觉尺度上。新增图标请照 SF Symbol 的造型画，不要引入别的图标库。
 import { useId } from "react";
 import type { SVGProps } from "react";
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
 
-// `sym`：这颗图标对应的 SF Symbol 名。macOS 上工具条走原生绘制（见 lib/nativeBar.ts），
+// `sym`：这颗图标对应的 SF Symbol 名。macOS 个别处仍走原生绘制（见 lib/nativeBar.ts），
 // 原生那边认不出网页的 path，只能按名字取系统符号；data-sym 就是给它的暗号。
-// 只有出现在工具条浮条上的图标才有必要对，其余留空不影响网页。
 type IconP = P & { sym?: string };
 
 function base({ size = 18, sym, ...rest }: IconP, children: React.ReactNode) {
@@ -17,7 +20,7 @@ function base({ size = 18, sym, ...rest }: IconP, children: React.ReactNode) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
@@ -29,26 +32,27 @@ function base({ size = 18, sym, ...rest }: IconP, children: React.ReactNode) {
   );
 }
 
-export const IconPlus = (p: P) => base({ sym: "plus", ...p }, <path d="M12 5v14M5 12h14" />);
+export const IconPlus = (p: P) => base({ sym: "plus", ...p }, <path d="M12 5.4v13.2M5.4 12h13.2" />);
 /** 鼠标（鼠标菜单：自动模式） */
 export const IconMouse = (p: P) =>
   base(
     { sym: "computermouse", ...p },
     <>
-      <rect x="6" y="3" width="12" height="18" rx="6" />
-      <path d="M12 7v4" />
+      <rect x="7.2" y="3" width="9.6" height="18" rx="4.8" />
+      <path d="M12 6.6v3.6" />
     </>,
   );
 /** 指针箭头（鼠标菜单：桌面模式） */
-export const IconPointer = (p: P) => base({ sym: "cursorarrow", ...p }, <path d="M6 3.5v15l4.2-4.1 2.9 6.4 2.6-1.2-2.9-6.3h5.7z" />);
+export const IconPointer = (p: P) =>
+  base({ sym: "cursorarrow", ...p }, <path d="M6.6 3.6v13.8l3.4-3.4 2.2 5.3 2.4-1.1-2.2-5.1h4.4z" />);
 /** 手柄（鼠标菜单：游戏模式） */
 export const IconGamepad = (p: P) =>
   base(
     { sym: "gamecontroller", ...p },
     <>
-      <path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 5.4l-.9 4.3a2.3 2.3 0 0 1-4 1L14.3 16H9.7L8 17.7a2.3 2.3 0 0 1-4-1l-.9-4.3A4.5 4.5 0 0 1 7.5 7z" />
-      <path d="M8 10v3M6.5 11.5h3" />
-      <path d="M15.5 10.5h.01M17 12.5h.01" />
+      <path d="M7.6 7.2h8.8a4.4 4.4 0 0 1 4.3 5.2l-.9 4.2a2.2 2.2 0 0 1-3.9 1L14.4 16H9.6l-1.5 1.6a2.2 2.2 0 0 1-3.9-1l-.9-4.2a4.4 4.4 0 0 1 4.3-5.2z" />
+      <path d="M8.2 10.4v3.2M6.6 12h3.2" />
+      <path d="M15.6 10.8h.01M17.2 12.6h.01" />
     </>,
   );
 /** 触摸板（触摸方式：手指滑，画面上画的指针跟着走） */
@@ -56,8 +60,9 @@ export const IconTrackpad = (p: P) =>
   base(
     { sym: "rectangle.and.hand.point.up.left", ...p },
     <>
-      <rect x="3.5" y="4" width="17" height="16" rx="3.2" />
-      <path d="M9 9.2v7l2-2 1.4 3 1.5-.7-1.4-2.9h2.7z" />
+      <rect x="3.2" y="4.2" width="17.6" height="15.6" rx="3.2" />
+      <path d="M10.6 12.6V9.2a1.3 1.3 0 0 1 2.6 0v3.4" />
+      <path d="M13.2 12.4a1.2 1.2 0 0 1 2.4 0v2.6a3.6 3.6 0 0 1-3.6 3.6h-.9a2.9 2.9 0 0 1-2.1-.9l-2-2.1a1.2 1.2 0 0 1 1.7-1.7l1.3 1.4" />
     </>,
   );
 /** 手指点（触摸方式：手指按哪儿，指针就到哪儿） */
@@ -65,44 +70,57 @@ export const IconTouch = (p: P) =>
   base(
     { sym: "hand.tap", ...p },
     <>
-      <path d="M9.2 11V5.6a1.6 1.6 0 0 1 3.2 0v5.6" />
-      <path d="M12.4 11.6v-1.5a1.5 1.5 0 0 1 3 0v2.4" />
-      <path d="M15.4 12.4a1.5 1.5 0 0 1 3 0v3.3A5.5 5.5 0 0 1 12.9 21h-1a5 5 0 0 1-3.6-1.5l-3.1-3.2a1.6 1.6 0 0 1 2.3-2.3L9.2 16" />
+      <path d="M9.4 11.2V5.4a1.5 1.5 0 0 1 3 0v6" />
+      <path d="M12.4 11.6v-1.4a1.4 1.4 0 0 1 2.8 0v2.3" />
+      <path d="M15.2 12.3a1.4 1.4 0 0 1 2.8 0v3.3a5.2 5.2 0 0 1-5.2 5.2h-1a4.9 4.9 0 0 1-3.5-1.4l-2.9-3a1.5 1.5 0 0 1 2.1-2.1l1.8 1.8" />
     </>,
   );
 export const IconGrid = (p: P) =>
   base(
     { sym: "square.grid.2x2", ...p },
     <>
-      <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
-      <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
-      <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
-      <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
+      <rect x="3.4" y="3.4" width="7.6" height="7.6" rx="1.9" />
+      <rect x="13" y="3.4" width="7.6" height="7.6" rx="1.9" />
+      <rect x="3.4" y="13" width="7.6" height="7.6" rx="1.9" />
+      <rect x="13" y="13" width="7.6" height="7.6" rx="1.9" />
     </>,
   );
 export const IconMonitor = (p: P) =>
   base(
     { sym: "display", ...p },
     <>
-      <rect x="2.5" y="3.5" width="19" height="13" rx="2.2" />
-      <path d="M8 20.5h8M12 16.5v4" />
+      <rect x="2.6" y="3.8" width="18.8" height="12.4" rx="2" />
+      <path d="M12 16.2v2M8.6 20.2h6.8" />
     </>,
   );
-export const IconClose = (p: P) => base({ sym: "xmark", ...p }, <path d="M6 6l12 12M18 6L6 18" />);
+export const IconClose = (p: P) => base({ sym: "xmark", ...p }, <path d="M6.2 6.2l11.6 11.6M17.8 6.2L6.2 17.8" />);
 /** 放到单独的窗口里（弹出窗口） */
 export const IconPopOut = (p: P) =>
-  base({ sym: "arrow.up.right.square", ...p }, <path d="M13.5 4.5h6v6M19.5 4.5L11 13M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4" />);
+  base(
+    { sym: "arrow.up.right.square", ...p },
+    <>
+      <path d="M13.4 4.5H6.7a2.2 2.2 0 0 0-2.2 2.2v10.6a2.2 2.2 0 0 0 2.2 2.2h10.6a2.2 2.2 0 0 0 2.2-2.2V10.6" />
+      <path d="M13.8 4.5h5.7v5.7M19.3 4.7l-7.1 7.1" />
+    </>,
+  );
 /** 放回主窗口 */
 export const IconPopIn = (p: P) =>
-  base({ sym: "rectangle.portrait.and.arrow.right", ...p }, <path d="M19.5 4.5L12 12M12 7v5h5M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4" />);
+  base(
+    { sym: "rectangle.portrait.and.arrow.right", ...p },
+    <>
+      <path d="M13.2 3.6H6.6a2.2 2.2 0 0 0-2.2 2.2v12.4a2.2 2.2 0 0 0 2.2 2.2h6.6" />
+      <path d="M12.4 12h7.6M17.2 9.2l2.8 2.8-2.8 2.8" />
+    </>,
+  );
 export const IconSliders = (p: P) =>
   base(
     { sym: "slider.horizontal.3", ...p },
     <>
-      <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
-      <circle cx="16" cy="6" r="2" />
-      <circle cx="10" cy="12" r="2" />
-      <circle cx="18" cy="18" r="2" />
+      <path d="M3.6 6.9h9.9M18.1 6.9h2.3" />
+      <circle cx="15.8" cy="6.9" r="2.2" />
+      <path d="M3.6 12h16.8" />
+      <path d="M3.6 17.1h2.3M10.5 17.1h9.9" />
+      <circle cx="8.2" cy="17.1" r="2.2" />
     </>,
   );
 /** 声音与画质（合成的一颗按钮，iOS / 安卓那边也是这一颗 sparkles.tv）。
@@ -123,34 +141,42 @@ export const IconKeyboard = (p: P) =>
   base(
     { sym: "keyboard", ...p },
     <>
-      <rect x="2.5" y="5.5" width="19" height="13" rx="2.2" />
-      <path d="M6.5 9.5h.01M10 9.5h.01M13.5 9.5h.01M17 9.5h.01M6.5 12.5h.01M17 12.5h.01M8 15.5h8M10 12.5h4" />
+      <rect x="2.4" y="5.6" width="19.2" height="12.8" rx="2.4" />
+      <path d="M7 9.4h.01M10.2 9.4h.01M13.6 9.4h.01M16.8 9.4h.01M6.4 12.4h.01M9.6 12.4h.01M12.8 12.4h.01M16 12.4h.01M18.6 12.4h.01M8.4 15.4h7.2" />
     </>,
   );
 /** 打字：触摸屏上叫出软键盘 */
-export const IconType = (p: P) => base({ sym: "textformat", ...p }, <path d="M5.5 7V5.5h13V7M12 5.5V19M8.5 19h7" />);
+export const IconType = (p: P) =>
+  base(
+    { sym: "textformat", ...p },
+    <>
+      <path d="M5.4 19.4L11.4 5.2h1.2l6 14.2" />
+      <path d="M8 14.4h8" />
+    </>,
+  );
 export const IconClipboard = (p: P) =>
   base(
     { sym: "doc.on.clipboard", ...p },
     <>
-      <rect x="5.5" y="4.5" width="13" height="16" rx="2" />
-      <path d="M9 4.5V3.8c0-.7.5-1.3 1.2-1.3h3.6c.7 0 1.2.6 1.2 1.3v.7M9 10h6M9 14h4" />
+      <rect x="4.8" y="4.8" width="13" height="16" rx="2.2" />
+      <path d="M8.6 4.8V4c0-.7.5-1.2 1.2-1.2h3.4c.7 0 1.2.5 1.2 1.2v.8" />
+      <path d="M8.2 20.8h7.6a2.2 2.2 0 0 0 2.2-2.2V7.4" />
     </>,
   );
 export const IconVolume = (p: P) =>
   base(
     { sym: "speaker.wave.2", ...p },
     <>
-      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
-      <path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.3 6.6a7.6 7.6 0 0 1 0 10.8" />
+      <path d="M4.2 9.4h3.4l4.6-3.8v12.8l-4.6-3.8H4.2z" />
+      <path d="M15.6 9.4a4 4 0 0 1 0 5.2M18.2 7a7.4 7.4 0 0 1 0 10" />
     </>,
   );
 export const IconVolumeOff = (p: P) =>
   base(
     { sym: "speaker.slash", ...p },
     <>
-      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
-      <path d="M16 9.5l5 5M21 9.5l-5 5" />
+      <path d="M4.2 9.4h3.4l4.6-3.8v12.8l-4.6-3.8H4.2z" />
+      <path d="M15 9.6a4 4 0 0 1 1.6 2.4M18.2 7.2a7.2 7.2 0 0 1 1.4 2.4M4.6 4.6l14.8 14.8" />
     </>,
   );
 /** 麦克风（把本机的麦克风发给对方） */
@@ -158,16 +184,17 @@ export const IconMic = (p: P) =>
   base(
     { sym: "mic", ...p },
     <>
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" />
+      <rect x="9.4" y="2.6" width="5.2" height="11.6" rx="2.6" />
+      <path d="M5.6 11.6a6.4 6.4 0 0 0 12.8 0M12 18.2v2.4M8.8 20.6h6.4" />
     </>,
   );
 export const IconMicOff = (p: P) =>
   base(
     { sym: "mic.slash", ...p },
     <>
-      <path d="M15 9.5V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.6 2.5" />
-      <path d="M5.5 11a6.5 6.5 0 0 0 10.4 5.2M18.4 12.6c.07-.5.1-1 .1-1.6M12 17.5V21M9 21h6M4 4l16 16" />
+      <path d="M14.8 10.4V5.6a2.8 2.8 0 0 0-5.4-1M9.2 9.2v1.6a2.8 2.8 0 0 0 4.2 2.5" />
+      <path d="M5.8 11.4a6.2 6.2 0 0 0 9.8 5M18.2 11.4v0M12 17.6v3M8.8 20.6h6.4" />
+      <path d="M4.4 4.4l15.2 15.2" />
     </>,
   );
 /** 锁（远程解锁屏幕） */
@@ -175,17 +202,17 @@ export const IconLock = (p: P) =>
   base(
     { sym: "lock", ...p },
     <>
-      <rect x="4.5" y="10.5" width="15" height="9.5" rx="2.2" />
-      <path d="M8 10.5V7.6a4 4 0 1 1 8 0v2.9" />
+      <rect x="4.8" y="10.4" width="14.4" height="9.8" rx="2.2" />
+      <path d="M8.2 10.4V7.6a3.8 3.8 0 1 1 7.6 0v2.8" />
     </>,
   );
-/** 盾牌里一只闭着的眼睛（防窥模式开着：对方的屏幕看不到） */
+/** 盾牌里一个勾（防窥模式开着：对方的屏幕看不到）——造型与原生 checkmark.shield 一致 */
 export const IconShield = (p: P) =>
   base(
     { sym: "checkmark.shield", ...p },
     <>
-      <path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z" />
-      <path d="M8.5 11.5c1.9 2 5.1 2 7 0M10 13.6l-.7 1.1M14 13.6l.7 1.1" />
+      <path d="M12 3.3c2.3 1 4.6 1.8 6.9 2.5v5.4c0 4.4-2.9 8.1-6.9 9.4-4-1.3-6.9-5-6.9-9.4V5.8c2.3-.7 4.6-1.5 6.9-2.5z" />
+      <path d="M8.8 11.8l2.2 2.3 4.2-4.4" />
     </>,
   );
 /** 空的盾牌（防窥模式关着） */
@@ -193,49 +220,78 @@ export const IconShieldOff = (p: P) =>
   base(
     { sym: "shield.slash", ...p },
     <>
-      <path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z" />
-      <path d="M9 12h6" />
+      <path d="M12 3.3c2.3 1 4.6 1.8 6.9 2.5v5.4c0 4.4-2.9 8.1-6.9 9.4-4-1.3-6.9-5-6.9-9.4V5.8c2.3-.7 4.6-1.5 6.9-2.5z" />
+      <path d="M4.6 4.4l14.8 14.8" />
     </>,
   );
-export const IconExpand = (p: P) => base({ sym: "arrow.up.left.and.arrow.down.right", ...p }, <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />);
-export const IconShrink = (p: P) => base({ sym: "arrow.down.right.and.arrow.up.left", ...p }, <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />);
-export const IconPower = (p: P) => base({ sym: "power", ...p }, <path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0" />);
+/** 全屏：两个对角箭头朝外 */
+export const IconExpand = (p: P) =>
+  base(
+    { sym: "arrow.up.left.and.arrow.down.right", ...p },
+    <>
+      <path d="M9.4 9.4L4.2 4.2M4.2 8.9V4.2h4.7" />
+      <path d="M14.6 14.6l5.2 5.2M19.8 15.1v4.7h-4.7" />
+    </>,
+  );
+/** 退出全屏：两个对角箭头朝内 */
+export const IconShrink = (p: P) =>
+  base(
+    { sym: "arrow.down.right.and.arrow.up.left", ...p },
+    <>
+      <path d="M4.2 4.2l5.2 5.2M4.5 9.4h4.9V4.5" />
+      <path d="M19.8 19.8l-5.2-5.2M19.5 14.6h-4.9v4.9" />
+    </>,
+  );
+export const IconPower = (p: P) =>
+  base(
+    { sym: "power", ...p },
+    <>
+      <path d="M12 3.4v8.2" />
+      <path d="M6.7 7a7.6 7.6 0 1 0 10.6 0" />
+    </>,
+  );
 /** 离开这台机器（电源菜单：断开连接） */
 export const IconLogout = (p: P) =>
   base(
     { sym: "rectangle.portrait.and.arrow.right", ...p },
     <>
-      <path d="M15 4h2.5A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5H15" />
-      <path d="M9 8l4 4-4 4M13 12H4" />
+      <path d="M13.6 3.6H6.6a2.2 2.2 0 0 0-2.2 2.2v12.4a2.2 2.2 0 0 0 2.2 2.2h7" />
+      <path d="M12.4 12h7.6M17.2 9.2l2.8 2.8-2.8 2.8" />
     </>,
   );
 export const IconRefresh = (p: P) =>
-  base({ sym: "arrow.clockwise", ...p }, <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />);
-export const IconChevron = (p: P) => base({ sym: "chevron.right", ...p }, <path d="M6 9l6 6 6-6" />);
+  base(
+    { sym: "arrow.clockwise", ...p },
+    <>
+      <path d="M19.4 12a7.4 7.4 0 1 1-2.2-5.3" />
+      <path d="M17.2 2.9v3.6h3.6" />
+    </>,
+  );
+export const IconChevron = (p: P) => base({ sym: "chevron.right", ...p }, <path d="M9.4 5.8l6.2 6.2-6.2 6.2" />);
 /** 悬浮球里的四个点 */
 export const IconOrb = (p: P) =>
   base(
     p,
-    <>
-      <circle cx="9.2" cy="9.2" r="1.85" />
-      <circle cx="14.8" cy="9.2" r="1.85" />
-      <circle cx="9.2" cy="14.8" r="1.85" />
-      <circle cx="14.8" cy="14.8" r="1.85" />
-    </>,
+    <g fill="currentColor" stroke="none">
+      <circle cx="9" cy="9" r="1.9" />
+      <circle cx="15" cy="9" r="1.9" />
+      <circle cx="9" cy="15" r="1.9" />
+      <circle cx="15" cy="15" r="1.9" />
+    </g>,
   );
 /** 只看画面（专注模式）：就是「窗口」那个框去掉上方标题栏，再整体压扁一截 —— 一块矮而宽的矩形，
  *  和窗口模式（带标题栏 + 红绿灯）一眼分得开。 */
 export const IconCompact = (p: P) =>
-  base({ sym: "arrow.down.right.and.arrow.up.left", ...p }, <rect x="3" y="5.5" width="18" height="13" rx="2.2" />);
+  base({ sym: "arrow.down.right.and.arrow.up.left", ...p }, <rect x="3.2" y="6.4" width="17.6" height="11.2" rx="2.2" />);
 /** 窗口模式：macOS 那种「窗口」—— 一整块圆角矩形 + 标题栏 + 两颗红绿灯 */
 export const IconRestoreBar = (p: P) =>
   base(
     { sym: "macwindow", ...p },
     <>
-      <rect x="3" y="4.5" width="18" height="15" rx="2.4" />
-      <path d="M3 9h18" />
-      <circle cx="6.2" cy="6.8" r="0.95" fill="currentColor" stroke="none" />
-      <circle cx="9" cy="6.8" r="0.95" fill="currentColor" stroke="none" />
+      <rect x="3.2" y="4.2" width="17.6" height="15.6" rx="2.4" />
+      <path d="M3.2 9h17.6" />
+      <circle cx="6.4" cy="6.6" r=".95" fill="currentColor" stroke="none" />
+      <circle cx="9.2" cy="6.6" r=".95" fill="currentColor" stroke="none" />
     </>,
   );
 /** 抓手（专注模式：按住拖窗口） */
@@ -243,30 +299,37 @@ export const IconGrip = (p: P) =>
   base(
     { sym: "circle.grid.2x2", ...p },
     <g fill="currentColor" stroke="none">
-      <circle cx="9" cy="7" r="1.5" />
-      <circle cx="15" cy="7" r="1.5" />
-      <circle cx="9" cy="12" r="1.5" />
-      <circle cx="15" cy="12" r="1.5" />
-      <circle cx="9" cy="17" r="1.5" />
-      <circle cx="15" cy="17" r="1.5" />
+      <circle cx="9.2" cy="6.8" r="1.55" />
+      <circle cx="14.8" cy="6.8" r="1.55" />
+      <circle cx="9.2" cy="12" r="1.55" />
+      <circle cx="14.8" cy="12" r="1.55" />
+      <circle cx="9.2" cy="17.2" r="1.55" />
+      <circle cx="14.8" cy="17.2" r="1.55" />
     </g>,
   );
-export const IconSwap = (p: P) => base({ sym: "arrow.left.arrow.right", ...p }, <path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />);
+export const IconSwap = (p: P) =>
+  base(
+    { sym: "arrow.left.arrow.right", ...p },
+    <>
+      <path d="M3.8 8.8h15.4M16 5.6l3.2 3.2-3.2 3.2" />
+      <path d="M20.2 15.2H4.8M8 12l-3.2 3.2L8 18.4" />
+    </>,
+  );
 export const IconFit = (p: P) =>
   base(
     p,
     <>
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M8 12h8M8 12l2-2M8 12l2 2M16 12l-2-2M16 12l-2 2" />
+      <rect x="3.2" y="5.2" width="17.6" height="13.6" rx="2.2" />
+      <path d="M8 12h8M10 10l-2 2 2 2M14 10l2 2-2 2" />
     </>,
   );
-export const IconBolt = (p: P) => base({ sym: "bolt", ...p }, <path d="M13 2.5L4.5 13.5H12l-1 8 8.5-11H12l1-8z" />);
+export const IconBolt = (p: P) => base({ sym: "bolt", ...p }, <path d="M13.4 2.8L4.6 13.6h6.6l-1 7.6 9.2-11h-6.8z" />);
 export const IconCpu = (p: P) =>
   base(
     { sym: "cpu", ...p },
     <>
-      <rect x="6" y="6" width="12" height="12" rx="2" />
-      <path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3" />
+      <rect x="6.2" y="6.2" width="11.6" height="11.6" rx="2.2" />
+      <path d="M9.4 2.8v3.4M14.6 2.8v3.4M9.4 17.8v3.4M14.6 17.8v3.4M2.8 9.4h3.4M2.8 14.6h3.4M17.8 9.4h3.4M17.8 14.6h3.4" />
     </>,
   );
 /** 说明（ⓘ）：鼠标停在上面看详细说明 */
@@ -274,16 +337,37 @@ export const IconInfo = (p: P) =>
   base(
     { sym: "info.circle", ...p },
     <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 11v5.5M12 7.5h.01" />
+      <circle cx="12" cy="12" r="8.8" />
+      <path d="M12 11.2v5.4M12 7.6h.01" />
     </>,
   );
 export const IconWarn = (p: P) =>
-  base({ sym: "exclamationmark.triangle", ...p }, <path d="M12 3.5l9.5 16.5h-19L12 3.5zM12 10v4.5M12 17.5h.01" />);
+  base(
+    { sym: "exclamationmark.triangle", ...p },
+    <>
+      <path d="M12 3.6l9.2 16.6H2.8z" />
+      <path d="M12 10v4.6M12 17.6h.01" />
+    </>,
+  );
 export const IconHistory = (p: P) =>
-  base({ sym: "clock.arrow.circlepath", ...p }, <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M3.5 4v4h4M12 7.5V12l3 2" />);
-export const IconArrowRight = (p: P) => base({ sym: "arrow.right", ...p }, <path d="M5 12h14M13 6l6 6-6 6" />);
-export const IconPencil = (p: P) => base({ sym: "pencil", ...p }, <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />);
+  base(
+    { sym: "clock.arrow.circlepath", ...p },
+    <>
+      <path d="M3.6 12a8.4 8.4 0 1 0 2.5-6" />
+      <path d="M3.4 4v4.2h4.2" />
+      <path d="M12 7.4V12l3 2" />
+    </>,
+  );
+export const IconArrowRight = (p: P) =>
+  base({ sym: "arrow.right", ...p }, <path d="M4.6 12h14.6M13.6 6.4L19.2 12l-5.6 5.6" />);
+export const IconPencil = (p: P) =>
+  base(
+    { sym: "pencil", ...p },
+    <>
+      <path d="M4.6 19.4l.9-4L15.6 5.3a2.2 2.2 0 0 1 3.1 0l.1.1a2.2 2.2 0 0 1 0 3.1L8.6 19.4z" />
+      <path d="M13.6 7.3l3.1 3.1" />
+    </>,
+  );
 /** 设置（标签栏右侧的主菜单） */
 export const IconSettings = (p: P) =>
   base(
@@ -298,26 +382,26 @@ export const IconServer = (p: P) =>
   base(
     { sym: "server.rack", ...p },
     <>
-      <rect x="3.5" y="4" width="17" height="6.5" rx="2" />
-      <rect x="3.5" y="13.5" width="17" height="6.5" rx="2" />
-      <path d="M7.5 7.25h.01M7.5 16.75h.01M11 7.25h5.5M11 16.75h5.5" />
+      <rect x="3.2" y="3.6" width="17.6" height="7" rx="2" />
+      <rect x="3.2" y="13.4" width="17.6" height="7" rx="2" />
+      <path d="M7.2 7.1h.01M7.2 16.9h.01M10.8 7.1h6.2M10.8 16.9h6.2" />
     </>,
   );
 export const IconCopy = (p: P) =>
   base(
     { sym: "doc.on.doc", ...p },
     <>
-      <rect x="8.5" y="8.5" width="12" height="12" rx="2.2" />
-      <path d="M15.5 8.5V5.7c0-1.2-1-2.2-2.2-2.2H5.7c-1.2 0-2.2 1-2.2 2.2v7.6c0 1.2 1 2.2 2.2 2.2h2.8" />
+      <rect x="8.4" y="8.4" width="12.2" height="12.2" rx="2.2" />
+      <path d="M15.6 8.4V5.6a2.2 2.2 0 0 0-2.2-2.2H5.6a2.2 2.2 0 0 0-2.2 2.2v7.8a2.2 2.2 0 0 0 2.2 2.2h2.8" />
     </>,
   );
-export const IconCheck = (p: P) => base({ sym: "checkmark", ...p }, <path d="M5 12.5l4.5 4.5L19 7.5" />);
+export const IconCheck = (p: P) => base({ sym: "checkmark", ...p }, <path d="M4.8 12.4l4.8 4.8L19.2 7.6" />);
 export const IconSearch = (p: P) =>
   base(
     { sym: "magnifyingglass", ...p },
     <>
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="M16 16l4.5 4.5" />
+      <circle cx="10.8" cy="10.8" r="6.2" />
+      <path d="M15.4 15.4l4.8 4.8" />
     </>,
   );
 
