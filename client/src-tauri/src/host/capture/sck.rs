@@ -44,8 +44,15 @@ use crate::host::{power, virtual_display};
 
 /// 定期检查显示器分辨率 / 排列的间隔
 const LAYOUT_CHECK: Duration = Duration::from_secs(2);
-/// 定期检查显示器睡着没有、屏幕锁着没有的间隔
-const STATE_CHECK: Duration = Duration::from_millis(500);
+/// 定期检查屏幕锁着没有的间隔。`CGSessionCopyCurrentDictionary` 只是查进程内的会话状态，不惊动 WindowServer，
+/// 所以可以问得勤：锁屏之后画面必须马上断
+const STATE_CHECK: Duration = Duration::from_secs(3);
+/// 定期检查显示器睡着没有的间隔。
+///
+/// `CGDisplayIsAsleep` 每问一次都要让 WindowServer 走一趟显示信息的 XPC 请求，ColorSync 跟着全量重算颜色描述
+/// 文件（一次约 48ms CPU），500ms 问一次就是白白烧掉两成 CPU。睡着的时候画面本来就不动，晚半分钟发现没影响
+/// （真睡着之前多半先锁屏，那条走 [`STATE_CHECK`] 更快）
+const SLEEP_CHECK: Duration = Duration::from_secs(30);
 /// 读取光标形状的间隔
 const CURSOR_POLL: Duration = Duration::from_millis(50);
 /// 编码线程会拿着几帧（上一帧要留着补画质、重发关键帧，几个会话各拿各的），
@@ -144,6 +151,7 @@ pub struct SckCapturer {
     /// 打开时屏幕锁着没有（见 [`macos::screen_locked`]）：变了就重建采集器
     locked: Option<bool>,
     state_checked: Instant,
+    sleep_checked: Instant,
     /// 系统把光标画进了采集到的画面里（要带光标的画面的订阅者单独一路，见 `super` 的"带光标的画面"）
     shows_cursor: bool,
     /// 打开时防窥的黑窗口是哪一版（见 [`virtual_display::cover_generation`]）：变了就重建采集器
@@ -252,6 +260,7 @@ impl SckCapturer {
             layout_checked: Instant::now(),
             locked,
             state_checked: Instant::now(),
+            sleep_checked: Instant::now(),
             shows_cursor,
             covers,
             vd_mode,
@@ -302,11 +311,14 @@ impl Capturer for SckCapturer {
                 bail!("the display layout or resolution changed");
             }
         }
-        if self.state_checked.elapsed() > STATE_CHECK {
-            self.state_checked = Instant::now();
+        if self.sleep_checked.elapsed() > SLEEP_CHECK {
+            self.sleep_checked = Instant::now();
             if CGDisplayIsAsleep(self.display.id) {
                 bail!("the display went to sleep");
             }
+        }
+        if self.state_checked.elapsed() > STATE_CHECK {
+            self.state_checked = Instant::now();
             let locked = macos::screen_locked();
             if locked != self.locked {
                 bail!(

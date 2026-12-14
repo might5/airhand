@@ -250,11 +250,21 @@ fn blank_screens(stop: &AtomicBool, ready: &AtomicBool) {
     let mut first: Option<u64> = None;
     let mut covered_at: Option<Instant> = None;
     let mut gamma = Gamma::default();
+    let mut generation = macos::display_generation();
     while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
-        let ids = targets(&macos::online_display_ids(), super::mac::current());
-        let now_layout: Vec<_> = ids.iter().map(|&id| (id, CGDisplayBounds(id))).collect();
-        let changed = now_layout != layout;
+        let online = macos::online_displays();
+        let all: Vec<_> = online.iter().map(|d| d.id).collect();
+        let ids = targets(&all, super::mac::current());
+        // 位置大小读一次要问一趟显示信息（ColorSync 跟着重算颜色描述文件），所以只在显示器真变过之后读
+        let bumped = macos::display_generation() != generation;
+        generation = macos::display_generation();
+        let changed = bumped
+            || ids.len() != layout.len()
+            || ids.iter().zip(&layout).any(|(&id, &(lid, _))| id != lid);
+        if changed {
+            layout = ids.iter().map(|&id| (id, CGDisplayBounds(id))).collect();
+        }
         gamma.blacken(&ids, changed, now);
         if changed || covered_at.is_none_or(|t| now.duration_since(t) >= COVER_REFRESH) {
             if changed {
@@ -263,7 +273,6 @@ fn blank_screens(stop: &AtomicBool, ready: &AtomicBool) {
             let ticket = cover(&ids);
             first.get_or_insert(ticket);
             covered_at = Some(now);
-            layout = now_layout;
         }
         if !ready.load(Ordering::Relaxed) && first.is_some_and(|t| unsafe { ah_cover_done() } >= t)
         {

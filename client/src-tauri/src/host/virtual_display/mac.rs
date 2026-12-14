@@ -69,7 +69,7 @@ use anyhow::{Context, Result, bail};
 use objc2_core_graphics::{
     CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
     CGConfigureDisplayOrigin, CGConfigureOption, CGDirectDisplayID, CGDisplayBounds,
-    CGDisplayConfigRef, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin, CGDisplayIsMain,
+    CGDisplayConfigRef, CGDisplayCopyDisplayMode, CGDisplayIsMain,
     CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayScreenSize, CGError, CGMainDisplayID,
 };
 use tracing::{info, warn};
@@ -82,6 +82,10 @@ use crate::host::{macos, power};
 const WATCH: Duration = Duration::from_millis(500);
 /// 没有会话、只是预备着（开着"不自动睡眠"）时多久看一次：合盖时系统自己换到虚拟显示器上，不用赶
 const WATCH_READY: Duration = Duration::from_secs(2);
+
+/// [`shape_of`] 问到的样子留多久。显示器配置变过（[`macos::display_generation`]）就当场不算数，
+/// 这个时限只是防着"模式悄悄变了却没报回调"那种情况
+const SHAPE_TTL: Duration = Duration::from_secs(30);
 /// 本机的显示器回来了这么久才撤掉虚拟显示器、打开盖子之后这么久还没回到镜像才自己放回去（开盖、合盖的过程中
 /// 显示器会来回变）
 const SETTLE: Duration = Duration::from_secs(2);
@@ -316,14 +320,21 @@ pub fn pixels(id: CGDirectDisplayID) -> Option<(u32, u32)> {
 
 /// 虚拟显示器 `id` 现在的像素大小是 `(w, h)`（子进程看到的，见 [`follow_mode`]）；变了的话返回 `true`
 fn set_pixels(id: CGDirectDisplayID, (w, h): (u32, u32)) -> bool {
-    let mut c = CURRENT.lock().unwrap();
-    match c.as_mut() {
-        Some(c) if c.0 == id && (c.1, c.2) != (w, h) => {
-            (c.1, c.2) = (w, h);
-            true
+    let changed = {
+        let mut c = CURRENT.lock().unwrap();
+        match c.as_mut() {
+            Some(c) if c.0 == id && (c.1, c.2) != (w, h) => {
+                (c.1, c.2) = (w, h);
+                true
+            }
+            _ => false,
         }
-        _ => false,
+    };
+    if changed {
+        // 显示器列表里的像素大小就是从这里来的：别让人读到旧的（见 `macos::displays`）
+        macos::forget_displays();
     }
+    changed
 }
 
 /// 一个显示模式：多大（点），帧缓冲多大（像素）。HiDPI 的像素是点数的两倍，1x 的一样大
@@ -480,8 +491,30 @@ impl Shape {
 }
 
 /// 本机的显示器 `id` 现在的样子。直接读它的显示模式：熄着屏（睡着）的也读得到，[`macos::displays`] 只列亮着的。
-/// 本进程的虚拟显示器读不到（见模块说明）
+/// 本进程的虚拟显示器读不到（见模块说明）。
+///
+/// 读一次要问三趟显示信息（模式、位置、物理尺寸），管理线程每 [`WATCH_READY`] 就要问一遍——结果却只在显示器
+/// 变过之后才作数，所以按 [`macos::display_generation`] 缓存着（见 [`read_shape`]）
 fn shape_of(id: CGDirectDisplayID) -> Option<Shape> {
+    /// (哪一版显示器配置, 哪块屏, 什么时候问的, 问到的样子)
+    static CACHE: Mutex<Vec<(u64, CGDirectDisplayID, Instant, Option<Shape>)>> = Mutex::new(Vec::new());
+    let generation = macos::display_generation();
+    if let Some((_, _, _, shape)) = CACHE
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(g, cid, at, _)| *g == generation && *cid == id && at.elapsed() < SHAPE_TTL)
+    {
+        return *shape;
+    }
+    let shape = read_shape(id);
+    let mut c = CACHE.lock().unwrap();
+    c.retain(|(g, cid, _, _)| *g == generation && *cid != id);
+    c.push((generation, id, Instant::now(), shape));
+    shape
+}
+
+fn read_shape(id: CGDirectDisplayID) -> Option<Shape> {
     let mode = CGDisplayCopyDisplayMode(id)?;
     let points = (
         CGDisplayMode::width(Some(&mode)) as f64,
@@ -561,6 +594,8 @@ impl VirtualDisplay {
         };
         let (pw, ph) = shape.pixels();
         *CURRENT.lock().unwrap() = Some((id, pw, ph));
+        // 新屏已经在了：显示器列表的缓存作废，省得别人还照着旧的读（见 `macos::displays`）
+        macos::forget_displays();
         Ok(Self {
             handle,
             id,
@@ -684,6 +719,7 @@ impl Drop for VirtualDisplay {
                 *c = None;
             }
         }
+        macos::forget_displays();
         unsafe { ah_vd_destroy(self.handle.as_ptr()) };
     }
 }
@@ -965,17 +1001,25 @@ fn bump() {
 
 /// 接着的显示器里能用的（不算虚拟显示器 `ours`；合着盖子时不算内建的；系统换上的占位屏不算——上面没有桌面
 /// 内容，把它算进来就会以为"有显示器"，自己的屏不建，控制端采到的是一片空白）
+/// 自己在不在镜像里（管理线程每轮都问，读的是本进程里的值，不会打搅 WindowServer）
+fn mirrors(id: CGDirectDisplayID) -> CGDirectDisplayID {
+    CGDisplayMirrorsDisplay(id)
+}
+
+/// 自己占着主位没有（同上，每轮都问）
+fn is_main(id: CGDirectDisplayID) -> bool {
+    CGDisplayIsMain(id)
+}
+
 fn usable_displays(
-    online: &[CGDirectDisplayID],
+    online: &[macos::OnlineDisplay],
     ours: Option<CGDirectDisplayID>,
     lid: bool,
 ) -> Vec<CGDirectDisplayID> {
     online
         .iter()
-        .copied()
-        .filter(|&id| {
-            Some(id) != ours && !(lid && CGDisplayIsBuiltin(id)) && !macos::placeholder(id)
-        })
+        .filter(|d| Some(d.id) != ours && !(lid && d.builtin) && !d.placeholder)
+        .map(|d| d.id)
         .collect()
 }
 
@@ -1139,10 +1183,10 @@ fn run() {
         if ac.1.is_none_or(|t| now.duration_since(t) >= AC_CHECK) {
             ac = (power::on_ac(), Some(now));
         }
-        let online = macos::online_display_ids();
+        let online = macos::online_displays();
         // 系统把它撤掉了（例如 WindowServer 重启）：重新建
         if let Some(id) = ours
-            && !online.contains(&id)
+            && !online.iter().any(|d| d.id == id)
         {
             warn!(id, "the virtual display went away");
             filling = None;
@@ -1152,11 +1196,11 @@ fn run() {
         let usable = usable_displays(&online, ours, lid);
         let builtin = online
             .iter()
-            .copied()
-            .find(|&id| Some(id) != ours && CGDisplayIsBuiltin(id));
+            .find(|d| Some(d.id) != ours && d.builtin)
+            .map(|d| d.id);
         let external = online
             .iter()
-            .any(|&id| Some(id) != ours && !CGDisplayIsBuiltin(id));
+            .any(|d| Some(d.id) != ours && !d.builtin);
         // 预备（见模块说明）：开着盖子的笔记本、接着电源、没接别的显示器
         let standby = match builtin {
             Some(b) if lid_state == Some(false) && ac.0 && !external => Some(b),
@@ -1165,7 +1209,10 @@ fn run() {
         let fill = usable.is_empty();
         // 本机的主显示器（不是主显示器的话随便一块能用的）的样子：虚拟显示器照着它建。都读不到（合着盖子）时照着
         // 最近看到的；什么都没见过的话读合着的内建显示器的，还读不到才是 1080p（见模块说明）
-        let main = usable.iter().copied().find(|&id| CGDisplayIsMain(id));
+        let main = usable
+            .iter()
+            .copied()
+            .find(|&id| online.iter().any(|d| d.id == id && d.primary));
         let seen = main
             .into_iter()
             .chain(usable.iter().copied())
@@ -1306,7 +1353,7 @@ fn run() {
             }
             // 开着盖子预备着，它却没在镜像（打开盖子时系统一般自己放回去；合着盖子时才建的就没有）：过一会儿放回去
             (Some(f), true) => match standby {
-                Some(b) if CGDisplayMirrorsDisplay(f.display.id) == 0 => {
+                Some(b) if mirrors(f.display.id) == 0 => {
                     let since = *unmirrored_since.get_or_insert(now);
                     if now.duration_since(since) >= SETTLE {
                         mirror(f.display.id, b);
@@ -1367,8 +1414,8 @@ fn run() {
                 && now >= f.main_retry
                 && !early
                 && (builtin.is_none() || late)
-                && CGDisplayMirrorsDisplay(f.display.id) == 0
-                && !CGDisplayIsMain(f.display.id)
+                && mirrors(f.display.id) == 0
+                && !is_main(f.display.id)
             {
                 f.main_slot = Some((take_main_later(f.display.id), now));
             }
@@ -1378,7 +1425,7 @@ fn run() {
         // 刚建出来、刚换完主位的时候不改模式：换模式同样是改显示器配置，和系统还在排队的那一串撞上就会被丢掉
         // （见 [`MAIN_QUIET`]）。等它稳下来再查、再换
         let alone = filling.as_ref().filter(|f| {
-            !f.quiet(now) && standby.is_none() && CGDisplayMirrorsDisplay(f.display.id) == 0
+            !f.quiet(now) && standby.is_none() && mirrors(f.display.id) == 0
         });
         match alone {
             None => mode_watch = None,
@@ -1697,16 +1744,17 @@ mod tests {
     /// 合着盖子时内建的显示器不算；补屏的虚拟显示器自己也不算
     #[test]
     fn closed_lid_hides_the_built_in_display() {
-        let online = macos::online_display_ids();
+        let online = macos::online_displays();
+        let ids: Vec<_> = online.iter().map(|d| d.id).collect();
         let builtin: Vec<_> = online
             .iter()
-            .copied()
-            .filter(|&id| CGDisplayIsBuiltin(id))
+            .filter(|d| d.builtin)
+            .map(|d| d.id)
             .collect();
-        assert_eq!(usable_displays(&online, None, false), online);
+        assert_eq!(usable_displays(&online, None, false), ids);
         let closed = usable_displays(&online, None, true);
         assert!(closed.iter().all(|id| !builtin.contains(id)));
-        if let Some(&first) = online.first() {
+        if let Some(&first) = ids.first() {
             assert!(!usable_displays(&online, Some(first), false).contains(&first));
         }
     }
@@ -1779,9 +1827,10 @@ mod tests {
     #[ignore]
     fn mirrors_the_built_in_display() {
         let _one = HARDWARE.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(builtin) = macos::online_display_ids()
+        let Some(builtin) = macos::online_displays()
             .into_iter()
-            .find(|&id| CGDisplayIsBuiltin(id))
+            .find(|d| d.builtin)
+            .map(|d| d.id)
         else {
             println!("没有内建的显示器");
             return;

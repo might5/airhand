@@ -6,15 +6,18 @@
 
 use std::ffi::{c_char, c_void};
 use std::ptr::NonNull;
-use std::sync::{Once, OnceLock};
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::{Duration, Instant};
 
 use airhand_proto::session::DisplayInfo;
 use anyhow::{Result, anyhow};
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFRunLoop, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
-    CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayIsMain,
-    CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayModelNumber, CGDisplayVendorNumber, CGError,
+    CGDirectDisplayID, CGDisplayBounds, CGDisplayChangeSummaryFlags, CGDisplayCopyDisplayMode,
+    CGDisplayIsBuiltin, CGDisplayIsMain, CGDisplayMirrorsDisplay, CGDisplayMode,
+    CGDisplayModelNumber,
+    CGDisplayRegisterReconfigurationCallback, CGDisplayVendorNumber, CGError,
     CGGetActiveDisplayList, CGGetOnlineDisplayList, CGSessionCopyCurrentDictionary,
 };
 use objc2_core_media::{CMClock, CMTime, CMTimeFlags};
@@ -185,16 +188,62 @@ impl Display {
     }
 }
 
-/// 接着的显示器（亮着的、睡着的、镜像的都算）的编号。睡着的显示器可能不在 [`displays`] 里，但在这里
+/// 接着的一块显示器（亮着的、睡着的、镜像的都算）和它的脾气。这些属性只能一块一块问系统，
+/// 问一次就是一趟 XPC 显示信息请求（ColorSync 跟着重算颜色描述文件），所以跟 [`displays`] 一样走缓存
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OnlineDisplay {
+    pub id: CGDirectDisplayID,
+    /// 笔记本自己那块屏
+    pub builtin: bool,
+    /// 系统换上的占位屏（见 [`placeholder`]）：上面没有桌面内容
+    pub placeholder: bool,
+    /// 现在占着主位
+    pub primary: bool,
+}
+
+/// 接着的显示器（亮着的、睡着的、镜像的都算）的编号。睡着的显示器可能不在 [`displays`] 里，但在这里。
+///
+/// 结果跟 [`displays`] 一样留着复用（见 [`watch`]）：防窥、换主位那几处都是按固定节拍问的，
+/// 每次都真去问系统要一遍，就是又一轮定时轮询
 pub fn online_display_ids() -> Vec<CGDirectDisplayID> {
-    let mut ids = [0 as CGDirectDisplayID; 32];
+    online_displays().into_iter().map(|d| d.id).collect()
+}
+
+/// 接着的每块显示器连同属性，一次读齐（见 [`OnlineDisplay`]）
+pub fn online_displays() -> Vec<OnlineDisplay> {
+    let generation = watch::generation();
+    if let Some(s) = ONLINE.lock().unwrap().as_ref()
+        && s.generation == generation
+        && s.at.elapsed() < ONLINE_TTL
+    {
+        return s.displays.clone();
+    }
+    let displays = read_online_displays();
+    *ONLINE.lock().unwrap() = Some(Online {
+        generation,
+        at: Instant::now(),
+        displays: displays.clone(),
+    });
+    displays
+}
+
+fn read_online_displays() -> Vec<OnlineDisplay> {
+        let mut ids = [0 as CGDirectDisplayID; 32];
     let mut n = 0u32;
     if unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut n) }
         != CGError::Success
     {
         return Vec::new();
     }
-    ids[..(n as usize).min(ids.len())].to_vec()
+    ids[..(n as usize).min(ids.len())]
+        .iter()
+        .map(|&id| OnlineDisplay {
+            id,
+            builtin: CGDisplayIsBuiltin(id),
+            placeholder: placeholder(id),
+            primary: CGDisplayIsMain(id),
+        })
+        .collect()
 }
 
 /// 系统自己换上的占位屏幕：合上盖子、又没有别的显示器可换的时候，WindowServer 拿它顶上（厂商 "unkn"
@@ -204,8 +253,107 @@ pub fn placeholder(id: CGDirectDisplayID) -> bool {
     CGDisplayVendorNumber(id) == 0x756e_6b6e && CGDisplayModelNumber(id) == 0x7669_7274
 }
 
+/// 显示器配置（插拔、改分辨率 / 缩放 / 排列、镜像、建销虚拟屏）变过几次。
+///
+/// 这些都靠 `CGDisplayRegisterReconfigurationCallback` 报出来：回调注册在专门跑 run loop 的线程上，只加一个计数
+/// （见 [`watch`]）。读显示器信息（`CGGetActiveDisplayList`、`CGDisplayBounds`、`CGDisplayCopyDisplayMode` ……）
+/// 每读一趟都要让 WindowServer 走一次 ColorSync 重算显示器的颜色描述文件——Mac 上实测一趟约 48ms CPU，
+/// 采集线程每秒问 5 次就能把 `colorsync.displayservices` 吃到 20%。有了这个计数，[`displays`] 的结果就能一直留着，
+/// 只在系统真的改过显示器之后重新读
+mod watch {
+    use super::*;
+
+    static GENERATION: AtomicU64 = AtomicU64::new(0);
+    static START: Once = Once::new();
+
+    unsafe extern "C-unwind" fn changed(
+        _id: CGDirectDisplayID,
+        flags: CGDisplayChangeSummaryFlags,
+        _info: *mut c_void,
+    ) {
+        // 一次改动会连着报几下（开始配置、逐个显示器改、结束再报一遍）：开始那下不算数，等结束再让缓存失效
+        if flags.contains(CGDisplayChangeSummaryFlags::BeginConfigurationFlag) {
+            return;
+        }
+        GENERATION.fetch_add(1, Ordering::Release);
+    }
+
+    /// 现在变了多少次。第一次问的时候把回调注册上
+    pub(super) fn generation() -> u64 {
+        START.call_once(|| {
+            // 回调由"注册它的那个线程"的 run loop 派发：起一个线程专门跑着
+            let _ = std::thread::Builder::new()
+                .name("display-watch".into())
+                .spawn(|| unsafe {
+                    CGDisplayRegisterReconfigurationCallback(Some(changed), std::ptr::null_mut());
+                    CFRunLoop::run();
+                });
+        });
+        GENERATION.load(Ordering::Acquire)
+    }
+}
+
+/// 显示器列表最多留这么久。系统改过显示器就立刻重读（见 [`watch`]），这个只是回调没送到时的兜底，
+/// 所以留得长：读一趟要让 WindowServer 走 XPC 显示信息请求，ColorSync 跟着全量重算颜色描述文件（约 48ms CPU），
+/// 定得太短等于又变回定时轮询
+const DISPLAYS_TTL: Duration = Duration::from_secs(300);
+
+/// [`online_display_ids`] 的缓存留多久。这个列表还要反映"睡着没有"，睡着 / 醒过来不一定走显示器配置回调，
+/// 所以留得比 [`DISPLAYS_TTL`] 短一些
+const ONLINE_TTL: Duration = Duration::from_secs(120);
+
+struct Snapshot {
+    generation: u64,
+    at: Instant,
+    displays: Vec<Display>,
+}
+
+static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+
+/// [`online_displays`] 的那一份缓存
+struct Online {
+    generation: u64,
+    at: Instant,
+    displays: Vec<OnlineDisplay>,
+}
+
+static ONLINE: Mutex<Option<Online>> = Mutex::new(None);
+
+/// 丢掉显示器列表的缓存。程序自己刚建 / 销过虚拟显示器时调：系统的回调不一定赶在下一次读之前送到
+pub(crate) fn forget_displays() {
+    *SNAPSHOT.lock().unwrap() = None;
+    *ONLINE.lock().unwrap() = None;
+}
+
+/// 显示器配置变过多少次（见 [`watch`]）。别处要缓存"某块屏长什么样"这类读起来很贵、
+/// 又只在显示器变过之后才作数的东西时，拿它当键
+pub(crate) fn display_generation() -> u64 {
+    watch::generation()
+}
+
 /// 列出所有显示器：主显示器排第一，其余按坐标从左到右。镜像显示器只算一个。
+///
+/// 结果留着复用（见 [`watch`]）：采集线程、会话、键鼠注入每帧都在问，真去读系统太贵。
+/// 要拿"一定是刚读出来的"结果时用 [`forget_displays`] 先扔掉缓存
 pub fn displays() -> Vec<Display> {
+    let generation = watch::generation();
+    if let Some(s) = SNAPSHOT.lock().unwrap().as_ref()
+        && s.generation == generation
+        && s.at.elapsed() < DISPLAYS_TTL
+    {
+        return s.displays.clone();
+    }
+    let displays = read_displays();
+    *SNAPSHOT.lock().unwrap() = Some(Snapshot {
+        generation,
+        at: Instant::now(),
+        displays: displays.clone(),
+    });
+    displays
+}
+
+/// 真去问系统要显示器列表（贵，别直接调，见 [`displays`]）
+fn read_displays() -> Vec<Display> {
     let mut ids = [0 as CGDirectDisplayID; 32];
     let mut n = 0u32;
     if unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut n) }
