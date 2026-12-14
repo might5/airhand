@@ -1746,11 +1746,17 @@ fn start_service_link(_app: &AppHandle, _hub: &StatusHub) -> Hosting {
 /// （菜单里有未授权的提示、登录时自动启动的勾选）。
 #[cfg(target_os = "macos")]
 fn watch_permissions(hub: StatusHub) {
+    // 会话里的权限提示（`host::session`）也是 2 秒看一次，共用这一份快照，不必各自去问系统
+    let first = host::macos::permissions();
+    host::record_permissions((!first.screen, !first.input));
+
+    let perms_hub = hub.clone();
     tauri::async_runtime::spawn(async move {
-        let mut last = host::macos::permissions();
+        let mut last = first;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let now = host::macos::permissions();
+            host::record_permissions((!now.screen, !now.input));
             if now != last {
                 info!(
                     screen = now.screen,
@@ -1758,8 +1764,16 @@ fn watch_permissions(hub: StatusHub) {
                     "macOS permissions changed"
                 );
                 last = now;
-                hub.send_modify(|_| {});
+                perms_hub.send_modify(|_| {});
             }
+        }
+    });
+
+    // 登录项：用户在系统设置里改了要跟上，但没必要每 2 秒问一次——问一次要起一个阻塞线程过 XPC，
+    // 合盖远程的时候这些唤醒白费电，而菜单里的勾选晚半分钟对上完全不影响用。
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
             // 问系统要几毫秒到几十毫秒（XPC），不占用异步运行时的线程
             let Ok(item) = tokio::task::spawn_blocking(login_item::state).await else {
                 continue;

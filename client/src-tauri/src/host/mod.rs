@@ -27,6 +27,7 @@ pub mod virtual_display;
 pub(crate) mod x11;
 
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use airhand_link::ServerState;
 use airhand_link::files::LocalFs;
@@ -65,12 +66,44 @@ pub(crate) fn dpi_aware<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// 进程里最近一次系统权限检查的结果（`(屏幕与系统录音, 辅助功能)`，true = 缺少）和查的时间。
+///
+/// 会话里的权限提示（`session.rs` 的 2 秒 ticker）和托盘菜单（`lib.rs` 的 `watch_permissions`，也是 2 秒）
+/// 看的是同一份东西。各查各的话，同一秒里要过两次 XPC：`CGPreflight…` 每次唤醒别的进程，合盖远程时
+/// 白白拦着 CPU 睡深。所以留一份快照，谁查了记下来，另一个直接读（见 [`missing_permissions`]）。
+static PERMISSIONS: Mutex<Option<(Instant, MissingPermissions)>> = Mutex::new(None);
+
+/// 快照多久算还能用：比查的周期（2 秒）长一点，让两个 ticker 共用同一次系统查询
+const PERMISSIONS_FRESH: Duration = Duration::from_millis(5000);
+
+/// 缺少的系统权限：`(屏幕与系统录音, 辅助功能)`，true = 缺少
+pub(crate) type MissingPermissions = (bool, bool);
+
+/// 记下刚查到（或者托盘那边刚查过）的权限，供 [`missing_permissions`] 复用
+pub(crate) fn record_permissions(missing: MissingPermissions) {
+    if let Ok(mut slot) = PERMISSIONS.lock() {
+        *slot = Some((Instant::now(), missing));
+    }
+}
+
 /// 被控端缺少的系统权限：`(屏幕与系统录音, 辅助功能)`，true = 缺少。目前只有 macOS 需要用户授权。
-pub(crate) fn missing_permissions() -> (bool, bool) {
+///
+/// 最近 [`PERMISSIONS_FRESH`] 内有人查过（托盘那边的循环每 2 秒查一次，见 [`record_permissions`]），
+/// 就直接用那份结果；否则自己去问系统。
+pub(crate) fn missing_permissions() -> MissingPermissions {
     #[cfg(target_os = "macos")]
     {
+        if let Ok(slot) = PERMISSIONS.lock() {
+            if let Some((at, missing)) = *slot {
+                if at.elapsed() < PERMISSIONS_FRESH {
+                    return missing;
+                }
+            }
+        }
         let p = macos::permissions();
-        (!p.screen, !p.input)
+        let missing = (!p.screen, !p.input);
+        record_permissions(missing);
+        missing
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -412,6 +445,18 @@ impl HostEvents for TrayStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 刚查到的权限（[`record_permissions`]）在快照还新鲜时直接复用：会话里的 2 秒 ticker 和托盘那边的
+    /// 2 秒循环不必各自去问系统，一秒就只过一份 XPC
+    #[test]
+    fn fresh_permission_snapshot_is_reused() {
+        let real = missing_permissions();
+        let flipped = (!real.0, !real.1);
+        record_permissions(flipped);
+        assert_eq!(missing_permissions(), flipped);
+        // 别把翻过的值留给同进程里别的测试
+        record_permissions(real);
+    }
 
     /// 服务器分配、换了密钥、放弃（更换控制码）都记进 [`HostCode`]：被控端停下再启动时取回的是现在的控制码，
     /// 不是进程启动时配置文件里的（测试里没有配置文件：一开始没有控制码）
