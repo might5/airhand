@@ -511,48 +511,54 @@ html.os-web .title-actions {
 }
 
 /* 多屏总览（.title-btn.grid）/ 工具栏显示收起 / 设置这几颗图标按钮。
- * **不自己画盘**：之前那一片「30px 半透明圆 + 1px 极淡描边 + 上沿 inset 高光」就是想用 CSS 复刻
- * 系统工具栏的玻璃键，属于守则 G-02 / WEB-02 禁止的手工玻璃——三种直径的圆飘不到一条中线上，
- * 上沿高光把光学重心顶上去、整排往下坠，按下态的"凹面"也不是系统那套回弹，观感永远差半口气。
- * 现在整颗交给系统（macOS 26+：NSButton + .glass 按钮样式，见 src-tauri/src/glass.rs 的
- * title_buttons_sync）：盘的大小、圆角、透明度、悬停提亮、按下回弹都由 macOS 给，网页只留几何。
- * 这里保留的只有：
- *   几何  —— 36px 点击区（与系统标题栏控件同档）、图标居中；
- *   兜底  —— 没有原生材质时（非 macOS、系统降级、旧系统）hover / active 各一档纯色填充，
- *            没有描边、没有上沿高光；开启态只把图标提亮，不铺常驻盘。
- * 原生化之后这一层的 svg 由 `.titlebar.native-btns` 整块让位，见下方那条规则。 */
+ *
+ * macOS 26+：整颗交给系统（NSButton + .glass 按钮样式，见 src-tauri/src/glass.rs 的
+ * title_buttons_sync）——盘的大小、圆角、透明度、悬停提亮、按下回弹都由 macOS 给。
+ *
+ * 其余平台（Windows / Linux / 网页 / 系统降级）没有原生键，由网页兜底：这几颗和左边那颗
+ * 服务器状态胶囊**同一档中性实色面**——--surface-1 底 + 1px --edge 描边、同 36px 高，
+ * 只是形状按圆形（50%）收口，一排的中线才对得齐。悬停/开启提到 --surface-3 + --edge-2，
+ * 按下回落 --surface-2，和胶囊的三档完全同档。
+ * 这里只有实色面与描边：没有模糊、没有上沿内高光、没有亮边（守则 G-02 / WEB-02），
+ * Windows 上窗口层那层 Mica 的观感也不会被这层盖住——它铺的仍是低透明度纯色（W-04）。
+ *
+ * 原生化之后这一层的底色/图标由 `.titlebar.native-btns` 整块让位，见下方那条规则。 */
 .title-btn {
   width: 36px;
   height: 36px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 0;
-  background: none;
+  border: 1px solid var(--edge);
+  background: var(--surface-1);
   color: var(--text-2);
   transition:
     background 0.12s,
+    border-color 0.12s,
     color 0.12s;
 }
 .title-btn svg {
   transition: transform 0.3s ease;
 }
-/* 开启态：交给系统的 pressed 盘（原生那边 setState:1），网页只把图标提亮 */
+/* 开启态：macOS 上是系统的 pressed 盘（原生那边 setState:1）；网页兜底保持一颗提亮的盘 */
 .title-btn.on,
 .title-btn[aria-pressed="true"] {
+  background: var(--surface-3);
+  border-color: var(--edge-2);
   color: var(--text);
 }
 /* 悬停写在 on 之后：开着的那颗被指着时也要有反馈 */
 .title-btn:hover,
 .title-btn.on:hover,
 .title-btn[aria-pressed="true"]:hover {
-  background: var(--icon-btn-hover);
+  background: var(--surface-3);
+  border-color: var(--edge-2);
   color: var(--text);
 }
 .title-btn:active,
 .title-btn.on:active,
 .title-btn[aria-pressed="true"]:active {
-  background: var(--icon-btn-press);
+  background: var(--surface-2);
 }
 .title-btn.on svg {
   transform: rotate(45deg);
@@ -1631,37 +1637,23 @@ kbd {
   overflow-x: hidden;
   overflow-y: auto;
   display: flex;
-  /* 首页底色仍是 #1C1C1C，但不再是一块死平的纯色：顶部一层自上打下来的白光、
-   * 底部一层压深的暗角，页面本身先有"上亮下暗"的空间，卡片才有地方浮。
-   * 这两层只改明暗，不带颜色，深色下也不会像品牌光晕那样发花 */
+  /* 首页底色：一整块 --bg 纯色。原先顶部白光 + 底部暗角的径向渐变去掉了，
+   * 页面不再自带明暗过渡，层次全部交给卡面明度差和投影（见下三层 --nt-shadow-*） */
   padding: 44px 24px 104px;
-  background:
-    var(--bg-noise) 0 0 / 128px 128px repeat,
-    radial-gradient(72% 44% at 50% -14%, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 72%),
-    radial-gradient(96% 52% at 50% 114%, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0) 74%),
-    var(--bg);
+  background: var(--bg);
   /* 首页三层的前后关系：输入卡最靠前、设备行居中、底部文案胶囊最靠后。
-   * 深色下 --lift 是 none（大范围黑投影在深底上会压出一圈"暗云"），所以分层靠
-   * 「页面明暗自上而下 + 卡面明度差 + 顶边一线高光 + 收紧的小投影」叠出来 */
+   * 纯色底上没有渐变给空间感，所以三层各自的投影往上提一档，靠投影的「近实远虚」
+   * 读前后：卡片贴边一层实影收紧轮廓、中间一层撑离地、最外一层散开做体积；
+   * 顶边保留一线白光，让深底上的卡面仍有一条亮边 */
   --nt-shadow-1:
-    inset 0 1px 0 rgba(255, 255, 255, 0.075), 0 2px 6px rgba(0, 0, 0, 0.4),
-    0 16px 30px -14px rgba(0, 0, 0, 0.7);
-  /* 设备行是「贴在地上的瓦片」：靠顶边一线高光和贴地 1px 影立起来。
-   * 大半径软影在深底上不会读成"浮起"，反而像卡片周围被压黑了一圈、看着凹下去 */
+    inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.55),
+    0 8px 16px -6px rgba(0, 0, 0, 0.55), 0 22px 40px -18px rgba(0, 0, 0, 0.75);
+  /* 设备行是「贴在地上的瓦片」：比输入卡离地更近，影更短更紧，只收半档 */
   --nt-shadow-2:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.45),
-    0 6px 14px -11px rgba(0, 0, 0, 0.6);
-  --nt-shadow-3: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-}
-/* 深底渐变的阶梯（用户看到的"一圈一圈的光晕"）：上面那两层径向渐变在 #1C1C1C 上
- * 只有 10~18 个 8bit 色阶可用，跨度又铺满整页，于是每级 1/255 的色阶都成了一圈可见的
- * 环带。纯 CSS 调色改不掉量化误差，只能叠一层极细噪点做抖动（dither）：把每个色阶的
- * 边界打散成随机颗粒，眼睛读到的还是那条平滑的明暗过渡。
- * 噪点做进 .newtab 自己的背景层（而不是 ::before 绝对定位层）：.newtab 是滚动容器，
- * 背景跟着元素走，整页到哪都有噪点。颗粒强度由 SVG 里的 rect opacity 控制，
- * 深色 0.035、浅色 0.014（浅底对比低，给多了能看见颗粒）。 */
-:root {
-  --bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5),
+    0 6px 12px -6px rgba(0, 0, 0, 0.6);
+  --nt-shadow-3:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 .nt-wrap {
   position: relative;
@@ -1978,12 +1970,12 @@ kbd {
 }
 .device-item:hover,
 .device-item:focus-visible {
-  /* 悬停：卡面整体抬亮一档，影也跟着收紧（渐变换成同高度的纯色，免得悬停时忽然变实） */
+  /* 悬停：卡面整体抬亮一档，影也跟着再抬一档（比静置多一层离地），读成"被手指按住前先浮起" */
   background: var(--surface-3);
   border-color: var(--edge-3);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 4px rgba(0, 0, 0, 0.45),
-    0 10px 20px -12px rgba(0, 0, 0, 0.65);
+    inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.5),
+    0 10px 20px -8px rgba(0, 0, 0, 0.62), 0 18px 32px -20px rgba(0, 0, 0, 0.6);
 }
 .device-item:not(.disabled):not(.editing):active {
   transform: translateY(1px);
@@ -3778,25 +3770,18 @@ input[type="range"]::-webkit-slider-thumb {
     0 0 0 0.5px rgba(17, 20, 28, 0.1),
     0 1px 2px rgba(0, 0, 0, 0.35);
 }
-/* 首页（浅色）层次：原本整页是 #eef0f2 纯色，白卡贴纯色底只剩下描边能看出边界。
- * 上面加一层顶部白光的径向渐变（浅色下白光=提亮，不会像暗色光晕那样压出暗云），
- * 下面转成极缓的竖向渐变，页面本身先有一个"上亮下暗"的空间感，卡片再靠 --lift 浮在上面。 */
+/* 首页（浅色）层次：整页是一块 #eef0f2 纯色（原先顶部白光径向渐变 + 竖向渐变已去掉），
+ * 白卡贴在纯色底上靠描边和投影划边界，所以浅色下三层投影同样往上提一档。 */
 :root[data-theme="light"] .newtab {
-  /* 浅底上拉大渐变的对比本身就低（白→#eff2f5 只有几级色阶），噪点只留一点点防带，
-     给多了会在白底上看见颗粒，所以浅色换一版更淡的噪点（rect opacity 0.014） */
-  --bg-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='128' height='128'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='128' height='128' filter='url(%23n)' opacity='0.014'/%3E%3C/svg%3E");
-  background:
-    var(--bg-noise) 0 0 / 128px 128px repeat,
-    radial-gradient(92% 44% at 50% -10%, #ffffff 0%, rgba(255, 255, 255, 0) 78%),
-    linear-gradient(180deg, #fafcfd 0%, #eff2f5 36%, #dfe4ea 100%);
+  background: var(--bg);
   /* 浅色下三层同样排：输入卡最前（贴边一层压轮廓 + 离地一层 + 散开一层）、设备行居中、文案胶囊最轻 */
   --nt-shadow-1:
-    0 1px 2px rgba(17, 20, 28, 0.08), 0 6px 14px rgba(17, 20, 28, 0.08),
-    0 20px 40px rgba(17, 20, 28, 0.13);
+    0 1px 2px rgba(17, 20, 28, 0.1), 0 8px 18px rgba(17, 20, 28, 0.1),
+    0 24px 44px rgba(17, 20, 28, 0.16);
   --nt-shadow-2:
-    0 1px 2px rgba(17, 20, 28, 0.07), 0 4px 10px rgba(17, 20, 28, 0.06),
-    0 12px 26px rgba(17, 20, 28, 0.1);
-  --nt-shadow-3: 0 1px 2px rgba(17, 20, 28, 0.06), 0 6px 16px rgba(17, 20, 28, 0.09);
+    0 1px 2px rgba(17, 20, 28, 0.08), 0 5px 12px rgba(17, 20, 28, 0.07),
+    0 14px 28px rgba(17, 20, 28, 0.12);
+  --nt-shadow-3: 0 1px 2px rgba(17, 20, 28, 0.07), 0 6px 16px rgba(17, 20, 28, 0.1);
 }
 /* 浅色下卡面回到纯白：深色那几层渐变是给 #2b2b2b 一族用的，浅底上会显脏 */
 :root[data-theme="light"] .nt-card,
