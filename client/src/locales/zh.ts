@@ -243,6 +243,7 @@ export default {
   "quality.title": "画质与带宽",
   "quality.preset": "预设",
   "quality.custom": "自定义",
+  "quality.customNote": "分辨率和码率已被手动指定，不在任何预设里",
   "quality.resolution": "分辨率上限",
   "quality.native": "原始",
   "quality.local": "本机显示",

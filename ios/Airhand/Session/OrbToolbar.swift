@@ -22,6 +22,8 @@ struct OrbToolbar: View {
     @State private var page: OrbPage?
     /// 按钮那一行是否展开：收起只剩一条状态（信息 + 展开箭头），展开多出一行可横向滑动的按钮
     @State private var expanded = true
+    /// 「更多（高级）」是否展开：低频的画质三项折在里面，默认收起
+    @State private var advancedOpen = false
     @Environment(\.verticalSizeClass) private var vSize
     /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
     /// 用 `colorSchemeContrast` 读这个开关：`\.accessibilityContrast` 在当前 SDK 下不是合法的
@@ -387,113 +389,273 @@ struct OrbToolbar: View {
     }
 
     // 声音与画质（原来「声音」「麦克风」「画质」三颗按钮合成这一颗）：
-    // 前半段是声音（播放开关、麦克风、音画同步、同步缓冲），后半段是画质（预设、自适应分辨率、编码器）
-    // —— 顺序和桌面端喇叭 + 画质菜单一致
+    // 三段：声音（播放 / 麦克风 / 音画同步+缓冲）→ 画质（五档预设收成一行分段）→ 编码（自动 + 各格式一行分段）。
+    // 面板里不再出现打勾：开关就是开关、互斥就是分段、点一下就执行的就是 ›。长说明一律收进行内 ⓘ（点按弹提示），
+    // 只有选中的档位下面留一行摘要（如「1080p · 30 fps · 4 Mbps」）。低频三项（自适应分辨率 / 高分辨率补屏 /
+    // 适配当前画面）折进「更多（高级）」，默认收起 —— 和桌面端、安卓端同一套形态与顺序。
     private var audio: some View {
         VStack(spacing: 2) {
-            row(L.t("play_audio"), L.t("play_audio_desc"), check: session.audioOn) {
+            toggleRow(L.t("play_audio"), hint: L.t("play_audio_desc"), on: session.audioOn) {
                 session.setAudio(!session.audioOn)
             }
             // 麦克风：把本机的麦克风送给对方（对方不支持、或只看不控时不显示）
             if session.micState != nil, !session.viewOnly {
-                row(L.t("menu_mic"), L.t("mic_row_desc"), check: session.micOn) {
+                toggleRow(L.t("menu_mic"), hint: L.t("mic_row_desc"), on: session.micOn) {
                     session.setMic(!session.micOn)
                 }
             }
-            row(L.t("av_sync"), L.t("av_sync_desc"), check: session.avSyncOn) {
+            toggleRow(L.t("av_sync"), hint: L.t("av_sync_desc"), on: session.avSyncOn) {
                 session.setAvSync(!session.avSyncOn)
             }
-            if session.avSyncOn {
-                bufferRow
+            if session.avSyncOn { bufferRow }
+
+            groupGap
+
+            // 画质：五档预设一行分段。说明不再是每档两行（五档就是十行），只给选中的那一档留一行摘要，
+            // 没对上任何预设时显示「自定义」（桌面端手动拖过码率之后就是这个状态）
+            let presetIdx = Preset.allCases.firstIndex { Preset.match(session.quality) == $0 } ?? -1
+            titledSegRow(L.t("group_picture"),
+                         labels: Preset.allCases.map { L.t("preset_\($0.rawValue)") },
+                         selected: presetIdx,
+                         columns: Preset.allCases.count,
+                         caption: presetIdx >= 0
+                            ? L.t("preset_\(Preset.allCases[presetIdx].rawValue)_desc")
+                            : L.t("quality_custom")) { k in
+                let p = Preset.allCases[k]
+                // 换预设不动格式的选择方式：手动选的就还是手动选的
+                var q = p.quality(session.quality.codec)
+                q.manualCodec = session.quality.manualCodec
+                session.setQuality(q)
+                app.settings.preset = p.rawValue
             }
-            Divider().overlay(hairline).padding(.vertical, 4)
-            ForEach(Preset.allCases) { p in
-                row(L.t("preset_\(p.rawValue)"), L.t("preset_\(p.rawValue)_desc"), check: Preset.match(session.quality) == p) {
-                    // 换预设不动格式的选择方式：手动选的就还是手动选的
-                    var q = p.quality(session.quality.codec)
-                    q.manualCodec = session.quality.manualCodec
-                    session.setQuality(q)
-                    app.settings.preset = p.rawValue
-                }
-            }
-            Divider().overlay(hairline).padding(.vertical, 4)
-            // 控制端的开关（记在设置里，见 AppSettings.adaptiveRes）：对方补屏用的虚拟显示器按本机屏幕大小建
-            row(L.t("adaptive_res"), L.t("adaptive_res_desc"), check: app.settings.adaptiveRes) {
-                app.settings.adaptiveRes.toggle()
-                session.pushAdaptive()
-            }
-            // 补屏清不清楚由用户定（见 AppSettings.hidpi）：2 倍屏字大又清楚，但不是每块屏都吃得消
-            row(L.t("hidpi"), L.t("hidpi_desc"), check: app.settings.hidpi) {
-                app.settings.hidpi.toggle()
-                session.hidpiChanged()
-            }
-            // 手机上才有方向可转：横竖屏交给系统那把锁（控制中心里的旋转锁定），这里只留手动重报尺寸
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                row(L.t("fit_now"), L.t("fit_now_desc")) {
-                    session.fitViewport()
-                }
-            }
-            Divider().overlay(hairline).padding(.vertical, 4)
+
+            groupGap
+
+            // 编码：自动 + 各可用格式（原来「自动」和两个格式各占一行、还各带一行说明）
             let usable = session.usableCodecs
             let auto = app.settings.codec.isEmpty || !usable.contains(where: { $0.wire == app.settings.codec })
-            row(L.t("codec"), L.t("codec_auto_value", usable.first?.short ?? "H.264"), check: auto) {
-                session.setCodec(nil)
+            let codecLabels = [L.t("codec_auto_value", usable.first?.short ?? "H.264")] + usable.map(\.label)
+            let codecSel = auto
+                ? 0
+                : (usable.firstIndex(where: { $0.wire == session.quality.codec.wire }).map { $0 + 1 } ?? 0)
+            titledSegRow(L.t("group_codec"), hint: L.t("codec_desc"), labels: codecLabels, selected: codecSel,
+                         columns: min(3, max(1, codecLabels.count))) { k in
+                if k == 0 { session.setCodec(nil) } else { session.setCodec(usable[k - 1]) }
             }
-            ForEach(usable) { c in
-                row(c.label, nil, check: !auto && session.quality.codec == c) {
-                    session.setCodec(c)
+
+            groupGap
+
+            advancedRow
+            if advancedOpen {
+                // 控制端的开关（记在设置里，见 AppSettings.adaptiveRes）：对方补屏用的虚拟显示器按本机屏幕大小建
+                toggleRow(L.t("adaptive_res"), hint: L.t("adaptive_res_desc"), on: app.settings.adaptiveRes) {
+                    app.settings.adaptiveRes.toggle()
+                    session.pushAdaptive()
+                }
+                // 补屏清不清楚由用户定（见 AppSettings.hidpi）：2 倍屏字大又清楚，但不是每块屏都吃得消
+                toggleRow(L.t("hidpi"), hint: L.t("hidpi_desc"), on: app.settings.hidpi) {
+                    app.settings.hidpi.toggle()
+                    session.hidpiChanged()
+                }
+                // 手机上才有方向可转：横竖屏交给系统那把锁（控制中心里的旋转锁定），这里只留手动重报尺寸
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    actionRow(L.t("fit_now"), hint: L.t("fit_now_desc")) {
+                        session.fitViewport()
+                    }
                 }
             }
             if let e = session.encoder {
                 Text(L.t("encoder_info", e.codec.label, e.width, e.height, e.name, e.hardware ? L.t("hardware") : L.t("software")))
                     .font(.caption2)
                     .foregroundStyle(inkFaint)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .padding(.horizontal, 8)
                     .padding(.top, 4)
             }
         }
     }
 
-    /// 同步缓冲档位：打开同步后声音多缓冲这么久（画面跟着推迟同样多，音画仍对齐），
-    /// 一排小按钮，和桌面端 / 安卓端喇叭（声音）菜单里的分段按钮一致
-    private var bufferRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(L.t("av_buffer_desc")).font(.caption2).foregroundStyle(inkSub)
-                .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
-                .fixedSize(horizontal: false, vertical: true)
-            // 档位较多一行放不下（窄机型会挤成一团），4 列网格自动折行
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-                ForEach(AvBuffer.levelsMs, id: \.self) { ms in
-                    let on = session.avBufferMs == ms
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        session.setAvBufferMs(ms)
-                    } label: {
-                        Text(ms == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", ms))
-                            .font(.caption.weight(on ? .semibold : .regular))
-                            .foregroundStyle(on ? ink : inkSub)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(Color.white.opacity(on ? 0.22 : 0.07))
-                            }
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(on ? 0.28 : 0), lineWidth: 0.5)
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(ms == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", ms))
+    /// 分段之间的分隔：一条细线，替掉原来每段前后的 Divider 与多余留白
+    private var groupGap: some View {
+        Divider().overlay(hairline).padding(.vertical, 3)
+    }
+
+    /// 一行开关：左边标题 + ⓘ（说明入口），右边系统开关。标题区和开关都能点，语义一致
+    private func toggleRow(_ title: String, hint: String? = nil, on: Bool,
+                           action: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                action()
+            } label: {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            if let hint { hintButton(hint) }
+            Toggle("", isOn: Binding(get: { on }, set: { _ in action() }))
+                .labelsHidden()
+                .controlSize(.mini)
+                .accessibilityLabel(title)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 38)
+    }
+
+    /// 一行动作：点一下就执行（适配当前画面这类），右侧 › 提示"点进去会有反应"，没有选中态
+    private func actionRow(_ title: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                action()
+            } label: {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            if let hint { hintButton(hint) }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(inkSub)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 36)
+    }
+
+    /// 行内 ⓘ：说明不再平铺在面板里（占两三行、每档都要重复一遍），点一下弹提示，随时能查
+    private func hintButton(_ text: String) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            app.show(text)
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(inkSub)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text)
+    }
+
+    /// 标题 + 整行等宽分段（互斥项都走它）：标题一行小字，下面是胶囊，选中项下面可带一行摘要
+    private func titledSegRow(_ title: String, hint: String? = nil, labels: [String],
+                              selected: Int, columns: Int, caption: String? = nil,
+                              pick: @escaping (Int) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(ink)
+                    .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                if let hint { hintButton(hint) }
+                Spacer(minLength: 0)
+            }
+            segPills(labels, selected: selected, columns: columns, pick: pick)
+            if let caption {
+                Text(caption)
+                    .font(.caption2)
+                    .foregroundStyle(inkFaint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 2)
+    }
+
+    /// 等宽胶囊分段：选中只改底色，不出现打勾
+    private func segPills(_ labels: [String], selected: Int, columns: Int,
+                          pick: @escaping (Int) -> Void) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: max(1, columns)), spacing: 4) {
+            ForEach(labels.indices, id: \.self) { k in
+                let on = k == selected
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    pick(k)
+                } label: {
+                    Text(labels[k])
+                        .font(.caption.weight(on ? .semibold : .regular))
+                        .foregroundStyle(on ? ink : inkSub)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .background {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.white.opacity(on ? 0.22 : 0.07))
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color.white.opacity(on ? 0.28 : 0), lineWidth: 0.5)
+                        }
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(labels[k])
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+
+    /// 「更多（高级）」：低频三项折进来，展开状态这次会话内保持
+    private var advancedRow: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.snappy(duration: 0.22, extraBounce: 0)) { advancedOpen.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(L.t("more_advanced"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(inkSub)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(inkSub)
+                    .rotationEffect(.degrees(advancedOpen ? 90 : 0))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.t("more_advanced"))
+    }
+
+    /// 同步缓冲档位：打开同步后声音多缓冲这么久（画面跟着推迟同样多，音画仍对齐）。
+    /// 四档等宽一行，和桌面端 / 安卓端声音菜单里的分段按钮一致
+    private var bufferRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(L.t("av_buffer"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(ink)
+                    .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                hintButton(L.t("av_buffer_desc"))
+                Spacer(minLength: 0)
+            }
+            segPills(AvBuffer.levelsMs.map { $0 == 0 ? L.t("av_buffer_off") : L.t("av_buffer_ms", $0) },
+                     selected: AvBuffer.levelsMs.firstIndex(of: session.avBufferMs) ?? 0,
+                     columns: AvBuffer.levelsMs.count) { k in
+                session.setAvBufferMs(AvBuffer.levelsMs[k])
             }
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)
-        .padding(.bottom, 7)
+        .padding(.bottom, 5)
     }
 
     // 快捷键：对方提供的能力 + 按系统给的常用组合

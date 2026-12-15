@@ -160,12 +160,14 @@ test("同步缓冲：关掉音画同步时缓冲不生效", () => {
 });
 
 test("缓冲档位：任意值收成最近的档位", () => {
-  assert.deepEqual([...BUFFER_LEVELS], [0, 80, 120, 150, 300, 500]);
+  // 四档：关 / 120 / 300 / 500（原来的 80、150 两档并进相邻档）
+  assert.deepEqual([...BUFFER_LEVELS], [0, 120, 300, 500]);
   assert.equal(clampBufferMs(0), 0);
   assert.equal(clampBufferMs(35), 0);
-  assert.equal(clampBufferMs(100), 80);
-  assert.equal(clampBufferMs(140), 150);
-  assert.equal(clampBufferMs(220), 150);
+  assert.equal(clampBufferMs(100), 120);
+  assert.equal(clampBufferMs(80), 120);
+  assert.equal(clampBufferMs(140), 120);
+  assert.equal(clampBufferMs(220), 300);
   assert.equal(clampBufferMs(260), 300);
   assert.equal(clampBufferMs(480), 500);
   // 1000 ms 档已取消：历史写过的 1000（以及更高的旧值 / 传错的值）都收敛到最高档 500，

@@ -26,10 +26,11 @@ export const MAX_EXTRA_MS = 1200;
  * 多缓冲一点就有余量吸收网络抖动：声音晚听到 B，画面 due 也跟着后移 B，音画仍然对齐，
  * 只是操作反馈变慢 B（用户已经接受这个延迟，见 SessionView 的音画同步开关）。
  * 上限 500 ms：再往上声音会被网络抖动反复抽干，实测断断续续，不作可选项。
+ * 四档：关 / 120 / 300 / 500 —— 原来 80、150 两档和相邻档只差不到一帧的抖动余量，合并后挑起来更容易。
  */
-export const BUFFER_LEVELS = [0, 80, 120, 150, 300, 500] as const;
-/** 默认档位：80 ms */
-export const DEFAULT_BUFFER_MS = 80;
+export const BUFFER_LEVELS = [0, 120, 300, 500] as const;
+/** 默认档位：120 ms */
+export const DEFAULT_BUFFER_MS = 120;
 /** 把任意值收成档位（设置里读出来的、旧版本存的、界面传错的值） */
 export function clampBufferMs(ms: number): number {
   let best: number = BUFFER_LEVELS[0];

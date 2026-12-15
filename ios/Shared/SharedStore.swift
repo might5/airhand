@@ -60,9 +60,11 @@ enum SharedStore {
 
 /// 音画同步的缓冲档位（毫秒，0 = 关闭）：和控制台 avsync.ts 的 BUFFER_LEVELS、Android 的 BUFFER_LEVELS_MS 一致
 enum AvBuffer {
-    static let levelsMs = [0, 80, 120, 150, 300, 500]
-    /// 默认档位：80 ms（声音多缓冲 80 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐）
-    static let defaultMs = 80
+    /// 四档：关 / 120 / 300 / 500 ms。原来的 80、150 两档和相邻档差不到一帧的抖动余量，
+    /// 挑起来只是多两行按钮（面板本来就矮），合并后档位之间分辨率更清楚
+    static let levelsMs = [0, 120, 300, 500]
+    /// 默认档位：120 ms（声音多缓冲 120 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐）
+    static let defaultMs = 120
 
     /// 把任意值收成档位（设置文件里的旧值、界面传错的值）
     static func clamp(_ value: Int) -> Int {

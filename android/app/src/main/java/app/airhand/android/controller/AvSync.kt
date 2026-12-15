@@ -121,10 +121,11 @@ class AvSync {
 
     companion object {
         /** 同步缓冲的档位（毫秒，0 = 关闭）：和控制台 avsync.ts 的 BUFFER_LEVELS、iOS 的 AvBuffer 一致 */
-        val BUFFER_LEVELS_MS = intArrayOf(0, 80, 120, 150, 300, 500)
+        /** 四档：关 / 120 / 300 / 500 ms（原来 80、150 两档和相邻档差不到一帧的抖动余量，合并） */
+        val BUFFER_LEVELS_MS = intArrayOf(0, 120, 300, 500)
 
-        /** 默认档位：80 ms（声音多缓冲 80 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐） */
-        const val DEFAULT_BUFFER_MS = 80
+        /** 默认档位：120 ms（声音多缓冲 120 ms 吸收网络抖动，画面跟着推迟同样多，音画仍然对齐） */
+        const val DEFAULT_BUFFER_MS = 120
 
         /** 把任意值收成档位（设置里读出来的旧值、界面传错的值） */
         fun clampBufferMs(value: Int): Int =

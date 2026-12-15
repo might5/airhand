@@ -94,20 +94,28 @@ export function QualityPanel({
       <div className="qp-head pop-title">{t("quality.title")}</div>
 
       <div className="qp-body">
-        <div className="segmented wrap" role="group" aria-label={t("quality.preset")}>
-          {PRESETS.map((p) => (
-            <button
-              key={p.id}
-              className={preset === p.id ? "active" : ""}
-              title={presetDesc(p.id)} aria-label={presetDesc(p.id)}
-              onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
-            >
-              {presetName(p.id)}
-            </button>
-          ))}
-          <button className={preset === null ? "active" : ""} disabled>
-            {t("quality.custom")}
-          </button>
+        {/* 预设一行（五档，不再常驻一颗禁用的「自定义」）：说明只给选中的那一档留一行摘要，
+            其余收在按钮的悬停提示里 —— 和 iOS 那颗「声音与画质」面板同一套形态 */}
+        <div className="qp-preset">
+          <div className="segmented" role="group" aria-label={t("quality.preset")}>
+            {PRESETS.map((p) => (
+              <button
+                key={p.id}
+                className={preset === p.id ? "active" : ""}
+                title={presetDesc(p.id)} aria-label={presetDesc(p.id)}
+                onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
+              >
+                {presetName(p.id)}
+              </button>
+            ))}
+            {/* 「自定义」不是第六档：手动拖过码率、改过分辨率之后才对不上任何预设，这时才显示 */}
+            {preset === null && (
+              <button className="active" disabled>
+                {t("quality.custom")}
+              </button>
+            )}
+          </div>
+          <div className="qp-preset-note">{preset ? presetDesc(preset) : t("quality.customNote")}</div>
         </div>
 
         <div className="qp-grid">

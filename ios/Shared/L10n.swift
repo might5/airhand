@@ -76,6 +76,8 @@ enum L {
         "av_sync": "音画同步", "av_sync_desc": "看视频时让画面与声音对齐，会增加操作延迟；播放声音时生效",
         "av_buffer": "同步缓冲", "av_buffer_desc": "声音多缓冲这么久，吸收网络抖动；画面跟着推后，音画仍对齐",
         "av_buffer_off": "关闭", "av_buffer_ms": "%d ms",
+        // 声音与画质面板的三段标题与折叠入口（说明收进 ⓘ，面板里只留标题）
+        "group_picture": "画质", "group_codec": "编码格式", "codec_desc": "自动按网络和对方能力选；手动选定的格式在噪声带宽下更吃细节，断流时也更难恢复", "more_advanced": "更多（高级）", "quality_custom": "自定义 · 分辨率与码率已手动指定",
         "local_cursor": "拖动窗口时显示本地光标", "local_cursor_desc": "对方把光标画进画面里时照样画本机的光标，跟手不延迟",
         "settings_data": "数据", "clear_devices": "清除已保存的设备", "clear_devices_desc": "共 %d 台",
         "clear_devices_confirm": "“我的设备”里的所有设备都会被删除。",
@@ -293,6 +295,7 @@ enum L {
         "av_sync": "Audio/video sync", "av_sync_desc": "Aligns the picture with the sound for videos; adds input latency. Applies while sound is playing",
         "av_buffer": "Sync buffer", "av_buffer_desc": "Extra sound buffering to absorb network jitter; the picture waits the same amount, so sync is kept",
         "av_buffer_off": "Off", "av_buffer_ms": "%d ms",
+        "group_picture": "Picture", "group_codec": "Codec", "codec_desc": "Automatic picks by network and host support; a manual codec keeps more detail on a noisy link but recovers harder when it breaks", "more_advanced": "More (advanced)", "quality_custom": "Custom · resolution and bitrate set by hand",
         "local_cursor": "Local cursor while dragging windows", "local_cursor_desc": "Keep drawing the local pointer when the remote draws its cursor into the picture",
         "settings_data": "Data", "clear_devices": "Clear saved devices", "clear_devices_desc": "%d devices",
         "clear_devices_confirm": "All devices in My devices will be removed.",

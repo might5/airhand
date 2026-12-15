@@ -1417,22 +1417,36 @@ private fun Quality(session: RemoteSession) {
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
     val current = Preset.match(q)
-    Preset.entries.forEach { p ->
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec)) }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = p == current, onClick = null)
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(presetName(p), style = MaterialTheme.typography.bodyLarge)
-                Text(presetDesc(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+    // 预设：五档一行分段，和 iOS 的「声音与画质」面板、桌面端的画质面板同一形态。
+    // 原来每档各带一行说明（五档十行），面板矮，先看到的应该是按钮；说明只给选中的那一档留一行摘要
+    FlowRow(
+        Modifier.padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Preset.entries.forEach { p ->
+            FilterChip(
+                selected = p == current,
+                onClick = { session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec)) },
+                label = { Text(presetName(p)) },
+            )
+        }
+        // 「自定义」不是第六档：手动改过码率或分辨率之后才对不上任何预设，这时才出现
+        if (current == null) {
+            FilterChip(
+                selected = true,
+                enabled = false,
+                onClick = {},
+                label = { Text(stringResource(R.string.preset_custom)) },
+            )
         }
     }
+    Text(
+        current?.let { presetDesc(it) } ?: stringResource(R.string.preset_custom_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 2.dp),
+    )
     MenuDivider()
     Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp))
     val hostCodecs = hello?.codecs ?: listOf(Codec.H264)
@@ -1516,15 +1530,6 @@ private fun AudioCategoryPage(session: RemoteSession) {
         desc = stringResource(R.string.play_audio_desc),
         checked = audioOn,
     ) { v -> session.setAudio(v) }
-    ToggleRow(
-        title = stringResource(R.string.av_sync),
-        desc = stringResource(R.string.av_sync_desc),
-        checked = avSyncOn,
-        enabled = audioOn,
-    ) { v -> session.setAvSync(v) }
-    // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
-    BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
-
     // 采集时对方静音：对方是 macOS 14.2 以上才有这一项（它自己会说），没有就不显示
     val muteLocal by session.muteLocal.collectAsState()
     muteLocal?.let { on ->
@@ -1534,6 +1539,14 @@ private fun AudioCategoryPage(session: RemoteSession) {
             checked = on,
         ) { v -> session.setMuteLocal(v) }
     }
+    ToggleRow(
+        title = stringResource(R.string.av_sync),
+        desc = stringResource(R.string.av_sync_desc),
+        checked = avSyncOn,
+        enabled = audioOn,
+    ) { v -> session.setAvSync(v) }
+    // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
+    BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
 
     // 远程解锁屏幕：对方开着那个开关时才出现（见 RemoteSession.unlockState）
     val unlockable by session.unlockable.collectAsState()

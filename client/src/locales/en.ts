@@ -233,6 +233,7 @@ const en: Record<MsgKey, Msg> = {
   "quality.title": "Quality & bandwidth",
   "quality.preset": "Preset",
   "quality.custom": "Custom",
+  "quality.customNote": "Resolution and bitrate are set by hand, matching no preset",
   "quality.resolution": "Max resolution",
   "quality.native": "Native",
   "quality.local": "On this device",

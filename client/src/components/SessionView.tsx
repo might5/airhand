@@ -13,6 +13,7 @@ import { store, useSession, useSessionTitle, useStore, type TouchMode } from "..
 import { useTouchable } from "../lib/touchable";
 import {
   IconChevron,
+  IconInfo,
   IconClipboard,
   IconCompact,
   IconCpu,
@@ -796,15 +797,12 @@ export function SessionView({ s }: { s: RemoteSession }) {
               {menu === "clipboard" && (
                 <Dropdown onClose={closeMenu}>
                   <label className="dd-item toggle">
-                    <span>
-                      {t("session.clipSync")}
-                      <span className="muted small block">
-                        {t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")}
-                      </span>
-                      <span className="muted small block">
-                        {t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")}
-                      </span>
-                    </span>
+                    <Hint
+                      text={t("session.clipSync")}
+                      hint={`${t(api.kind === "web" ? "session.clipSyncHintWeb" : "session.clipSyncHint")} · ${
+                        t(api.kind === "web" ? "session.clipFilesHintWeb" : "session.clipFilesHint")
+                      }`}
+                    />
                     <input
                       type="checkbox"
                       className="switch"
@@ -819,10 +817,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       void typeClipboard();
                     }}
                   >
-                    <span>
-                      {t("session.clipType")}
-                      <span className="muted small block">{t("session.clipTypeHint")}</span>
-                    </span>
+                    <Hint text={t("session.clipType")} hint={t("session.clipTypeHint")} />
                   </button>
                 </Dropdown>
               )}
@@ -855,10 +850,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
               {menu === "audio" && (
                 <Dropdown onClose={closeMenu} className="audio-menu av-menu">
                   <label className="dd-item toggle">
-                    <span>
-                      {t("session.playSound")}
-                      <span className="muted small block">{audioHint(s)}</span>
-                    </span>
+                    <Hint text={t("session.playSound")} hint={audioHint(s)} warn={s.audioError !== null} />
                     <input
                       type="checkbox"
                       className="switch"
@@ -866,12 +858,46 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       onChange={(e) => s.setAudioEnabled(e.target.checked)}
                     />
                   </label>
+                  {/* 麦克风紧跟播放：听 → 说 → 对齐 → 缓冲，和 iOS 那颗「声音与画质」面板同一顺序。
+                      说明全部收进标题后的 ⓘ（悬停看），菜单里一行一项；出问题时那行提示照样显示 */}
+                  {(s.micState !== null && s.micState !== "unsupported") || s.muteLocal !== null ? (
+                    <>
+                      <div className="dd-sep" />
+                      {s.micState !== null && s.micState !== "unsupported" && (
+                        <>
+                          <div className="dd-title pop-title">{t("session.mic")}</div>
+                          <label className="dd-item toggle">
+                            <Hint text={t("mic.send")} hint={micHint(s)} warn={micProblem(s)} />
+                            <input
+                              type="checkbox"
+                              className="switch"
+                              checked={s.micEnabled}
+                              onChange={(e) => s.setMicEnabled(e.target.checked)}
+                            />
+                          </label>
+                        </>
+                      )}
+                      {/* 被控端是 macOS 14.2 以上才有这一项（它自己在 hello 之后会说）：没有就不显示这一行 */}
+                      {s.muteLocal !== null && (
+                        <label className="dd-item toggle">
+                          <Hint text={t("muteLocal.toggle")} hint={t("muteLocal.hint")} />
+                          <input
+                            type="checkbox"
+                            className="switch"
+                            checked={s.muteLocal === true}
+                            onChange={(e) => s.setMuteLocal(e.target.checked)}
+                          />
+                        </label>
+                      )}
+                    </>
+                  ) : null}
+                  <div className="dd-sep" />
                   <label className={`dd-item toggle ${s.audioEnabled ? "" : "disabled"}`}>
-                    <span>
-                      {t("session.avSync")}
-                      <span className="muted small block">{t("session.avSyncHint")}</span>
-                      <span className="muted small block">{syncHint(s)}</span>
-                    </span>
+                    <Hint
+                      text={t("session.avSync")}
+                      hint={`${t("session.avSyncHint")} · ${syncHint(s)}`}
+                      warn={s.audioEnabled && s.avSync && s.syncStats.skewMs === null}
+                    />
                     <input
                       type="checkbox"
                       className="switch"
@@ -882,12 +908,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                   </label>
                   {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
                   <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
-                    <span>
-                      {t("session.avBuffer")}
-                      <span className="muted small block">{t("session.avBufferHint")}</span>
-                    </span>
-                    {/* 档位多（7 个）时分两行，窄窗口也放得下 */}
-                    <div className="segmented wrap">
+                    <Hint text={t("session.avBuffer")} hint={t("session.avBufferHint")} />
+                    <div className="segmented">
                       {BUFFER_LEVELS.map((ms) => (
                         <button
                           key={ms}
@@ -900,43 +922,6 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       ))}
                     </div>
                   </div>
-                  {/* 麦克风收在声音菜单里：都是"听 / 说"的事，原来两个按钮各占一格 */}
-                  {s.micState !== null && s.micState !== "unsupported" && (
-                    <>
-                      <div className="dd-sep" />
-                      <div className="dd-title pop-title">{t("session.mic")}</div>
-                      <label className="dd-item toggle">
-                        <span>
-                          {t("mic.send")}
-                          <span className="muted small block">{micHint(s)}</span>
-                        </span>
-                        <input
-                          type="checkbox"
-                          className="switch"
-                          checked={s.micEnabled}
-                          onChange={(e) => s.setMicEnabled(e.target.checked)}
-                        />
-                      </label>
-                    </>
-                  )}
-                  {/* 被控端是 macOS 14.2 以上才有这一项（它自己在 hello 之后会说）：没有就不显示这一行 */}
-                  {s.muteLocal !== null && (
-                    <>
-                      <div className="dd-sep" />
-                      <label className="dd-item toggle">
-                        <span>
-                          {t("muteLocal.toggle")}
-                          <span className="muted small block">{t("muteLocal.hint")}</span>
-                        </span>
-                        <input
-                          type="checkbox"
-                          className="switch"
-                          checked={s.muteLocal === true}
-                          onChange={(e) => s.setMuteLocal(e.target.checked)}
-                        />
-                      </label>
-                    </>
-                  )}
                   <div className="dd-sep" />
                   <QualityPanel s={s} embed onClose={closeMenu} />
                 </Dropdown>
@@ -960,10 +945,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 {menu === "privacy" && (
                   <Dropdown onClose={closeMenu} className="audio-menu">
                     <label className={`dd-item toggle ${privacyUsable(s) ? "" : "disabled"}`}>
-                      <span>
-                        {t("privacy.toggle")}
-                        <span className="muted small block">{privacyHint(s)}</span>
-                      </span>
+                      <Hint
+                        text={t("privacy.toggle")}
+                        hint={privacyHint(s)}
+                        warn={!privacyUsable(s) || s.privacyState === "failed"}
+                      />
                       <input
                         type="checkbox"
                         className="switch"
@@ -1053,10 +1039,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       <div className="dd-sep" />
                       {/* 触摸屏没有实体键盘：画面不是输入框，系统键盘不会自己弹出来，只能从这里打开 */}
                       <label className="dd-item toggle">
-                        <span>
-                          {t("session.typing")}
-                          <span className="muted small block">{t("session.typingHint")}</span>
-                        </span>
+                        <Hint text={t("session.typing")} hint={t("session.typingHint")} />
                         <input
                           type="checkbox"
                           className="switch"
@@ -1503,6 +1486,24 @@ function MouseItems({ s, onClose }: { s: RemoteSession; onClose: () => void }) {
 /** 声音按钮右上角的小角标：麦克风开着时亮一下（两个功能合成一个按钮后的状态提示） */
 function MicBadge({ s }: { s: RemoteSession }) {
   return <span className={`tb-mic ${micProblem(s) ? "warn" : s.micLive ? "live" : ""}`} aria-hidden />;
+}
+
+/**
+ * 菜单行里的说明入口：说明与常态信息收进标题后的 ⓘ（桌面端就是鼠标悬停看 title），
+ * 菜单里只留一行标题 —— 和画质面板的 `Label` 同一套做法。
+ * `warn` 为真时（声音采集失败、麦克风没准备好、同步还没测到偏移）那行提示照样显示：
+ * 出了问题不能只藏在悬停里。
+ */
+function Hint({ text, hint, warn }: { text: string; hint?: string; warn?: boolean }) {
+  return (
+    <span className="dd-hint">
+      <span className="dd-hint-line" title={hint ?? text}>
+        <span className="ellipsis">{text}</span>
+        {hint && <IconInfo size={12} />}
+      </span>
+      {warn && hint && <span className="muted small block">{hint}</span>}
+    </span>
+  );
 }
 
 function audioHint(s: RemoteSession): string {

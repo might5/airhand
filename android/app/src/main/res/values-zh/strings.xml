@@ -250,6 +250,8 @@
     <string name="preset_hd_desc">1440p · 60 fps · 16 Mbps</string>
     <string name="preset_native">原画</string>
     <string name="preset_native_desc">原始分辨率 · 60 fps · 30 Mbps</string>
+    <string name="preset_custom">自定义</string>
+    <string name="preset_custom_desc">分辨率与码率已手动指定，不在任何预设里</string>
     <string name="codec">编码格式</string>
     <string name="encoder_info">正在使用 %1$s %2$d×%3$d（%4$s，%5$s）</string>
 
