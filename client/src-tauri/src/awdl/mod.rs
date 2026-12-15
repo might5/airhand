@@ -147,6 +147,9 @@ fn refresh() {
     }
 }
 
+// 托盘里不再有「暂停隔空投送」这一项（改在控制台的设置面板里，见 settings_set），
+// 留着给控制台显示状态用
+#[allow(dead_code)]
 pub fn view() -> View {
     state().view()
 }
@@ -315,6 +318,13 @@ pub fn toggle(app: &AppHandle) {
             install(handle, true);
         }
     });
+}
+
+/// 设置面板里切换"远程控制时暂停隔空投送"：和菜单栏里点一下一样，只是给的是想要的状态
+pub fn set(app: &AppHandle, on: bool) {
+    if enabled() != on {
+        toggle(app);
+    }
 }
 
 /// 菜单里点了"重新安装 / 更新"（打开着这一项，助手却没有了、旧了、连不上）

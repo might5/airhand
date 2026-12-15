@@ -4,6 +4,7 @@ import { ConnectView } from "./components/ConnectView";
 import { GridView } from "./components/GridView";
 import { Popouts } from "./components/PopoutView";
 import { SessionView } from "./components/SessionView";
+import { SettingsHost } from "./components/SettingsHost";
 import { TitleBar } from "./components/TitleBar";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
@@ -193,6 +194,9 @@ function Console() {
         )}
       </main>
       <ConfirmDialog />
+      {/* 设置面板：常驻挂在这里（而不是挂在齿轮按钮下面），全屏 / 专注模式下标题栏不渲染，
+          按 Cmd+, 或原生菜单里的「设置…」也能打开；面板自己用 portal 贴到 body 上、居中浮出 */}
+      <SettingsHost />
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

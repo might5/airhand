@@ -78,6 +78,9 @@ impl Inbox {
     }
 }
 
+// 托盘里不再有「接收文件到…」这一项（托盘只留状态、控制码、权限、控制台、退出），
+// 留着给控制台里的菜单用
+#[allow(dead_code)]
 pub fn menu_item() -> (&'static str, String, bool) {
     let state = inbox().lock().unwrap();
     if let Some(job) = &state.job {

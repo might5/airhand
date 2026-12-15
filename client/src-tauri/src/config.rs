@@ -252,6 +252,121 @@ pub fn settings() -> &'static Settings {
     &SETTINGS
 }
 
+/// 设置面板一次要读的全部设置（`settings_get`，见 `lib.rs`）。
+///
+/// 键名和 `config.toml` 里的一样：面板改一项就用同一个名字写回去（`settings_set`，见 [`save_one`]）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SettingsSnapshot {
+    /// 远程控制结束后锁屏
+    pub lock_on_end: bool,
+    /// 不自动睡眠（macOS 被控端）
+    pub prevent_sleep: bool,
+    /// 采集声音时本机静音（macOS 被控端）
+    pub mute_local_audio: bool,
+    /// 允许控制端远程解锁本机屏幕
+    pub auto_unlock: bool,
+    /// 远程控制时暂停隔空投送（macOS）
+    pub pause_awdl: bool,
+    /// 允许控制端打开防窥模式
+    pub privacy_mode: bool,
+    /// 开机自动启动（macOS 上是登录时自动启动的记录）
+    pub autostart: bool,
+    /// 更新通道：`"stable"`（正式版）或 `"prerelease"`（预发布版）
+    pub update_channel: &'static str,
+    /// 自动检查更新
+    pub check_updates: bool,
+}
+
+impl SettingsSnapshot {
+    fn new(s: &Settings) -> Self {
+        Self {
+            lock_on_end: s.lock_on_end,
+            prevent_sleep: s.prevent_sleep,
+            mute_local_audio: s.mute_local_audio,
+            auto_unlock: s.auto_unlock,
+            pause_awdl: s.pause_awdl,
+            privacy_mode: s.privacy_mode,
+            autostart: s.autostart,
+            update_channel: s.update_channel.code(),
+            check_updates: s.check_updates,
+        }
+    }
+}
+
+/// 现在配置文件里的全部设置（设置面板打开时读一次、每次改完读一次）。
+///
+/// 每次都重新读文件：[`settings`] 是进程启动时读的那一份，之后不会变，面板里刚改过的看不到
+pub fn snapshot() -> SettingsSnapshot {
+    let s = match read_text() {
+        Some(text) => parse(&text).unwrap_or_else(|e| {
+            error!("config.toml: {e:#}; using the defaults");
+            Settings::default()
+        }),
+        None => Settings::default(),
+    };
+    SettingsSnapshot::new(&s)
+}
+
+/// 设置面板里改的一项设置（`settings_set`）：只写给出的这一项，别的照旧。
+///
+/// 名字和 `config.toml` 里的键一样（见 [`SettingsSnapshot`]），写进去马上生效（和托盘菜单里切换一样）。
+/// 不认识的键、和现在一样的值都返回 `false`：没写文件
+pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
+    // 和现在一样的值不写：面板里拖一下、点一下都会调过来，没必要一遍遍改文件
+    let now = snapshot();
+    let on = |v: &serde_json::Value| v.as_bool();
+    let same = |current: bool| on(value).is_some_and(|v| v == current);
+    match key {
+        "lock_on_end" if same(now.lock_on_end) => return Ok(false),
+        "prevent_sleep" if same(now.prevent_sleep) => return Ok(false),
+        "mute_local_audio" if same(now.mute_local_audio) => return Ok(false),
+        "auto_unlock" if same(now.auto_unlock) => return Ok(false),
+        "pause_awdl" if same(now.pause_awdl) => return Ok(false),
+        "privacy_mode" if same(now.privacy_mode) => return Ok(false),
+        "autostart" if same(now.autostart) => return Ok(false),
+        "check_updates" if same(now.check_updates) => return Ok(false),
+        "update_channel" if value.as_str() == Some(now.update_channel) => return Ok(false),
+        _ => {}
+    }
+    edit(|doc| {
+        match key {
+            "lock_on_end" => put_lock_on_end(doc, bool_of(key, value)?),
+            "prevent_sleep" => put_prevent_sleep(doc, bool_of(key, value)?),
+            "mute_local_audio" => put_mute_local_audio(doc, bool_of(key, value)?),
+            "auto_unlock" => put_auto_unlock(doc, bool_of(key, value)?),
+            "pause_awdl" => put_pause_awdl(doc, bool_of(key, value)?),
+            "privacy_mode" => {
+                put_setting(
+                    doc,
+                    "privacy_mode",
+                    toml_edit::value(bool_of(key, value)?),
+                    privacy_mode_note,
+                );
+            }
+            "autostart" => put_autostart(doc, bool_of(key, value)?),
+            "check_updates" => put_check_updates(doc, bool_of(key, value)?),
+            "update_channel" => {
+                let code = value
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("update_channel needs a string"))?;
+                let channel = crate::update::Channel::from_code(code)
+                    .ok_or_else(|| anyhow::anyhow!("unknown update_channel {code:?}"))?;
+                put_update_channel(doc, channel);
+            }
+            other => bail!("unknown setting {other:?}"),
+        }
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+/// 开关类的设置要的是 `true` / `false`
+fn bool_of(key: &str, value: &serde_json::Value) -> Result<bool> {
+    value
+        .as_bool()
+        .ok_or_else(|| anyhow::anyhow!("{key} needs a boolean"))
+}
+
 fn parse(text: &str) -> Result<Settings> {
     let doc: DocumentMut = text.parse()?;
     let mut s = Settings::default();
@@ -1051,6 +1166,14 @@ fn auto_unlock_note() -> String {
     tr!(
         "# 允许控制端远程解锁本机屏幕：连上来时屏幕还锁着，就用控制端给的密码替你输进去（每次锁屏周期最多 3 次）。\n# 开了才算「能远程解锁」，控制端那边的「解锁屏幕」才会出现。在托盘菜单\"允许远程解锁本机屏幕\"里切换时记下\n",
         "# Let controllers unlock this screen: when they connect while it's locked, Airhand types the password they send for you (at most 3 tries per lock period).\n# Only when this is on does the controller offer \"Unlock screen\". Saved when you switch \"Allow remote unlocking\" in the tray menu\n"
+    )
+}
+
+/// `privacy_mode` 前面的说明（这一项在模板里有，只有在设置面板里改过、模板里又没有时才用得上）
+fn privacy_mode_note() -> String {
+    tr!(
+        "# 允许控制端打开防窥模式（黑屏，只显示被控制的那一个窗口）：要 Windows 的虚拟显示器驱动、macOS 的\"辅助功能\"权限。在主窗口的设置里切换时记下\n",
+        "# Let controllers turn on privacy mode (the screen goes black and only the controlled window stays visible): needs the virtual display driver on Windows, the Accessibility permission on macOS. Saved when you switch it in the main window's settings\n"
     )
 }
 

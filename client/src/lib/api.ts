@@ -282,6 +282,46 @@ export interface Updates {
   setAutoCheck(on: boolean): Promise<void>;
 }
 
+/**
+ * 这台电脑自己的设置（与 Rust 的 `config::SettingsSnapshot` 对应）：键名和 config.toml 里的一样，
+ * 所以这里也用 snake_case，省得两边对表。
+ */
+export interface SettingsSnapshot {
+  /** 远程控制结束后锁屏 */
+  lock_on_end: boolean;
+  /** 有人连着的时候不自动睡眠 */
+  prevent_sleep: boolean;
+  /** 采集声音时本机静音 */
+  mute_local_audio: boolean;
+  /** 允许控制端解锁本机屏幕 */
+  auto_unlock: boolean;
+  /** 远程控制时暂停隔空投送（macOS） */
+  pause_awdl: boolean;
+  /** 允许控制端打开防窥模式 */
+  privacy_mode: boolean;
+  /** 登录时自动启动 */
+  autostart: boolean;
+  update_channel: UpdateChannel;
+  /** 自动检查更新 */
+  check_updates: boolean;
+}
+
+/** 设置面板里的一项 */
+export type SettingName = keyof SettingsSnapshot;
+
+/** 设置面板读写（只有桌面版：网页版控制台所在的那台机器不归这个页面管） */
+export interface Settings {
+  /** 现在的设置。每次调用都重新读配置文件：别的窗口、托盘菜单改过的也能看到 */
+  get(): Promise<SettingsSnapshot>;
+  /**
+   * 改一项（写进 config.toml，能马上生效的马上生效）。值没变时不写文件。
+   * 返回改完之后的整份设置
+   */
+  set<K extends SettingName>(name: K, value: SettingsSnapshot[K]): Promise<SettingsSnapshot>;
+  /** 设置变了（在这里改的，或者在托盘菜单 / 原生菜单里改的）。返回取消订阅的函数 */
+  onChanged(cb: (s: SettingsSnapshot) => void): () => void;
+}
+
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
   /** 6 位控制码 */
@@ -620,6 +660,8 @@ export interface Backend {
   readonly updates?: Updates;
   /** 改中转服务器的设置（只有桌面版） */
   readonly serverSettings?: ServerSettings;
+  /** 设置面板里的那些开关（只有桌面版；托盘菜单里改的也是同一份） */
+  readonly settings?: Settings;
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */

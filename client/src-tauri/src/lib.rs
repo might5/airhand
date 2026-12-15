@@ -886,30 +886,14 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         #[cfg(windows)]
         "autostart" => {
             let state = app.state::<AppState>();
-            let (user, service) = {
+            let on = {
                 let st = state.hub.borrow();
-                (st.user_autostart, st.service.map(|s| s.autostart))
+                // 仅为当前用户安装时是本用户的那一项，安装成服务时是服务里被控端的那一项
+                !st.user_autostart
+                    .or(st.service.map(|s| s.autostart))
+                    .unwrap_or(false)
             };
-            if let Some(current) = user {
-                // 仅为当前用户安装：登录时自动启动是本用户的启动项，托盘自己改（先写配置文件：它为准）
-                let hub = state.hub.clone();
-                let on = !current;
-                std::thread::spawn(move || {
-                    match config::save_autostart(on)
-                        .and_then(|()| winsvc::user::choose_autostart(on))
-                    {
-                        Ok(()) => {
-                            info!(on, "autostart changed");
-                            hub.send_modify(|s| s.user_autostart = Some(on));
-                        }
-                        Err(e) => warn!("can't change autostart: {e:#}"),
-                    }
-                });
-            } else if let (Some(current), Some(Hosting::Service(link))) =
-                (service, &state.services.lock().unwrap().host)
-            {
-                link.send(winsvc::ipc::ToAgent::SetAutostart { on: !current });
-            }
+            apply_autostart(app, on);
             // 勾选项被点击时系统会自动翻转勾选状态：先按原来的设置重建菜单，改好了（被控端确认后）再刷新
             state.hub.send_modify(|_| {});
         }
@@ -923,21 +907,9 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         }
         #[cfg(target_os = "macos")]
         "autostart" => {
-            let hub = app.state::<AppState>().hub.clone();
             // 等用户允许的也算"打开"：再点一下是去系统设置里允许（菜单里就是这么写的）
-            let on = hub.borrow().login_item != Some(login_item::State::On);
-            // 会经 XPC 问系统，不在主线程上等
-            std::thread::spawn(move || match login_item::set(on, true) {
-                Ok(s) => {
-                    info!(state = ?s, "open at login changed");
-                    record_login_item(s);
-                    hub.send_modify(|st| st.login_item = Some(s));
-                }
-                Err(e) => {
-                    warn!("{e}");
-                    hub.send_modify(|_| {});
-                }
-            });
+            let on = app.state::<AppState>().hub.borrow().login_item != Some(login_item::State::On);
+            apply_autostart(app, on);
             // 勾选项被点击时系统会自动翻转勾选状态：先按原来的状态重建菜单，切换完了再刷新
             app.state::<AppState>().hub.send_modify(|_| {});
         }
@@ -1346,6 +1318,121 @@ fn update_set_auto_check(app: AppHandle, on: bool) {
     set_update_prefs(&app, None, Some(on));
 }
 
+// ───────────────────────────── 设置面板 ─────────────────────────────
+
+/// 设置改了之后发给主窗口的事件：面板里的开关、托盘菜单都跟着变
+/// （见 `client/src/lib/backend/tauri.ts`）
+const SETTINGS_CHANGED: &str = "settings-changed";
+
+/// 设置面板打开时读一次：全部设置（见 `config::SettingsSnapshot`）
+#[tauri::command]
+fn settings_get() -> config::SettingsSnapshot {
+    config::snapshot()
+}
+
+/// 设置面板里改了一项：写进 `config.toml`，马上生效（和托盘菜单里点一下走同一套），再让主窗口跟着变。
+///
+/// `key` 就是 `config.toml` 里的键（`lock_on_end`、`update_channel`……），`value` 是它的新值。
+/// 返回改完之后的全部设置：面板不用再连一次 [`settings_get`]
+#[tauri::command]
+async fn settings_set(
+    app: AppHandle,
+    key: String,
+    value: serde_json::Value,
+) -> Result<config::SettingsSnapshot, Problem> {
+    // 和现在一样的值不算改（面板拖一下、点一下就调过来）：不写文件、不广播
+    if config::save_one(&key, &value).map_err(Problem::failed)? {
+        apply_setting(&app, &key, &value);
+    }
+    let all = config::snapshot();
+    let _ = app.emit(SETTINGS_CHANGED, &all);
+    Ok(all)
+}
+
+/// 面板里改了之后让它马上生效：和托盘菜单里点一下走同一套（写文件、改运行中的状态都在里边，
+/// 见 [`Hosting::set_lock_on_end`] 这些）。
+///
+/// 被控端没在跑（控制端模式、控制台窗口打开着）时只有文件改了，下次作为被控端启动时用上
+fn apply_setting(app: &AppHandle, key: &str, value: &serde_json::Value) {
+    let state = app.state::<AppState>();
+    let on = value.as_bool().unwrap_or_default();
+    match key {
+        "lock_on_end" | "auto_unlock" | "prevent_sleep" => {
+            if let Some(h) = &state.services.lock().unwrap().host {
+                match key {
+                    "lock_on_end" => h.set_lock_on_end(&state.hub, on),
+                    "auto_unlock" => h.set_auto_unlock(&state.hub, on),
+                    _ => h.set_prevent_sleep(&state.hub, on),
+                }
+            }
+        }
+        "mute_local_audio" => {
+            let hub = state.hub.clone();
+            // 要写配置文件，还要重开正在采集的声音：不在主线程上做
+            std::thread::spawn(move || host::set_mute_local(&hub, on));
+        }
+        #[cfg(target_os = "macos")]
+        "pause_awdl" => awdl::set(app, on),
+        // 防窥模式在启动被控端时读一遍：这里只要文件改了，下次启动生效
+        "privacy_mode" => {}
+        "autostart" => apply_autostart(app, on),
+        "update_channel" => match value.as_str().and_then(update::Channel::from_code) {
+            Some(channel) => set_update_prefs(app, Some(channel), None),
+            None => warn!("unknown update channel {value}"),
+        },
+        "check_updates" => set_update_prefs(app, None, Some(on)),
+        other => debug!(other, "no need to apply this setting"),
+    }
+}
+
+/// "开机自动启动"（macOS：登录时自动启动）：文件已经改过了，这里在系统那边也改过来
+fn apply_autostart(app: &AppHandle, on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let hub = app.state::<AppState>().hub.clone();
+        // 等用户允许的也算"打开"：再点一下是去系统设置里允许（托盘菜单里就是这么写的）
+        std::thread::spawn(move || match login_item::set(on, true) {
+            Ok(s) => {
+                info!(state = ?s, "open at login changed");
+                record_login_item(s);
+                hub.send_modify(|st| st.login_item = Some(s));
+            }
+            Err(e) => {
+                warn!("{e}");
+                hub.send_modify(|_| {});
+            }
+        });
+    }
+    #[cfg(windows)]
+    {
+        let state = app.state::<AppState>();
+        let (user, service) = {
+            let st = state.hub.borrow();
+            (st.user_autostart, st.service.map(|s| s.autostart))
+        };
+        if user.is_some() {
+            // 仅为当前用户安装：登录时自动启动是本用户的启动项，托盘自己改（先写配置文件：它为准）
+            let hub = state.hub.clone();
+            std::thread::spawn(move || {
+                match config::save_autostart(on).and_then(|()| winsvc::user::choose_autostart(on)) {
+                    Ok(()) => {
+                        info!(on, "autostart changed");
+                        hub.send_modify(|s| s.user_autostart = Some(on));
+                    }
+                    Err(e) => warn!("can't change autostart: {e:#}"),
+                }
+            });
+        } else if let (Some(_), Some(Hosting::Service(link))) =
+            (service, &state.services.lock().unwrap().host)
+        {
+            // 服务里的被控端在安装目录里有写权限：交给它写
+            link.send(winsvc::ipc::ToAgent::SetAutostart { on });
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = (app, on);
+}
+
 #[tauri::command]
 async fn switch_to_host(app: AppHandle) -> Result<(), Problem> {
     let a = app.clone();
@@ -1497,6 +1584,8 @@ pub fn run() {
             update_set_channel,
             update_set_auto_check,
             set_theme,
+            settings_get,
+            settings_set,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

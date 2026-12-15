@@ -7,7 +7,18 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ThemePref } from "../theme";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Backend, PopoutFrames, SavedDevice, ServerConfig, ServerSettings, UpdateStatus, Updates, WindowFrame } from "../api";
+import type {
+  Backend,
+  PopoutFrames,
+  SavedDevice,
+  ServerConfig,
+  ServerSettings,
+  Settings,
+  SettingsSnapshot,
+  UpdateStatus,
+  Updates,
+  WindowFrame,
+} from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
 
@@ -63,12 +74,23 @@ const serverSettings: ServerSettings = {
   set: (server, fingerprint) => invoke<ServerConfig>("set_server_config", { server, fingerprint }),
 };
 
+/**
+ * 设置面板里的开关（见 src-tauri/src/lib.rs 的 settings_get / settings_set）：写进 config.toml，
+ * 能马上生效的（锁屏、静音、暂停隔空投送、自动启动、更新通道……）由 Rust 当场应用
+ */
+const settings: Settings = {
+  get: () => invoke<SettingsSnapshot>("settings_get"),
+  set: (name, value) => invoke<SettingsSnapshot>("settings_set", { key: name, value }),
+  onChanged: (cb) => unlistenLater(listen<SettingsSnapshot>("settings-changed", (e) => cb(e.payload))),
+};
+
 class DesktopConsole extends ConsoleLink implements Backend {
   readonly kind = "desktop" as const;
   readonly frame = windowFrame();
   readonly popouts = popoutFrames;
   readonly updates = updates;
   readonly serverSettings = serverSettings;
+  readonly settings = settings;
 
   constructor() {
     super(() => invoke<string>("console_url"));

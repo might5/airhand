@@ -2,7 +2,16 @@
 // "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；画面增强、本地光标是这台电脑自己显示的偏好，
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import type { AppInfo, Codec, Problem, QualitySettings, SavedDevice, ServerState, UpdateStatus } from "./api";
+import type {
+  AppInfo,
+  Codec,
+  Problem,
+  QualitySettings,
+  SavedDevice,
+  ServerState,
+  SettingsSnapshot,
+  UpdateStatus,
+} from "./api";
 import { clampBufferMs, DEFAULT_BUFFER_MS } from "./avsync";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
@@ -73,6 +82,10 @@ interface State {
   app: AppInfo | null;
   /** 自动更新（桌面版）；网页版、还没读到时为 null */
   update: UpdateStatus | null;
+  /** 这台电脑自己的设置（桌面版，见 api 的 SettingsSnapshot）；网页版、还没读到时为 null */
+  settings: SettingsSnapshot | null;
+  /** 上一次改设置失败的原因（写 config.toml 出错等），成功一次就清掉 */
+  settingsProblem: Problem | null;
   decoders: Codec[];
   immersive: boolean;
   /** 会话里的界面密度：记在本地，下次打开还是上次选的 */
@@ -273,6 +286,8 @@ let state: State = {
   switchingServer: false,
   app: null,
   update: null,
+  settings: null,
+  settingsProblem: null,
   decoders: ["h264"],
   immersive: false,
   chrome: loadChrome(),
@@ -359,6 +374,9 @@ export const store = {
   },
   setApp: (app: AppInfo) => set({ app }),
   setUpdate: (update: UpdateStatus) => set({ update }),
+  /** 设置：Rust 端读完 / 改完之后发过来的那一份（见 lib/settings.ts） */
+  setSettings: (settings: SettingsSnapshot) => set({ settings, settingsProblem: null }),
+  setSettingsProblem: (settingsProblem: Problem | null) => set({ settingsProblem }),
   setDecoders: (decoders: Codec[]) => set({ decoders }),
   setView: (view: View) => {
     if (view === "new" && !state.draft) return store.newTab();

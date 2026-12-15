@@ -16,7 +16,8 @@ import { useNativeTitleButtons } from "../lib/nativeTitleButtons";
 import { NATIVE_WINDOW_BUTTONS } from "../lib/platform";
 import type { RemoteSession } from "../lib/session";
 import { showGrid, store, useSession, useSessionTitle, useStore } from "../lib/store";
-import { ServerIndicator, SettingsButton } from "./AppMenu";
+import { SettingsButton } from "./AppMenu";
+import { ServerIndicator } from "./ServerPanel";
 import {
   DeviceThumb,
   IconClose,

@@ -1,0 +1,120 @@
+// 设置面板：画面正中一块「浮层」，点右上角 × 或按 Esc 关掉（点旁边不关，只是吞掉点击）。
+//
+// 为什么是浮层而不是独立窗口：设置项都是这只控制台自己的配置（config.toml 里那几项 + 中转服务器），
+// 没有需要一边看画面一边调的东西，做成一整块居中面板最省事，也和微信的设置一致。
+// 左侧是分类，右边是该分类的内容；窗口窄到放不下左右两栏时（< 680px）分类变成顶上一排 chip。
+//
+// 内容分两块，徽标写着管的是谁（见 settings/Section.tsx）：
+// * 本机：这台电脑被连接时的行为、外观语言、更新、关于；
+// * 远程 · 共用：中转服务器（两边共用一份）、设备记忆（控制端这边记着连过谁）。
+// 「画质」不在这里——它是连着的时候在画面右上角调的（QualityPanel），这里只给个入口。
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { DismissLevel, useDismiss } from "../lib/dismiss";
+import { useT, type MsgKey } from "../lib/i18n";
+import { useSettings } from "../lib/settings";
+import { IconClose } from "./Icons";
+import {
+  AboutGroup,
+  ControlGroup,
+  HostGroup,
+  LookGroup,
+  StartupGroup,
+  UpdateGroup,
+} from "./settings/LocalGroups";
+import { DevicesGroup, ServerGroup } from "./settings/RemoteGroups";
+
+type SectionDef = { id: string; label: MsgKey; render: () => ReactElement };
+
+/** 这台电脑自己的设置（6 组） */
+const LOCAL: SectionDef[] = [
+  { id: "control", label: "settings.section.control", render: () => <ControlGroup /> },
+  { id: "host", label: "settings.section.host", render: () => <HostGroup /> },
+  { id: "startup", label: "settings.section.startup", render: () => <StartupGroup /> },
+  { id: "look", label: "settings.section.look", render: () => <LookGroup /> },
+  { id: "update", label: "settings.section.update", render: () => <UpdateGroup /> },
+  { id: "about", label: "settings.section.about", render: () => <AboutGroup /> },
+];
+
+/** 连别人电脑时用的设置 + 两边共用的中转服务器（2 组） */
+const SHARED: SectionDef[] = [
+  { id: "server", label: "settings.section.server", render: () => <ServerGroup /> },
+  { id: "devices", label: "settings.section.devices", render: () => <DevicesGroup /> },
+];
+
+const ALL = [...LOCAL, ...SHARED];
+
+export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose: () => void }) {
+  const t = useT();
+  const settings = useSettings();
+  const [active, setActive] = useState(ALL[0].id);
+  const navRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  // Esc：这一层是「面板」级，盖在上面还没有别的弹出层时先关它（见 lib/dismiss.ts）
+  useDismiss("settings-panel", !closing, DismissLevel.panel, onClose);
+
+  // 换分类时内容回到顶部，不然从「关于」切到「控制与配对」会停在下半截
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [active]);
+
+  // 窄屏时分类是一排横向滚动的 chip：切到看不见的那一项时把它滚进来
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
+
+  const cur = ALL.find((s) => s.id === active) ?? ALL[0];
+
+  return (
+    <div className="settings-layer" role="presentation">
+      {/* 遮罩：只把画面压暗、吞掉点击，不响应关闭（习惯性点外面的人有 Esc 和 × 这两条明路） */}
+      <div className="settings-veil" aria-hidden onPointerDown={(e) => e.stopPropagation()} />
+      <div
+        className={`settings-panel ${closing ? "closing" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("settings.title")}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <header className="settings-head">
+          <h2 className="settings-title">{t("settings.title")}</h2>
+          <button className="settings-close" title={t("settings.close")} aria-label={t("settings.close")} onClick={onClose}>
+            <IconClose size={16} />
+          </button>
+        </header>
+
+        <nav className="settings-nav" ref={navRef} aria-label={t("settings.title")}>
+          <div className="settings-nav-label">{t("settings.nav.local")}</div>
+          {LOCAL.map((s) => (
+            <button
+              key={s.id}
+              className={`settings-tab ${active === s.id ? "active" : ""}`}
+              aria-current={active === s.id ? "page" : undefined}
+              onClick={() => setActive(s.id)}
+            >
+              {t(s.label)}
+            </button>
+          ))}
+          <div className="settings-nav-sep" aria-hidden />
+          <div className="settings-nav-label">{t("settings.nav.shared")}</div>
+          {SHARED.map((s) => (
+            <button
+              key={s.id}
+              className={`settings-tab ${active === s.id ? "active" : ""}`}
+              aria-current={active === s.id ? "page" : undefined}
+              onClick={() => setActive(s.id)}
+            >
+              {t(s.label)}
+            </button>
+          ))}
+        </nav>
+
+        <div className="settings-body" ref={bodyRef}>
+          {cur.render()}
+          {/* 还没读到配置（或者写不进去）：说明一句，开关仍然可以点，点了会重试 */}
+          {!settings && <div className="settings-warn">{t("settings.loading")}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

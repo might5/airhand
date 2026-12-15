@@ -36,6 +36,7 @@ import {
   IconTrackpad,
   IconWarn,
 } from "./Icons";
+import { SETTINGS_MENU } from "../lib/menu";
 import { FloatingBall } from "./FloatingBall";
 import { Popover } from "./Popover";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
@@ -352,6 +353,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   // 工具栏上这些菜单和标题栏的设置 / 服务器详情共用一个开关（store 的 openMenu，全应用一份）：
   // 同一时刻只允许一个展开，点另一个按钮时先前那个先收回，不会几块面板一起浮在画面上
   const menu = useStore((st) => st.openMenu) as Menu;
+  // 设置面板开着的时候画面不接键鼠：面板里的输入、Esc、Cmd+, 都留在自己这边（见 SettingsHost）
+  const settingsPanelOpen = useStore((st) => st.openMenu === SETTINGS_MENU);
   const setMenu = (m: Menu | ((cur: Menu) => Menu)) => {
     const cur = store.get().openMenu as Menu;
     store.setOpenMenu(typeof m === "function" ? m(cur) : m);
@@ -1244,7 +1247,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
           if (files && s.offerFiles(files)) setToast(t("session.filesOffered"));
         }}
       >
-        <CanvasHost s={s} interactive={s.state === "live"} />
+        {/* 设置面板开着时不把键鼠交给远程画面：面板里的输入、Esc、Cmd+, 都留在自己这边 */}
+        <CanvasHost s={s} interactive={s.state === "live" && !settingsPanelOpen} />
         {dropping && <div className="drop-hint">{t("session.dropFiles")}</div>}
 
         {/* 过场层：连接中（首次连接 / 重连，一直盖到第一帧上屏）、换尺寸、重建画面都用这一套——

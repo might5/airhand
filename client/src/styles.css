@@ -4294,3 +4294,297 @@ html.os-linux .win-btn {
     width: calc(100% - 12px);
   }
 }
+
+/* ───────── 设置面板（画面中央的浮层） ─────────
+ *
+ * 点齿轮弹出来的一块浮层，不是独立窗口：设置项都是这只控制台自己的配置，没有需要一边看
+ * 画面一边调的东西，做成一整块居中面板最省事（和微信的设置一致）。
+ * 左栏是分类（本机 6 项 / 远程·共用 2 项，中间一条分隔线），右边是该分类的内容。
+ * 遮罩只把画面压暗、吞掉点击，不响应关闭——关闭靠右上角 × 和 Esc 两条明路。
+ * 几何固定成「画面正中、随窗口缩放」，不跟随齿轮位置：窗口大于 880×640 时也不再长大。 */
+.settings-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.settings-veil {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+}
+.settings-panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr);
+  width: min(880px, calc(100vw - 120px));
+  height: min(640px, calc(100vh - 120px));
+  background: var(--pop);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  animation: settings-in 120ms ease-out;
+}
+.settings-panel.closing {
+  animation: settings-out 90ms ease-out forwards;
+}
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes settings-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+/* 头部跨两栏：左边「设置」，右边 ×（56px 高，和左栏的第一项垂直对齐） */
+.settings-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 10px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+.settings-close {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.settings-close:hover {
+  background: var(--hover-2);
+  color: var(--text);
+}
+.settings-close:focus-visible {
+  outline: 2px solid var(--focus, var(--edge-3));
+  outline-offset: 1px;
+}
+
+/* 左栏：分类。可滚动（窗口很矮时 8 项放不下），分组之间一条线 */
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 12px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+.settings-nav-label {
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+.settings-nav-sep {
+  height: 1px;
+  margin: 8px 10px;
+  background: var(--line);
+}
+.settings-tab {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.settings-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.settings-tab.active {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+}
+.settings-tab:focus-visible {
+  outline: 2px solid var(--focus, var(--edge-3));
+  outline-offset: -2px;
+}
+
+/* 右栏：内容。切换分类时回到顶部（见 SettingsPanel 的 useEffect） */
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-height: 0;
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.settings-warn {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* 一组设置：标题 + 作用域徽标，里面的行沿用主菜单那套 .am-group / .am-row */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+}
+.settings-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+.settings-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.settings-hint {
+  margin: 0 2px 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+/* 徽标：这一组管的是谁。三档只用描边浓淡区分，不引入新色（本机最实、共用最淡） */
+.scope-badge {
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  background: var(--surface-1);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+.scope-badge.local {
+  border-color: var(--edge-3);
+  color: var(--text-2);
+}
+.scope-badge.shared {
+  border-style: dashed;
+}
+
+/* 设备记忆的行：图标 + 名称/控制码 + 忘掉 */
+.settings-device {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-device-icon {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.settings-device-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* 窗口窄到放不下左右两栏（≤ 680px）：左栏改成顶上一排 chip，面板几乎占满窗口 */
+@media (max-width: 680px) {
+  .settings-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px auto minmax(0, 1fr);
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+  }
+  .settings-nav {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .settings-nav-label,
+  .settings-nav-sep {
+    display: none;
+  }
+  .settings-tab {
+    width: auto;
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid var(--line-2);
+    border-radius: 15px;
+  }
+  .settings-tab.active {
+    border-color: var(--edge-3);
+  }
+  .settings-body {
+    padding: 14px 14px 18px;
+  }
+}
+
+/* 窗口很矮（< 540px）：头部只留 × 和一块留白，标题省掉 */
+@media (max-height: 540px) {
+  .settings-title {
+    display: none;
+  }
+  .settings-head {
+    padding-left: 40px;
+  }
+}
+
+/* 浅色主题：压暗要轻一些，否则整片发灰 */
+:root[data-theme="light"] .settings-veil {
+  background: rgba(0, 0, 0, 0.18);
+}
+:root[data-theme="light"] .settings-panel {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel,
+  .settings-panel.closing {
+    animation: none;
+  }
+}
