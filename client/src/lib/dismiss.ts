@@ -58,6 +58,14 @@ export function pushDismiss(id: string, level: number, close: () => boolean | vo
   };
 }
 
+/**
+ * 从外面关掉某一层：点了「解锁」这类要让开当前面板的动作时用（弹窗要露出来）。
+ * 层自己会判断能不能关（close 返回 false 时什么都不做）。
+ */
+export function closeDismiss(id: string): void {
+  stack.find((l) => l.id === id)?.close();
+}
+
 /** 栈里有没有东西（没有的话 Esc 照旧发给远程电脑） */
 export function hasDismissable(): boolean {
   return stack.length > 0;

@@ -7,10 +7,12 @@
 // 内容分两块，徽标写着管的是谁（见 settings/Section.tsx）：
 // * 本机：这台电脑被连接时的行为、外观语言、更新、关于；
 // * 远程 · 共用：中转服务器（两边共用一份）、设备记忆（控制端这边记着连过谁）。
-// 「画质」不在这里——它是连着的时候在画面右上角调的（QualityPanel），这里只给个入口。
+// 「连接默认」（声音 / 音画同步 / 画质 / 防窥）在「远程 · 共用」里：它定的是连上别人电脑时的起点，
+// 连上之后在画面右上角悬浮条里改的只对那一次有效。
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { useT, type MsgKey } from "../lib/i18n";
+import { useStore } from "../lib/store";
 import { useSettings } from "../lib/settings";
 import { IconClose } from "./Icons";
 import {
@@ -22,6 +24,7 @@ import {
   UpdateGroup,
 } from "./settings/LocalGroups";
 import { DevicesGroup, ServerGroup } from "./settings/RemoteGroups";
+import { ConnGroup } from "./settings/ConnGroup";
 
 type SectionDef = { id: string; label: MsgKey; render: () => ReactElement };
 
@@ -35,8 +38,9 @@ const LOCAL: SectionDef[] = [
   { id: "about", label: "settings.section.about", render: () => <AboutGroup /> },
 ];
 
-/** 连别人电脑时用的设置 + 两边共用的中转服务器（2 组） */
+/** 连别人电脑时用的设置（连接默认 + 中转服务器 + 我的设备，3 组） */
 const SHARED: SectionDef[] = [
+  { id: "conn", label: "settings.section.conn", render: () => <ConnGroup /> },
   { id: "server", label: "settings.section.server", render: () => <ServerGroup /> },
   { id: "devices", label: "settings.section.devices", render: () => <DevicesGroup /> },
 ];
@@ -64,6 +68,8 @@ export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose:
   }, [active]);
 
   const cur = ALL.find((s) => s.id === active) ?? ALL[0];
+  // 检测到新版本时在「更新」这一项上点一颗小圆点：不然得挨个分类翻才看得见
+  const hasUpdate = useStore((s) => s.update?.state === "available");
 
   return (
     <div className="settings-layer" role="presentation">
@@ -93,6 +99,7 @@ export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose:
               onClick={() => setActive(s.id)}
             >
               {t(s.label)}
+              {s.id === "update" && hasUpdate && <span className="settings-tab-dot" aria-hidden />}
             </button>
           ))}
           <div className="settings-nav-sep" aria-hidden />

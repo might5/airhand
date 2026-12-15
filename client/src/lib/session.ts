@@ -53,7 +53,8 @@ import { bestCodec, codecUsable } from "./codec";
 import type { MediaView } from "./console";
 import { RECOVERS, type SessionNotice } from "./messages";
 import { CODEC_LABEL } from "./presets";
-import { loadAvBuffer, loadAvSync, saveAvBuffer, saveAvSync, store } from "./store";
+import { loadConnDefaults } from "./conn-defaults";
+import { store } from "./store";
 import {
   DONE_MS,
   MAX_TRIES,
@@ -237,21 +238,21 @@ export class RemoteSession {
   scaleMode: ScaleMode = "fit";
   /** 双向同步剪贴板文本 */
   clipboardSync = true;
-  /** 播放远程声音（用户开关；实际只在当前查看的会话上播放） */
-  audioEnabled = true;
-  /** 音画同步开关（用户设置；实际只在播放声音时生效；记在本机，见 store.ts） */
-  avSync = loadAvSync();
+  /** 播放远程声音（用户开关；实际只在当前查看的会话上播放）。刚连上时按设置里的「连接默认」来 */
+  audioEnabled = loadConnDefaults().audio;
+  /** 音画同步开关（当前这次会话；起点看设置里的「连接默认」，悬浮条里改的只对本次有效） */
+  avSync = loadConnDefaults().avSync;
   /**
    * 音画同步时的缓冲档位（毫秒，见 avsync.ts 的 BUFFER_LEVELS；0 = 关闭）。
    * 声音多缓冲这么久，画面跟着推迟同样多：音画差不变，多出来的是吸收网络抖动的余量
    */
-  avBufferMs = loadAvBuffer();
+  avBufferMs = loadConnDefaults().avBufferMs;
   /** 对方能不能接本机的麦克风（hello 之后对方会说）；对方的版本旧、还没说时为 null：不显示麦克风 */
   micState: MicState | null = null;
   /** 对方打不开虚拟麦克风的原因（英文技术信息） */
   micDetail: string | null = null;
-  /** 把本机麦克风发给对方（用户开关，默认关；实际只在当前查看的会话上发） */
-  micEnabled = false;
+  /** 把本机麦克风发给对方（用户开关；实际只在当前查看的会话上发）。刚连上时按设置里的「连接默认」来 */
+  micEnabled = loadConnDefaults().mic;
   /** 本机采集不了麦克风的原因（用户再打开时清掉） */
   micError: MicError | null = null;
   /** 对方的防窥模式（hello 之后对方会说）；对方不支持、还没说时为 null：不显示这个开关 */
@@ -259,7 +260,7 @@ export class RemoteSession {
   /** 没能打开防窥的原因（英文技术信息） */
   privacyDetail: string | null = null;
   /** 要防窥模式（开关）：重连时在连接选项里带上，对方就一直保持防窥。跟着对方说的状态变 */
-  privacyWanted = false;
+  privacyWanted = loadConnDefaults().privacy;
   /**
    * 被控端"采集声音时本机静音"开着没有（hello 之后对方会说）。对方没有这一项（不是 macOS 14.2 以上）、
    * 还没说时为 null：不显示这个开关
@@ -1685,7 +1686,6 @@ export class RemoteSession {
   /** 音画同步开关：打开后画面会推迟到与声音对齐（操作反馈也会跟着变慢） */
   setAvSync(v: boolean) {
     this.avSync = v;
-    saveAvSync(v);
     this.applySyncState();
     this.emit();
   }
@@ -1697,7 +1697,6 @@ export class RemoteSession {
   setAvBufferMs(ms: number) {
     if (ms === this.avBufferMs) return;
     this.avBufferMs = ms;
-    saveAvBuffer(ms);
     this.applySyncState();
     this.emit();
   }

@@ -17,7 +17,7 @@ import { OS } from "../../lib/platform";
 import { changeSetting, useSettings } from "../../lib/settings";
 import { useStore } from "../../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../../lib/theme";
-import { IconRefresh } from "../Icons";
+import { IconDown, IconRefresh } from "../Icons";
 import { Logo } from "../Logo";
 import { Group, GroupHint, Keys, Row, Toggle, breakablePath, CopyButton } from "./Section";
 import { LangSwitch } from "./LangSwitch";
@@ -429,9 +429,12 @@ function UpdateButton({ u }: { u: UpdateStatus }) {
   const manual = !u.canInstall || (u.state === "failed" && u.problem.kind === "noPermission");
   if (release) {
     const label = manual ? t("update.download") : t(u.state === "failed" ? "update.retry" : "update.install");
+    // 图标和文字不能糊成一片：accent 按钮上文字是纯白，图标单独压一档不透明度（见 styles.css 的
+    // `.chip-btn.accent > svg`），一眼能看出这是「下载并更新」的按钮
     return (
       <button className="chip-btn accent" onClick={() => void updates.install()}>
-        {label}
+        <IconDown size={13} />
+        <span>{label}</span>
       </button>
     );
   }

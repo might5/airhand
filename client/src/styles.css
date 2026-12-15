@@ -946,6 +946,17 @@ kbd {
   color: var(--text);
   font-weight: 600;
 }
+/* 有可用更新这行前面点一颗品牌色的小圆点：和右侧的文字（--text）不同色，
+   扫一眼就知道「这里有新版本」，不会和普通说明文字混过去 */
+.am-update.available::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--bg);
+}
 .am-update.failed {
   color: #ffa3ac;
 }
@@ -977,6 +988,18 @@ kbd {
   color: #fff;
   border-color: transparent;
   background: var(--brand);
+}
+/* chip-btn 里的图标：普通按钮提亮一档（--text，比文字 --text-2 更亮）；
+   accent（品牌色底、白字）上的图标压一档不透明度——同一块颜色里图标和文字不再糊成一片 */
+.chip-btn > svg {
+  color: var(--text);
+}
+.chip-btn.accent > svg {
+  color: #fff;
+  opacity: 0.72;
+}
+.chip-btn:hover:not(.accent) > svg {
+  color: var(--text);
 }
 .chip-btn.accent:hover {
   color: #fff;
@@ -1397,6 +1420,9 @@ kbd {
 }
 .segmented.wrap {
   flex-wrap: wrap;
+  /* 窄一点的时候自己换行，不把左边的名称挤出去（按钮本身是 nowrap） */
+  min-width: 0;
+  max-width: 100%;
 }
 .segmented button {
   flex: 1;
@@ -1676,6 +1702,35 @@ kbd {
 }
 .mouse-menu .dd-title {
   padding: 6px 11px 4px;
+}
+/* 快捷键（以及手机的系统操作）做成按钮：一行几个，比一行一个长条省地方，也更好点。
+   名字长的自动省略，鼠标停上去有完整名字（title 由 t() 的同一份文案给） */
+.dd-btns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  gap: 6px;
+  padding: 2px 11px 6px;
+}
+.dd-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.dd-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.dd-btn:active {
+  border-color: var(--brand);
 }
 .dd-item.mode {
   justify-content: flex-start;
@@ -3618,15 +3673,18 @@ kbd {
   height: 1px;
   background: var(--line-2);
 }
+/* 底部的编码器信息：编码器名 + 硬/软解 + 尺寸，长的编码器名（如 h264_videotoolbox）以前会被截掉，
+   现在放不下就换行（按词换，词本身太长时逐字符断开，不横向溢出） */
 .qp-foot {
   flex: none;
   padding: 9px 16px 11px;
   border-top: 1px solid var(--line);
   font-size: 11.5px;
+  line-height: 1.5;
   color: var(--text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
 }
 input[type="range"] {
   -webkit-appearance: none;
@@ -4565,6 +4623,16 @@ html.os-linux .win-btn {
   white-space: nowrap;
   cursor: pointer;
 }
+/* 「更新」这一项上的小圆点：检测到新版本时出现，和齿轮按钮上那颗（.title-dot）同一个意思 */
+.settings-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--bg);
+}
 .settings-tab:hover {
   background: var(--hover);
   color: var(--text);
@@ -4644,6 +4712,9 @@ html.os-linux .win-btn {
   display: flex;
   align-items: center;
   gap: 10px;
+  /* 右边可能有两三颗按钮（解锁屏幕 / 解锁密码 / 忘记）：名字这一侧吃掉剩余宽度，长了省略，
+     不会把按钮挤到行外 */
+  flex: 1 1 auto;
   min-width: 0;
 }
 .settings-device-icon {
@@ -4661,6 +4732,19 @@ html.os-linux .win-btn {
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+}
+
+/* 设备行底下展开的「解锁密码」：一行密码输入 + 保存 / 清除。
+ * 输入框吃掉剩下的宽度（flex:1 且 min-width:0，太长也不会把按钮挤出去） */
+.device-unlock > .am-row-line {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.device-unlock > .am-row-line > .sp-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  font-size: 12.5px;
 }
 
 /* 窗口窄到放不下左右两栏（≤ 680px）：左栏改成顶上一排 chip，面板几乎占满窗口 */

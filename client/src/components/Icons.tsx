@@ -266,6 +266,16 @@ export const IconLogout = (p: P) =>
       <path d="M12.4 12h7.6M17.2 9.2l2.8 2.8-2.8 2.8" />
     </>,
   );
+/** 下载（有可用更新时那颗按钮上的图标） */
+export const IconDown = (p: P) =>
+  base(
+    { sym: "arrow.down.circle", ...p },
+    <>
+      <path d="M12 4.6v11.2" />
+      <path d="M7.2 11.2L12 16l4.8-4.8" />
+      <path d="M5 19.4h14" />
+    </>,
+  );
 export const IconRefresh = (p: P) =>
   base(
     { sym: "arrow.clockwise", ...p },

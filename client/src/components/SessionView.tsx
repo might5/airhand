@@ -20,7 +20,6 @@ import {
   IconExpand,
   IconGamepad,
   IconGrip,
-  IconLock,
   IconLogout,
   IconMonitor,
   IconMouse,
@@ -988,34 +987,39 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     )}
                     <div className="dd-title pop-title">{t("session.shortcuts")}</div>
 
-                  {s.hostActions.length > 0
-                    ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
-                      s.hostActions.map((a) => (
-                        <button
-                          key={a}
-                          className="dd-item"
-                          onClick={() => {
-                            s.sendSystem(a);
-                            closeMenu();
-                            s.focus();
-                          }}
-                        >
-                          {t(`action.${a}` as const)}
-                        </button>
-                      ))
-                    : combosFor(s.hostPlatform, s.hostOs).map((c) => (
-                        <button
-                          key={c.label}
-                          className="dd-item"
-                          onClick={() => {
-                            s.sendCombo(c.keys);
-                            closeMenu();
-                            s.focus();
-                          }}
-                        >
-                          {t(c.label)}
-                        </button>
-                      ))}
+                  {/* 快捷键做成按钮（一行几个）：原来一行一个长条，现在一眼看全、也好点 */}
+                  <div className="dd-btns">
+                    {s.hostActions.length > 0
+                      ? // 手机：系统操作（返回、主页……），对方列出了哪些就显示哪些
+                        s.hostActions.map((a) => (
+                          <button
+                            key={a}
+                            className="dd-btn"
+                            title={t(`action.${a}` as const)}
+                            onClick={() => {
+                              s.sendSystem(a);
+                              closeMenu();
+                              s.focus();
+                            }}
+                          >
+                            {t(`action.${a}` as const)}
+                          </button>
+                        ))
+                      : combosFor(s.hostPlatform, s.hostOs).map((c) => (
+                          <button
+                            key={c.label}
+                            className="dd-btn"
+                            title={t(c.label)}
+                            onClick={() => {
+                              s.sendCombo(c.keys);
+                              closeMenu();
+                              s.focus();
+                            }}
+                          >
+                            {t(c.label)}
+                          </button>
+                        ))}
+                  </div>
                   {s.hostPlatform === "mac" && (
                     <>
                       <div className="dd-sep" />
@@ -1054,31 +1058,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       </label>
                     </>
                   )}
-                  {/* 对方允许远程解锁时才出现：不自动解锁时装了密码也能从这里手动来一下 */}
-                  {s.unlockable && (
-                    <>
-                      <div className="dd-sep" />
-                      <button
-                        className="dd-item"
-                        onClick={() => {
-                          closeMenu();
-                          s.askUnlock(null);
-                        }}
-                      >
-                        <IconLock size={18} />
-                        <span>{t("unlock.menu")}</span>
-                      </button>
-                      <button
-                        className="dd-item"
-                        onClick={() => {
-                          closeMenu();
-                          void s.forgetUnlockPassword().then(() => setToast(t("unlock.cleared")));
-                        }}
-                      >
-                        <span className="muted">{t("unlock.clearSaved")}</span>
-                      </button>
-                    </>
-                  )}
+                  {/* 「解锁屏幕」和它的密码不在这里：已经挪进 设置 → 我的设备，一台电脑一行，
+                      可以单独改、单独清（见 components/settings/RemoteGroups.tsx） */}
                   </Dropdown>
                 )}
               </div>

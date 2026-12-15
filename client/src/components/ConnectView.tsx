@@ -8,7 +8,7 @@ import { deviceTitle, matchDevice, relativeTime } from "../lib/devices";
 import { getLang, useT } from "../lib/i18n";
 import { problemText, sessionStateText } from "../lib/messages";
 import { bestCodec } from "../lib/codec";
-import { FPS, matchPreset, presetName, presetSettings } from "../lib/presets";
+import { defaultQuality } from "../lib/conn-defaults";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore, type Draft } from "../lib/store";
 
@@ -45,7 +45,7 @@ export function ConnectView() {
   }, [busy, error]);
 
   if (!draft) return null;
-  const { digits, preset, pairing } = draft;
+  const { digits, pairing } = draft;
   // 还不知道对方支持什么：先按本机能解码的选，连上后会按双方都支持的重新选（见 RemoteSession.fitCodec）
   const codec = bestCodec(decoders);
   const code = digits.join("");
@@ -80,12 +80,11 @@ export function ConnectView() {
 
   const connect = () => {
     if (!ready || busy || !online) return;
-    void openSession(code, presetSettings(preset, codec), { pairing: pairingReady ? pairing : null });
+    void openSession(code, defaultQuality(codec), { pairing: pairingReady ? pairing : null });
   };
 
-  /** 我的设备：用上次的画质连（没记下画质的用默认预设）。帧率不跟着上次存的值走（见 presets.FPS） */
-  const openDevice = (d: SavedDevice) =>
-    void openSession(d.code, d.quality ? { ...d.quality, fps: FPS } : presetSettings(preset, codec));
+  /** 我的设备：画质按设置里的「连接默认」走（连着的时候在悬浮条里临时调，只对那一次有效） */
+  const openDevice = (d: SavedDevice) => void openSession(d.code, defaultQuality(codec));
 
   return (
     <div className="newtab">
@@ -348,7 +347,6 @@ function DeviceItem({
       ? t("devices.open")
       : sessionStateText(session)
     : relativeTime(d.lastUsed, Date.now(), getLang() === "zh" ? "zh-CN" : "en");
-  const p = d.quality ? matchPreset(d.quality) : null;
   const finish = (value: string | null) => {
     if (value !== null) renameDevice(d.code, value);
     onEdit(false);
@@ -390,7 +388,6 @@ function DeviceItem({
           {session && <span className={`dot ${session.state}`} />}
           {fmtCode(d.code)}
           {status && ` · ${status}`}
-          {!session && d.quality && ` · ${p ? presetName(p) : t("connect.customQuality")}`}
         </span>
       </span>
       {!editing && (
