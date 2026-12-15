@@ -28,6 +28,7 @@ pub mod session;
 mod streams;
 mod write;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,11 +61,13 @@ pub use session::{
 };
 pub use streams::{Admitted, ControllerReceiver, HostStreams, Writer};
 
-/// 本机用户的命令（托盘菜单、Android 的界面）
+/// 本机用户的命令（托盘菜单、Android 的界面、控制台的设置面板）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostCmd {
     /// 断开所有正在控制本机的控制端
     KickAll,
+    /// 只断开这一个控制端（设置面板「被控行为」里逐个断开），别的控制端不受影响
+    KickSession(u64),
     /// 断开所有控制端并更换控制码（旧控制码立即失效）
     NewCode,
 }
@@ -73,7 +76,8 @@ impl HostCmd {
     /// 告诉被断开的控制端的原因
     pub fn reason(self) -> ByeReason {
         match self {
-            HostCmd::KickAll => ByeReason::Kicked,
+            // 只断开一个也是"本机用户断开了你"：对那个控制端来说，原因和断开所有没有区别
+            HostCmd::KickAll | HostCmd::KickSession(_) => ByeReason::Kicked,
             HostCmd::NewCode => ByeReason::CodeChanged,
         }
     }
@@ -236,8 +240,9 @@ where
         .ok();
 
     let mut sessions: JoinSet<u64> = JoinSet::new();
-    // 每次发送都会让所有会话向控制端发送 Bye（带上这个原因）并结束
-    let (kick_tx, _) = watch::channel(ByeReason::Kicked);
+    // 每条会话一个发送端：本机用户断开某一个（`HostCmd::KickSession`）时只动它，
+    // 断开所有（`KickAll` / `NewCode`）时挨个发一遍。会话结束时移除（见下面的 `join_next`）
+    let mut kicks: HashMap<u64, watch::Sender<ByeReason>> = HashMap::new();
     // 换钥过程中再次踢人：先保存当前回答，再轮换一次，覆盖两次操作之间发出的凭证。
     let mut rekey_again = false;
     loop {
@@ -245,6 +250,9 @@ where
             msg = rx.recv() => match msg {
                 Some(ServerMsg::Incoming { session_id, peer, observed, init }) => {
                     info!(session_id, name = %peer.name, ip = %peer.ip, "controller wants to connect");
+                    // 这条会话自己的断开通道（初始值和别人的一样，都不算"被断开"）
+                    let (kick_tx, kick) = watch::channel(ByeReason::Kicked);
+                    kicks.insert(session_id, kick_tx);
                     let run = session(Incoming {
                         conn: sig.conn.clone(),
                         router: router.clone(),
@@ -252,7 +260,7 @@ where
                         init,
                         code,
                         peer,
-                        kick: kick_tx.subscribe(),
+                        kick,
                         direct: direct.as_ref().map(|(hub, _)| HostLink {
                             hub: hub.clone(),
                             observed,
@@ -283,6 +291,8 @@ where
             },
             Some(done) = sessions.join_next() => {
                 if let Ok(id) = done {
+                    // 这条已经不在了：之后再有断开它的命令就当没人可断
+                    kicks.remove(&id);
                     events.ended(id);
                 }
             }
@@ -300,8 +310,21 @@ where
                         write_msg(&mut sig.send, &ClientMsg::Rekey { secret: saved.secret }).await?;
                     }
                 }
-                events.kicked(cmd);
-                kick_tx.send_replace(cmd.reason());
+                if let HostCmd::KickSession(session_id) = cmd {
+                    // 只断开这一个：不换密钥，别的控制端照旧连着
+                    match kicks.get(&session_id) {
+                        Some(kick) => {
+                            kick.send_replace(cmd.reason());
+                        }
+                        // 已经自己断开了（或者号码不对）：什么也不用做
+                        None => warn!(session_id, "no such controller to disconnect"),
+                    }
+                } else {
+                    events.kicked(cmd);
+                    for kick in kicks.values() {
+                        kick.send_replace(cmd.reason());
+                    }
+                }
                 if cmd == HostCmd::NewCode {
                     // 给会话一点时间把 Bye 发出去，然后放弃旧控制码重新注册
                     let _ = tokio::time::timeout(Duration::from_millis(800), async {
@@ -325,5 +348,19 @@ where
             }
             reason = sig.conn.closed() => bail!(reason),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 被断开的控制端收到的原因：断开一个和断开所有一样都是"本机用户踢了你"，
+    /// 换控制码才说"码变了"（控制端据此提示重新输码，而不是重试）
+    #[test]
+    fn kick_commands_say_why() {
+        assert_eq!(HostCmd::KickAll.reason(), ByeReason::Kicked);
+        assert_eq!(HostCmd::KickSession(42).reason(), ByeReason::Kicked);
+        assert_eq!(HostCmd::NewCode.reason(), ByeReason::CodeChanged);
     }
 }

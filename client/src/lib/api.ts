@@ -322,6 +322,55 @@ export interface Settings {
   onChanged(cb: (s: SettingsSnapshot) => void): () => void;
 }
 
+/**
+ * 设置面板「控制与配对」要显示的那两个码（与 Rust 的 `status::HostCodes` 对应）。
+ *
+ * 说的是"这台电脑被别人连"时的状态，不归控制台管：控制码连上中转服务器才有、配对码要等被控端启动，
+ * 所以都由 Rust 那边给出，界面只管显示
+ */
+export interface HostCodes {
+  /** 控制码（已经是分组的写法，和托盘菜单里显示的一样）；null 表示还没连上中转服务器 */
+  code: string | null;
+  /** 配对码（第一次连接本机时要输入的 6 位数字）；null 表示还不知道（被控端还没启动） */
+  pairing: string | null;
+  /** 有人多次输错配对码，配对暂停了 */
+  pairingLocked: boolean;
+}
+
+/** 本机被控端的那几个码（只有桌面版：网页版控制台所在的那台电脑不归这个页面管） */
+export interface HostCodesSource {
+  /** 现在的码。每次调用都重新读运行状态：别的窗口、托盘菜单里改过的也能看到 */
+  get(): Promise<HostCodes>;
+  /** 码变了（连上中转服务器、配对码变了）。返回取消订阅的函数 */
+  onChanged(cb: (c: HostCodes) => void): () => void;
+}
+
+/**
+ * 正在控制本机的一个控制端（与 Rust 的 `status::Controlling` 对应）。
+ *
+ * 设置面板「被控行为」第一排用它显示"谁在控制本机"，并逐个断开
+ */
+export interface HostController {
+  /** 端到端握手确认过的计算机名；空串表示控制端没报自己的名字（界面用 IP 顶上） */
+  name: string;
+  /** 服务器看到的控制端地址 */
+  ip: string;
+  /** 安全码（对方界面上显示的是同一个，`000-000` 的写法）；还没握手完时为 null */
+  safety: string | null;
+  /** 只断开这一个时要用它（见 {@link HostControllersSource.kick}） */
+  sessionId: number;
+}
+
+/** 正在控制本机的那些控制端（只有桌面版：网页版控制台所在的那台电脑不归这个页面管） */
+export interface HostControllersSource {
+  /** 现在有谁在控制本机，先连上的在前。每次调用都重新读运行状态 */
+  get(): Promise<HostController[]>;
+  /** 谁在控制本机变了（连进来、自己断开、被踢掉）。返回取消订阅的函数 */
+  onChanged(cb: (c: HostController[]) => void): () => void;
+  /** 断开一个（`sessionId`）或者全部（不传）。全部和托盘菜单里那项一样：服务器会换密钥 */
+  kick(sessionId?: number): Promise<void>;
+}
+
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
   /** 6 位控制码 */
@@ -662,6 +711,10 @@ export interface Backend {
   readonly serverSettings?: ServerSettings;
   /** 设置面板里的那些开关（只有桌面版；托盘菜单里改的也是同一份） */
   readonly settings?: Settings;
+  /** 设置面板「控制与配对」里的控制码、配对码（只有桌面版） */
+  readonly hostCodes?: HostCodesSource;
+  /** 设置面板「被控行为」第一排：正在控制本机的控制端（只有桌面版） */
+  readonly hostControllers?: HostControllersSource;
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */

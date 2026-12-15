@@ -141,6 +141,66 @@ pub struct Controller {
     pub safety: Option<String>,
 }
 
+/// 控制台的设置面板「控制与配对」要显示的那几个码：控制码、配对码。
+///
+/// 只挑面板用得上的几项，不把整个 [`HostStatus`] 发过去（服务器连接、权限开关这些面板不管，
+/// 发过去只会让面板跟着无关的变化重画）。控制码在这里就已经是分好组的写法
+/// （`airhand_proto::format_code`），和托盘菜单里显示的一样，界面不用自己会格式化
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostCodes {
+    /// 控制码。`None`：还没连上中转服务器，码还不知道（连上之后才有）
+    pub code: Option<String>,
+    /// 配对码（第一次连接本机时要输入的 6 位数字）。`None`：还不知道（被控端还没启动）
+    pub pairing: Option<String>,
+    /// 有人多次输错配对码，配对暂停了
+    pub pairing_locked: bool,
+}
+
+impl HostCodes {
+    /// 从被控端的状态里挑出设置面板要的几项
+    pub fn of(host: &HostStatus) -> Self {
+        Self {
+            code: host.code.map(airhand_proto::format_code),
+            pairing: host.pairing.clone(),
+            pairing_locked: host.pairing_locked,
+        }
+    }
+}
+
+/// 正在控制本机的控制端：设置面板「被控行为」第一排那一行要显示的。
+///
+/// 和 [`HostCodes`] 一样只挑界面用得上的几项，而且把 [`Peer`] 拆成了名字和地址两个字符串：
+/// 界面要的是能直接写上去的文字，不必知道地址是怎么编码的。`session_id` 是断开某一个时要用的号码
+/// （见 lib.rs 的 `host_kick`）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Controlling {
+    /// 端到端握手确认过的计算机名（控制端自己报的，可能为空）
+    pub name: String,
+    /// 服务器看到的控制端地址
+    pub ip: String,
+    /// 端到端握手之后才有：安全码（控制端界面上显示的是同一个，`000-000` 的写法）
+    pub safety: Option<String>,
+    /// 只断开这一个时用它
+    pub session_id: u64,
+}
+
+impl Controlling {
+    /// 现在正在控制本机的控制端，先连上的在前
+    pub fn of(host: &HostStatus) -> Vec<Self> {
+        host.controllers
+            .iter()
+            .map(|c| Self {
+                name: c.peer.name.clone(),
+                ip: c.peer.ip.to_string(),
+                safety: c.safety.clone(),
+                session_id: c.session_id,
+            })
+            .collect()
+    }
+}
+
 pub type StatusHub = Arc<watch::Sender<AppStatus>>;
 
 pub fn new_hub() -> StatusHub {
@@ -157,4 +217,54 @@ pub fn controller_reporter(hub: &StatusHub) -> Report {
             changed
         });
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 设置面板那一行要的就是这些：名字、地址、安全码、号码。顺序跟会话进来的顺序一样
+    /// （先连上的在前），地址转成字符串（界面直接写上去），没握手完的会话不在列表里
+    #[test]
+    fn controlling_lists_the_controllers_in_order() {
+        let mut host = HostStatus::default();
+        assert!(Controlling::of(&host).is_empty());
+
+        host.controllers = vec![
+            Controller {
+                session_id: 7,
+                peer: Peer {
+                    name: "MacBook Pro".into(),
+                    ip: "192.168.1.20".parse().unwrap(),
+                },
+                safety: Some("123-456".into()),
+            },
+            // 老版本控制端没报名字、也没到安全码那一步
+            Controller {
+                session_id: 9,
+                peer: Peer {
+                    name: String::new(),
+                    ip: "10.0.0.5".parse().unwrap(),
+                },
+                safety: None,
+            },
+        ];
+
+        let list = Controlling::of(&host);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "MacBook Pro");
+        assert_eq!(list[0].ip, "192.168.1.20");
+        assert_eq!(list[0].safety.as_deref(), Some("123-456"));
+        assert_eq!(list[0].session_id, 7);
+        assert_eq!(list[1].name, "");
+        assert_eq!(list[1].ip, "10.0.0.5");
+        assert_eq!(list[1].safety, None);
+        assert_eq!(list[1].session_id, 9);
+
+        // 发到前端的字段名：界面照 camelCase 读（sessionId，不是 session_id）
+        let json = serde_json::to_value(&list[0]).unwrap();
+        assert_eq!(json["sessionId"], 7);
+        assert_eq!(json["name"], "MacBook Pro");
+        assert_eq!(json["safety"], "123-456");
+    }
 }

@@ -73,6 +73,10 @@ pub struct AgentStatus {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ToAgent {
     KickAll,
+    /// 只断开这一个会话（控制台的设置面板里逐个断开），别的控制端不受影响
+    KickSession {
+        session_id: u64,
+    },
     NewCode,
     SetAutostart {
         on: bool,
@@ -284,6 +288,7 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
     let new_pairing = matches!(msg, ToAgent::NewPairingCode);
     match msg {
         ToAgent::KickAll => agent.send(HostCmd::KickAll),
+        ToAgent::KickSession { session_id } => agent.send(HostCmd::KickSession(session_id)),
         ToAgent::NewCode => agent.send(HostCmd::NewCode),
         ToAgent::RestartHost => {
             let (host, code, hub) = (agent.host.clone(), agent.code.clone(), hub.clone());

@@ -217,6 +217,24 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             ),
         )?)?,
     }
+    // 配对码：点一下也复制（被控端还没启动、算不出码时只说一句）
+    match &st.host.pairing {
+        Some(pairing) => menu.append(&item(
+            app,
+            "copy_pairing",
+            tr!(
+                "配对码 {pairing}（点击复制）",
+                "Pairing code {pairing} (click to copy)"
+            ),
+        )?)?,
+        None => menu.append(&label(
+            app,
+            tr!(
+                "配对码：被控端启动后显示",
+                "Pairing code: shown once the host starts"
+            ),
+        )?)?,
+    }
     // 权限没给全时才有：点了打开系统设置里对应的页面
     #[cfg(target_os = "macos")]
     permission_items(app, &menu)?;

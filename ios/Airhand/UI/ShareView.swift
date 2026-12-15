@@ -166,37 +166,55 @@ struct ShareView: View {
         }
     }
 
+    /// 谁在控制本机：正在被控制时整张卡片换成警示色，逐行列出控制端（名字、地址、安全码），
+    /// 每行的「断开」只断这一个控制端，别的照旧；不止一个时才多一个「全部断开」。
+    /// 没人控制时只是一张普通卡片加一句空闲说明。
     private func viewers(_ live: HostLive) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionTitle(text: L.t("share_viewers"))
-                Spacer()
-                if !live.viewers.isEmpty {
-                    Button(L.t("share_kick_all")) { confirmKick = true }.font(.footnote.weight(.semibold)).foregroundStyle(Theme.bad)
-                }
-            }
-            if live.viewers.isEmpty {
-                Card { Label(L.t("share_no_viewers"), systemImage: "person.crop.circle.badge.questionmark").foregroundStyle(Theme.sub) }
-            } else {
-                ForEach(live.viewers) { v in
-                    Card {
-                        HStack(spacing: 12) {
-                            DeviceIcon(os: .unknown, size: 40)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(v.name.isEmpty ? L.t("unknown_device") : v.name).font(.headline).foregroundStyle(Theme.text)
-                                    if v.justPaired {
-                                        Text(L.t("share_paired_badge")).font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                                            .background(Theme.c2.opacity(0.3), in: Capsule()).foregroundStyle(Theme.c3)
-                                    }
-                                }
-                                Text("\(v.ip) · \(L.t("session_safety", v.safety))").font(.caption).foregroundStyle(Theme.sub)
-                            }
-                            Spacer()
-                        }
+        let on = !live.viewers.isEmpty
+        // 在控制中才染色：一层很淡的红底 + 红描边，和桌面端、Android 的警示色一致
+        let tint: AnyShapeStyle? = on ? AnyShapeStyle(Theme.bad.opacity(0.13)) : nil
+        let line: Color = on ? Theme.bad.opacity(0.42) : Theme.stroke
+        return Card(fill: tint, line: line) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 10) {
+                    Circle().fill(on ? Theme.bad : Theme.faint).frame(width: 9, height: 9)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.t("share_controlling")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                        Text(on ? L.t("share_controlling_count", live.viewers.count) : L.t("share_controlling_none"))
+                            .font(.caption).foregroundStyle(on ? Theme.bad : Theme.sub)
+                    }
+                    Spacer()
+                    if live.viewers.count > 1 {
+                        Button(L.t("share_kick_all")) { confirmKick = true }
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.bad)
                     }
                 }
+                ForEach(Array(live.viewers.enumerated()), id: \.element.id) { row in
+                    if row.offset > 0 { Divider().overlay(on ? Theme.bad.opacity(0.25) : Theme.stroke) }
+                    viewerRow(row.element)
+                }
             }
+        }
+    }
+
+    /// 一行控制端：谁、从哪来、安全码多少，右边一个只管它自己的「断开」
+    private func viewerRow(_ v: HostLive.Viewer) -> some View {
+        HStack(spacing: 12) {
+            DeviceIcon(os: .unknown, size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(v.name.isEmpty ? L.t("unknown_device") : v.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                    if v.justPaired {
+                        Text(L.t("share_paired_badge")).font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Theme.c2.opacity(0.3), in: Capsule()).foregroundStyle(Theme.c3)
+                    }
+                }
+                // 安全码：对方显示的是同一个，不一样就是中间有人
+                Text("\(v.ip) · \(L.t("session_safety", v.safety))").font(.caption).foregroundStyle(Theme.sub)
+            }
+            Spacer()
+            Button(L.t("disconnect")) { HostCommand.send("kickSession", arg: v.id) }
+                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.bad)
         }
     }
 }

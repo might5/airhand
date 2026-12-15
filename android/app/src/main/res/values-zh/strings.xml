@@ -90,8 +90,11 @@
     <plurals name="settings_paired_count">
         <item quantity="other">%1$d 台设备只用控制码就能连本机 · 点一下忘掉它们</item>
     </plurals>
-    <string name="share_viewers">正在查看本机</string>
-    <string name="share_no_viewers">还没有人连接</string>
+    <string name="share_controlling">谁在控制本机</string>
+    <string name="share_controlling_none">现在没有人控制这台手机</string>
+    <plurals name="share_controlling_count">
+        <item quantity="other">正被 %1$d 个控制端控制</item>
+    </plurals>
     <string name="share_kick_all">全部断开</string>
     <string name="share_kick_text">断开所有正在查看 / 操作本机的设备？配对过的设备之后仍可以重新连接；不想让它们再连，请忘掉已配对的设备或更换控制码。</string>
     <string name="share_new_code">更换控制码</string>

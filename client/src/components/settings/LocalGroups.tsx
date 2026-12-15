@@ -6,8 +6,10 @@
 //
 // 开关的值都在 config.toml 里（Rust 的 config::SettingsSnapshot），改一项交给 lib/settings.ts 写盘；
 // 托盘菜单里也能改同一份设置，改完两边同步。
-import { useId } from "react";
+import { useId, useState } from "react";
 import { api, type UpdateChannel, type UpdateStatus } from "../../lib/api";
+import { kickController, useHostControllers } from "../../lib/host-controllers";
+import { useHostCodes } from "../../lib/host-codes";
 import { t, useT } from "../../lib/i18n";
 import { updateProblemText } from "../../lib/messages";
 import { keys } from "../../lib/keys";
@@ -22,7 +24,7 @@ import { LangSwitch } from "./LangSwitch";
 
 // ───────────────────── 控制与配对 ─────────────────────
 
-/** 控制与配对：本机叫什么、怎么和别人的电脑配上对、控制台自己的键盘快捷键 */
+/** 控制与配对：本机叫什么、这台电脑的控制码和配对码、控制台自己的键盘快捷键 */
 export function ControlGroup() {
   const t = useT();
   const app = useStore((s) => s.app);
@@ -34,12 +36,8 @@ export function ControlGroup() {
           {app?.hostname || t("common.thisComputer")}
         </span>
       </Row>
-      <div className="am-row am-stack">
-        <div className="am-row-line">
-          <span className="am-label">{t("settings.pair.title")}</span>
-        </div>
-        <div className="am-hint">{t("settings.pair.hint")}</div>
-      </div>
+      {/* 这几个码是"这台电脑被别人连"时用的：网页版控制台所在的那台电脑没有本机被控端，没有可显示的东西 */}
+      {!web && <HostCodeRows />}
       <div className="am-row am-stack">
         <div className="am-row-line">
           <span className="am-label">{t("menu.shortcuts")}</span>
@@ -57,7 +55,132 @@ export function ControlGroup() {
   );
 }
 
+/**
+ * 控制码、配对码这两行。
+ *
+ * 值都由 Rust 给出（见 lib/host-codes.ts）：控制码要连上中转服务器才有，配对码要等被控端启动——
+ * 所以两种"还没有"各说各的，别留空行让人以为坏了
+ */
+function HostCodeRows() {
+  const t = useT();
+  const codes = useHostCodes();
+  if (!codes) {
+    return (
+      <Row label={t("settings.controlCode")}>
+        <span className="muted small">{t("settings.loading")}</span>
+      </Row>
+    );
+  }
+  return (
+    <>
+      <CodeRow
+        label={t("settings.controlCode")}
+        code={codes.code}
+        pending={t("settings.controlCodePending")}
+        hint={t("settings.controlCodeHint")}
+        pendingHint={t("settings.controlCodeOfflineHint")}
+      />
+      <CodeRow
+        label={t("settings.pair.title")}
+        code={codes.pairing}
+        pending={t("settings.pair.codePending")}
+        hint={codes.pairingLocked ? t("settings.pair.codeLocked") : t("settings.pair.codeHint")}
+        pendingHint={t("settings.pair.codeOfflineHint")}
+      />
+    </>
+  );
+}
+
+/** 一个 6 位码：有值时放大显示、可复制；没有时说清楚为什么没有（pending），别留空 */
+function CodeRow(props: { label: string; code: string | null; pending: string; hint: string; pendingHint: string }) {
+  const { label, code, pending, hint, pendingHint } = props;
+  return (
+    <div className="am-row am-stack">
+      <div className="am-row-line">
+        <span className="am-label">{label}</span>
+        {code && <CopyButton text={code} />}
+      </div>
+      <div className={code ? "am-code" : "am-code muted"}>{code ?? pending}</div>
+      <div className="am-hint">{code ? hint : pendingHint}</div>
+    </div>
+  );
+}
+
 // ───────────────────── 被控行为 ─────────────────────
+
+/**
+ * 「谁在控制本机」：分组第一排。正在被控制时列出控制端的计算机名和安全码，并在行内断开
+ * （一个也能断，多个可以逐个断、也可以一次全断）；没有人控制时只说一句空闲。
+ *
+ * 名单由 Rust 给出（见 lib/host-controllers.ts）：谁连进来了只有被控端知道。
+ * 有人控制时整行换成强调色（.am-controlling.live），一眼能看出来
+ */
+function ControllersRow() {
+  const t = useT();
+  const list = useHostControllers();
+  const [busy, setBusy] = useState<number | "all" | null>(null);
+  // 网页版控制台所在的那台电脑没有本机被控端：这一行不显示
+  if (!api.hostControllers) return null;
+  const kick = (sessionId?: number) => {
+    setBusy(sessionId ?? "all");
+    void kickController(sessionId).finally(() => setBusy(null));
+  };
+  const n = list?.length ?? 0;
+  return (
+    <div className={`am-row am-stack am-controlling${n > 0 ? " live" : ""}`}>
+      <div className="am-row-line">
+        <span className="am-label">{t("settings.controlling")}</span>
+        {list === null ? (
+          <span className="muted small">{t("settings.loading")}</span>
+        ) : n > 0 ? (
+          // 一个：断开它自己；多个：这一下断开所有（逐个断在下面每一行里）
+          <button
+            type="button"
+            className="chip-btn danger"
+            disabled={busy !== null}
+            onClick={() => kick(n > 1 ? undefined : list[0].sessionId)}
+          >
+            {n > 1 ? t("settings.kickAll") : t("settings.kick")}
+          </button>
+        ) : (
+          // 没人控制：这一行留在原地报个平安，不用等到有人连进来才冒出来
+          <span className="am-controlling-idle">{t("settings.controllingNone")}</span>
+        )}
+      </div>
+      {n > 0 && (
+        <>
+          {/* 只有一个时名单里就那一行，不用再点一遍数量 */}
+          {n > 1 && <div className="am-controlling-count">{t("settings.controllingCount", { n })}</div>}
+          <ul className="am-controlling-list">
+            {list?.map((c) => (
+              <li key={c.sessionId}>
+                {/* 控制端没报名字（老版本）时用 IP 顶上，总比空着好 */}
+                <span className="am-controlling-name" title={c.ip}>
+                  {c.name || c.ip}
+                </span>
+                {c.safety && (
+                  <span className="am-controlling-safety" title={t("settings.controllingSafety")}>
+                    {c.safety}
+                  </span>
+                )}
+                {n > 1 && (
+                  <button
+                    type="button"
+                    className="chip-btn danger"
+                    disabled={busy !== null}
+                    onClick={() => kick(c.sessionId)}
+                  >
+                    {t("settings.kick")}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** 被控行为：这台电脑被别人控制时怎么表现（都是本机的 config.toml） */
 export function HostGroup() {
@@ -65,6 +188,7 @@ export function HostGroup() {
   const s = useSettings();
   return (
     <Group title={t("settings.section.host")} scope="local">
+      <ControllersRow />
       <GroupHint>{t("settings.host.hint")}</GroupHint>
       <Toggle
         label={t("settings.lockOnEnd")}

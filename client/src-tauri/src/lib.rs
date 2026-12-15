@@ -125,6 +125,9 @@ impl Hosting {
             #[cfg(windows)]
             Hosting::Service(link) => link.send(match cmd {
                 HostCmd::KickAll => winsvc::ipc::ToAgent::KickAll,
+                HostCmd::KickSession(session_id) => {
+                    winsvc::ipc::ToAgent::KickSession { session_id }
+                }
                 HostCmd::NewCode => winsvc::ipc::ToAgent::NewCode,
             }),
         }
@@ -1349,6 +1352,53 @@ async fn settings_set(
     Ok(all)
 }
 
+// ─────────────────────── 「控制与配对」里的那几个码 ───────────────────────
+
+/// 控制码、安全码变了之后发给主窗口的事件：设置面板开着「控制与配对」时跟着变
+/// （见 `client/src/lib/backend/tauri.ts`）
+const HOST_CODES_CHANGED: &str = "host-codes-changed";
+
+/// 「控制与配对」打开时读一次：控制码、配对码
+/// （之后的变化是 [`HOST_CODES_CHANGED`]，见 `status::HostCodes`）。
+///
+/// 这两个码一直在变（连上中转服务器才有控制码、被控端启动了才有配对码），面板不能自己算，
+/// 只能问运行状态
+#[tauri::command]
+fn host_codes(state: tauri::State<'_, AppState>) -> status::HostCodes {
+    status::HostCodes::of(&state.hub.borrow().host)
+}
+
+// ─────────────────── 设置面板「被控行为」第一排：谁在控制本机 ───────────────────
+
+/// 正在控制本机的控制端变了之后发给主窗口的事件：设置面板开着时就跟着变
+/// （见 `client/src/lib/backend/tauri.ts`）
+const HOST_CONTROLS_CHANGED: &str = "host-controls-changed";
+
+/// 「被控行为」打开时读一次：现在都有谁在控制本机
+/// （之后的变化是 [`HOST_CONTROLS_CHANGED`]，见 `status::Controlling`）。
+///
+/// 谁什么时候连进来只有被控端知道（见 `host::gate` 的 `admitted`），面板不能自己算
+#[tauri::command]
+fn host_controls(state: tauri::State<'_, AppState>) -> Vec<status::Controlling> {
+    status::Controlling::of(&state.hub.borrow().host)
+}
+
+/// 面板里点「断开」：`session_id` 有值时只断开这一个，没有时断开所有控制端
+/// （和托盘菜单里那项一样：服务器会换密钥，被断开的人不能拿着旧凭证连回来）。
+///
+/// 只断开一个时不动密钥，别的控制端不受影响、也不用重连
+#[tauri::command]
+fn host_kick(app: AppHandle, session_id: Option<u64>) {
+    let cmd = match session_id {
+        Some(id) => HostCmd::KickSession(id),
+        None => HostCmd::KickAll,
+    };
+    // 被控端没在跑（控制端模式、控制台窗口打开着）时没有可断开的会话，什么也不用做
+    if let Some(h) = &app.state::<AppState>().services.lock().unwrap().host {
+        h.send(cmd);
+    }
+}
+
 /// 面板里改了之后让它马上生效：和托盘菜单里点一下走同一套（写文件、改运行中的状态都在里边，
 /// 见 [`Hosting::set_lock_on_end`] 这些）。
 ///
@@ -1586,6 +1636,9 @@ pub fn run() {
             set_theme,
             settings_get,
             settings_set,
+            host_codes,
+            host_controls,
+            host_kick,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1644,6 +1697,8 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let mut lang = None;
                 let mut update = None;
+                let mut codes = None;
+                let mut controlling = None;
                 loop {
                     let st = rx.borrow_and_update().clone();
                     tray::refresh(&handle, &st);
@@ -1661,6 +1716,18 @@ pub fn run() {
                     if update.as_ref() != Some(&st.update) {
                         let _ = handle.emit_to(CONSOLE, "update-changed", &st.update);
                         update = Some(st.update);
+                    }
+                    // 控制码、配对码：连上中转服务器、被控端启动都会变，面板开着就跟着变
+                    let now = status::HostCodes::of(&st.host);
+                    if codes.as_ref() != Some(&now) {
+                        let _ = handle.emit_to(CONSOLE, HOST_CODES_CHANGED, &now);
+                        codes = Some(now);
+                    }
+                    // 谁在控制本机：控制端连进来、断开、被踢都变，设置面板「被控行为」跟着变
+                    let now = status::Controlling::of(&st.host);
+                    if controlling.as_ref() != Some(&now) {
+                        let _ = handle.emit_to(CONSOLE, HOST_CONTROLS_CHANGED, &now);
+                        controlling = Some(now);
                     }
                     if rx.changed().await.is_err() {
                         break;

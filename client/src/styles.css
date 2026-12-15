@@ -707,6 +707,90 @@ html.os-web .title-actions {
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+/* 设置面板「控制与配对」里的控制码、配对码：数字要一眼看清，也方便手抄 */
+.am-code {
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--well);
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.3;
+  color: var(--text);
+  user-select: text;
+}
+
+/* 还没有码的时候也不是空的：换成一句说明，字号退回正常，别当成码念 */
+.am-code.muted {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-3);
+}
+
+/* 设置面板「被控行为」第一排：谁在控制本机。
+   有人控制时整行换成警示底色（沿用离线胶囊那套颜色，浅色深色都压得住），左边一道竖杠，
+   一眼能看出这台电脑正在被别人用；没人控制时退回普通行，只留一句灰字 */
+.am-controlling {
+  border-radius: 10px;
+}
+.am-controlling.live {
+  margin: 2px 0 4px;
+  background: var(--offline-bg);
+  box-shadow: inset 2px 0 0 var(--danger);
+}
+.am-controlling.live .am-label {
+  color: var(--offline-text);
+  font-weight: 600;
+}
+.am-controlling-idle {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.am-controlling-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--offline-text);
+}
+.am-controlling-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.am-controlling-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--well);
+}
+.am-controlling-name {
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+/* 安全码：和控制端屏幕上那个一样，等宽字便于两边对着念 */
+.am-controlling-safety {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--text-2);
+  user-select: text;
+}
+
 .chip-btn {
   height: 24px;
   display: inline-flex;
@@ -728,6 +812,20 @@ html.os-web .title-actions {
 }
 .chip-btn.done {
   color: var(--good);
+}
+/* 「断开」：控制行上的动作，用强调色勾出边界，鼠标移上去才填满 */
+.chip-btn.danger {
+  color: var(--danger);
+  border-color: currentColor;
+  background: transparent;
+}
+.chip-btn.danger:hover:not(:disabled) {
+  color: #fff;
+  border-color: transparent;
+  background: var(--danger);
+}
+.chip-btn:disabled {
+  opacity: 0.55;
 }
 .am-actions {
   display: flex;

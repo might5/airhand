@@ -93,8 +93,12 @@
         <item quantity="one">%1$d device connects with the control code alone · tap to forget</item>
         <item quantity="other">%1$d devices connect with the control code alone · tap to forget</item>
     </plurals>
-    <string name="share_viewers">Watching this phone</string>
-    <string name="share_no_viewers">Nobody is connected yet</string>
+    <string name="share_controlling">Who is controlling this phone</string>
+    <string name="share_controlling_none">Nobody is controlling this phone right now</string>
+    <plurals name="share_controlling_count">
+        <item quantity="one">Being controlled by %1$d controller</item>
+        <item quantity="other">Being controlled by %1$d controllers</item>
+    </plurals>
     <string name="share_kick_all">Disconnect all</string>
     <string name="share_kick_text">Disconnect every device that is watching or controlling this phone? Paired devices can reconnect; to keep them out, forget paired devices or change the control code.</string>
     <string name="share_new_code">Change control code</string>

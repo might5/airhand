@@ -9,6 +9,10 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   Backend,
+  HostCodes,
+  HostCodesSource,
+  HostController,
+  HostControllersSource,
   PopoutFrames,
   SavedDevice,
   ServerConfig,
@@ -84,6 +88,27 @@ const settings: Settings = {
   onChanged: (cb) => unlistenLater(listen<SettingsSnapshot>("settings-changed", (e) => cb(e.payload))),
 };
 
+/**
+ * 「控制与配对」里的那两个码（见 src-tauri/src/lib.rs 的 host_codes）：控制码连上中转服务器才有、
+ * 配对码要等被控端启动，都在 Rust 的运行状态里，变了由 Rust 发 host-codes-changed
+ */
+const hostCodes: HostCodesSource = {
+  get: () => invoke<HostCodes>("host_codes"),
+  onChanged: (cb) => unlistenLater(listen<HostCodes>("host-codes-changed", (e) => cb(e.payload))),
+};
+
+/**
+ * 设置面板「被控行为」第一排：现在有谁在控制本机（见 src-tauri/src/lib.rs 的 host_controls / host_kick）。
+ * 谁连进来了只有被控端知道，变了由 Rust 发 host-controls-changed
+ */
+const hostControllers: HostControllersSource = {
+  get: () => invoke<HostController[]>("host_controls"),
+  onChanged: (cb) =>
+    unlistenLater(listen<HostController[]>("host-controls-changed", (e) => cb(e.payload))),
+  // 不传 sessionId：断开所有（和托盘菜单里那项一样）
+  kick: (sessionId) => invoke<void>("host_kick", { sessionId: sessionId ?? null }),
+};
+
 class DesktopConsole extends ConsoleLink implements Backend {
   readonly kind = "desktop" as const;
   readonly frame = windowFrame();
@@ -91,6 +116,8 @@ class DesktopConsole extends ConsoleLink implements Backend {
   readonly updates = updates;
   readonly serverSettings = serverSettings;
   readonly settings = settings;
+  readonly hostCodes = hostCodes;
+  readonly hostControllers = hostControllers;
 
   constructor() {
     super(() => invoke<string>("console_url"));

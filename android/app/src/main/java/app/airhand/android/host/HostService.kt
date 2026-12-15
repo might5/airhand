@@ -233,6 +233,12 @@ class HostService : Service() {
         if (h != 0L) Native.hostCall(h, JSONObject().put("op", "kickAll").toString())
     }
 
+    /** 只断开这一个控制端（会话 id），别的控制端照旧连着；会话结束的事件会把它从列表里去掉 */
+    private fun kickSession(id: String) {
+        val h = handle
+        if (h != 0L) Native.hostCall(h, JSONObject().put("op", "kickSession").put("id", id).toString())
+    }
+
     private fun connectionNotificationId(key: String) = CONNECTION_NOTIFICATION + (key.hashCode() and 0xffff)
 
     /**
@@ -401,6 +407,11 @@ class HostService : Service() {
 
         fun kickAll() {
             instance?.kickAll()
+        }
+
+        /** 只断开这一个控制端（"共享本机"页里逐个断开），别的控制端不受影响。没在共享时什么也不做 */
+        fun kickSession(id: String) {
+            instance?.kickSession(id)
         }
 
         /** 换一个配对码（在共享时才有配对码可换） */

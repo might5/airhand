@@ -246,11 +246,13 @@ struct HostLive: Codable, Equatable {
 /// App 发给广播扩展的命令
 struct HostCommand: Codable {
     var id: String
-    /// kickAll / newCode / newPairingCode / forgetPaired / stop
+    /// kickAll / kickSession / newCode / newPairingCode / forgetPaired / stop
     var op: String
+    /// 按会话操作时带的参数：`kickSession` 是控制端的会话 id（Rust 那边给的十进制数字串）
+    var arg: String? = nil
 
-    static func send(_ op: String) {
-        SharedStore.write(SharedStore.hostCommandFile, HostCommand(id: UUID().uuidString, op: op))
+    static func send(_ op: String, arg: String? = nil) {
+        SharedStore.write(SharedStore.hostCommandFile, HostCommand(id: UUID().uuidString, op: op, arg: arg))
         IPC.post(IPC.hostCommand)
     }
 }

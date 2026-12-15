@@ -81,6 +81,7 @@ import app.airhand.android.core.ServerState
 import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
 import app.airhand.android.host.InputService
+import app.airhand.android.host.Viewer
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.SectionTitle
@@ -186,6 +187,14 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 }
             }
         } else {
+            // 谁在控制本机：正在被控制时最醒目（红色卡片 + 逐个断开），没人控制时是一句空闲说明
+            ControllingCard(
+                viewers = st.viewers,
+                onKick = { HostService.kickSession(it.id) },
+                onKickAll = { confirmKick = true },
+            )
+            Spacer(Modifier.height(12.dp))
+
             SharingCard(
                 code = st.code,
                 server = st.server,
@@ -220,46 +229,6 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 onNewCode = { HostService.newPairingCode() },
                 onForget = { confirmForget = true },
             )
-
-            SectionTitle(stringResource(R.string.share_viewers))
-            Card(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            ) {
-                if (st.viewers.isEmpty()) {
-                    Text(
-                        stringResource(R.string.share_no_viewers),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(20.dp),
-                    )
-                } else {
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        st.viewers.forEach { v ->
-                            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(8.dp).clip(CircleShape).background(Brand.good))
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(v.name.ifBlank { stringResource(R.string.unknown_device) }, style = MaterialTheme.typography.bodyLarge)
-                                    // 安全码：对方显示的是同一个，不一样就是中间有人
-                                    Text(
-                                        "${v.ip} · " + stringResource(R.string.session_safety, v.safety),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        TextButton(onClick = { confirmKick = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text(stringResource(R.string.share_kick_all), color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            }
 
             Spacer(Modifier.height(16.dp))
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -436,6 +405,81 @@ private fun PairingCard(
                 if (paired > 0) {
                     TextButton(onClick = onForget) {
                         Text(pluralStringResource(R.plurals.share_forget_paired, paired, paired), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 谁在控制本机（"共享本机"页最上面的一条）：正在被控制时整张卡片变成警示色，逐个列出控制端的名字、
+ * 网络地址和安全码，每个都能单独断开（只断它，别的控制端不受影响）；不止一个时才多一个"全部断开"。
+ * 没人控制时只显示一句空闲说明。
+ */
+@Composable
+private fun ControllingCard(viewers: List<Viewer>, onKick: (Viewer) -> Unit, onKickAll: () -> Unit) {
+    val live = viewers.isNotEmpty()
+    val fg = if (live) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface
+    val dim = if (live) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (live) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    ) {
+        Column(Modifier.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(if (live) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.share_controlling), style = MaterialTheme.typography.titleMedium, color = fg)
+                    Text(
+                        if (live) {
+                            pluralStringResource(R.plurals.share_controlling_count, viewers.size, viewers.size)
+                        } else {
+                            stringResource(R.string.share_controlling_none)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = dim,
+                    )
+                }
+            }
+            if (live) {
+                Spacer(Modifier.height(8.dp))
+                viewers.forEach { v ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(
+                                v.name.ifBlank { stringResource(R.string.unknown_device) },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = fg,
+                                maxLines = 1,
+                            )
+                            // 安全码：对方显示的是同一个，不一样就是中间有人
+                            Text(
+                                "${v.ip} · " + stringResource(R.string.session_safety, v.safety),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = dim,
+                            )
+                        }
+                        TextButton(onClick = { onKick(v) }) {
+                            Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                if (viewers.size > 1) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+                    TextButton(onClick = onKickAll) {
+                        Text(stringResource(R.string.share_kick_all), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }

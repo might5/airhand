@@ -211,6 +211,13 @@ final class HostRunner {
         case "kickAll", "newCode", "newPairingCode", "forgetPaired":
             if c.op == "newCode" { announced.removeAll() }
             if let err = Native.hostCall(host, Json.string(["op": c.op])) { Log.warn("host \(c.op): \(err)") }
+        case "kickSession":
+            // 只断这一个控制端（别人的会话照旧）：id 是 Rust 报上来的会话号，转成数字再发
+            guard let raw = c.arg, let sid = UInt64(raw) else {
+                Log.warn("host kickSession: bad id \(c.arg ?? "nil")")
+                break
+            }
+            if let err = Native.hostCall(host, Json.string(["op": "kickSession", "id": String(sid)])) { Log.warn("host kickSession: \(err)") }
         default: break
         }
     }

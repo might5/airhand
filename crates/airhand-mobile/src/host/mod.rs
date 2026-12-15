@@ -87,6 +87,11 @@ pub struct SavedCode {
 pub enum Op {
     /// 断开所有控制端
     KickAll,
+    /// 只断开这一个控制端（`id` 是控制端列表里的会话 id），别的控制端不受影响
+    KickSession {
+        #[serde(deserialize_with = "session_id")]
+        id: u64,
+    },
     /// 断开所有控制端并更换控制码
     NewCode,
     /// 屏幕尺寸变了（旋转）
@@ -155,6 +160,23 @@ impl PairingStore for KotlinStore {
 
 fn as_string<S: serde::Serializer>(v: &u64, s: S) -> std::result::Result<S::Ok, S::Error> {
     s.collect_str(v)
+}
+
+/// 会话 id 从 Kotlin 传回来：JavaScript 那种解析会把超过 Long 的数变成浮点，所以也收字符串（`{"op":"kickSession","id":"1844…"}`）
+fn session_id<'de, D>(d: D) -> std::result::Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Text(String),
+        Number(u64),
+    }
+    match Raw::deserialize(d)? {
+        Raw::Number(n) => Ok(n),
+        Raw::Text(s) => s.trim().parse().map_err(serde::de::Error::custom),
+    }
 }
 
 /// 告诉 Kotlin 的控制端列表里的一项
@@ -310,6 +332,10 @@ impl Host {
             Op::KickAll => {
                 let _ = self.cmd.send(HostCmd::KickAll);
             }
+            Op::KickSession { id } => {
+                // 只断开这一个：不换密钥，别的控制端照旧连着；会话结束后 `ended` 事件把它从列表里去掉
+                let _ = self.cmd.send(HostCmd::KickSession(id));
+            }
             Op::NewCode => {
                 let _ = self.cmd.send(HostCmd::NewCode);
             }
@@ -463,6 +489,8 @@ mod tests {
 
         for op in [
             r#"{"op":"kickAll"}"#,
+            r#"{"op":"kickSession","id":"18446744073709551615"}"#,
+            r#"{"op":"kickSession","id":42}"#,
             r#"{"op":"newCode"}"#,
             r#"{"op":"permissions","input":true}"#,
             r#"{"op":"capture","failure":null}"#,
@@ -475,6 +503,22 @@ mod tests {
         ] {
             serde_json::from_str::<Op>(op).unwrap_or_else(|e| panic!("{op}: {e}"));
         }
+    }
+
+    /// 单个断开：会话 id 从 Kotlin 传回来时字符串和数字都认（列表里给的是字符串，超过 Long 的数只能在字符串里），
+    /// 别的 op 不受影响
+    #[test]
+    fn kick_session_takes_the_id_as_string_or_number() {
+        let id = |op: &str| match serde_json::from_str::<Op>(op).unwrap() {
+            Op::KickSession { id } => id,
+            other => panic!("{op}: {other:?}"),
+        };
+        assert_eq!(id(r#"{"op":"kickSession","id":"42"}"#), 42);
+        assert_eq!(id(r#"{"op":"kickSession","id":42}"#), 42);
+        assert_eq!(id(r#"{"op":"kickSession","id":" 7 "}"#), 7);
+        assert_eq!(id(&format!(r#"{{"op":"kickSession","id":"{}"}}"#, u64::MAX)), u64::MAX);
+        assert!(serde_json::from_str::<Op>(r#"{"op":"kickSession","id":"nope"}"#).is_err());
+        assert!(serde_json::from_str::<Op>(r#"{"op":"kickSession"}"#).is_err());
     }
 
     /// 配对状态交给 Kotlin：开始时一次（没有配对码就生成一个），之后每次变化一次；更换控制码时配对也重来
