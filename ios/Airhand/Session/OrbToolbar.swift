@@ -24,6 +24,11 @@ struct OrbToolbar: View {
     @State private var expanded = true
     /// 「更多（高级）」是否展开：低频的画质三项折在里面，默认收起
     @State private var advancedOpen = false
+    /// 画质第 6 档「自定义」是否展开：点一下这颗胶囊就把三项手动设置摊开，不改当前档位
+    @State private var customOpen = false
+    /// 当前展开的行内说明（键 = 说明文本）。说明不再走顶部提示条：提示条是另一层宿主，面板展开时
+    /// 压在面板下面（点了看不见），所以就地摊在那一行下面，也就贴着标题
+    @State private var hintOpen: String?
     @Environment(\.verticalSizeClass) private var vSize
     /// 设置 → 辅助功能 → 显示与文字大小 → 增强对比度：开启时文字图标提亮、分隔线与描边加深
     /// 用 `colorSchemeContrast` 读这个开关：`\.accessibilityContrast` 在当前 SDK 下不是合法的
@@ -411,23 +416,12 @@ struct OrbToolbar: View {
 
             groupGap
 
-            // 画质：五档预设一行分段。说明不再是每档两行（五档就是十行），只给选中的那一档留一行摘要，
-            // 没对上任何预设时显示「自定义」（桌面端手动拖过码率之后就是这个状态）
+            // 画质：五档预设 + 第 6 档「自定义」压成一行分段。说明不再是每档两行（五档就是十行），
+            // 只给选中的那一档留一行摘要；选中「自定义」（或当前值对不上任何预设）时，
+            // 下面摊开分辨率 / 帧率 / 码率三项自己调
             let presetIdx = Preset.allCases.firstIndex { Preset.match(session.quality) == $0 } ?? -1
-            titledSegRow(L.t("group_picture"),
-                         labels: Preset.allCases.map { L.t("preset_\($0.rawValue)") },
-                         selected: presetIdx,
-                         columns: Preset.allCases.count,
-                         caption: presetIdx >= 0
-                            ? L.t("preset_\(Preset.allCases[presetIdx].rawValue)_desc")
-                            : L.t("quality_custom")) { k in
-                let p = Preset.allCases[k]
-                // 换预设不动格式的选择方式：手动选的就还是手动选的
-                var q = p.quality(session.quality.codec)
-                q.manualCodec = session.quality.manualCodec
-                session.setQuality(q)
-                app.settings.preset = p.rawValue
-            }
+            presetRow(selected: presetIdx)
+            if customOpen || presetIdx < 0 { customLines }
 
             groupGap
 
@@ -445,6 +439,12 @@ struct OrbToolbar: View {
 
             groupGap
 
+            // 手机上一转屏就得用它重报尺寸：常显一颗按钮，不折进「更多」里，
+            // 而且它是一段动作、不是一项状态，所以做成整行胶囊（原来那行为带 › 的条目，看着像能点进去第二层）
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                pillAction(L.t("fit_now")) { session.fitViewport() }
+            }
+
             advancedRow
             if advancedOpen {
                 // 控制端的开关（记在设置里，见 AppSettings.adaptiveRes）：对方补屏用的虚拟显示器按本机屏幕大小建
@@ -456,12 +456,6 @@ struct OrbToolbar: View {
                 toggleRow(L.t("hidpi"), hint: L.t("hidpi_desc"), on: app.settings.hidpi) {
                     app.settings.hidpi.toggle()
                     session.hidpiChanged()
-                }
-                // 手机上才有方向可转：横竖屏交给系统那把锁（控制中心里的旋转锁定），这里只留手动重报尺寸
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    actionRow(L.t("fit_now"), hint: L.t("fit_now_desc")) {
-                        session.fitViewport()
-                    }
                 }
             }
             if let e = session.encoder {
@@ -481,74 +475,98 @@ struct OrbToolbar: View {
         Divider().overlay(hairline).padding(.vertical, 3)
     }
 
-    /// 一行开关：左边标题 + ⓘ（说明入口），右边系统开关。标题区和开关都能点，语义一致
+    /// 一行开关：标题 + 紧跟标题的 ⓘ（说明入口），右边系统开关。标题区和开关都能点，语义一致。
+    /// ⓘ 不往右推：说明属于这一行标题，贴着标题才好找（右边留给开关）
     private func toggleRow(_ title: String, hint: String? = nil, on: Bool,
                            action: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                action()
-            } label: {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(on ? .isSelected : [])
-            if let hint { hintButton(hint) }
-            Toggle("", isOn: Binding(get: { on }, set: { _ in action() }))
-                .labelsHidden()
-                .controlSize(.mini)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    action()
+                } label: {
+                    Text(title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 .accessibilityLabel(title)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 38)
-    }
-
-    /// 一行动作：点一下就执行（适配当前画面这类），右侧 › 提示"点进去会有反应"，没有选中态
-    private func actionRow(_ title: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                action()
-            } label: {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                .accessibilityAddTraits(on ? .isSelected : [])
+                if let hint { hintButton(hint) }
+                Spacer(minLength: 6)
+                Toggle("", isOn: Binding(get: { on }, set: { _ in action() }))
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .accessibilityLabel(title)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            if let hint { hintButton(hint) }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(inkSub)
+            .frame(height: 38)
+            if let hint { hintText(hint) }
         }
         .padding(.horizontal, 8)
-        .frame(height: 36)
     }
 
-    /// 行内 ⓘ：说明不再平铺在面板里（占两三行、每档都要重复一遍），点一下弹提示，随时能查
-    private func hintButton(_ text: String) -> some View {
+    /// 一段动作做成一颗按钮：整行一颗胶囊，按一下就执行，没有选中态、也不带 ›（那不是第二层入口）
+    private func pillAction(_ title: String, action: @escaping () -> Void) -> some View {
         Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            app.show(text)
+            action()
         } label: {
-            Image(systemName: "info.circle")
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.white.opacity(0.16))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+    }
+
+    /// 行内 ⓘ：点一下就**在这一行下面**摊开说明（再点收起），不再走顶部提示条 ——
+    /// 提示条是另一层宿主，面板展开时压在面板底下，点了看不见
+    private func hintButton(_ text: String) -> some View {
+        let open = hintOpen == text
+        return Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.snappy(duration: 0.2, extraBounce: 0)) { hintOpen = open ? nil : text }
+        } label: {
+            Image(systemName: open ? "info.circle.fill" : "info.circle")
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(inkSub)
+                .foregroundStyle(open ? ink : inkSub)
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(text)
+    }
+
+    /// 展开中的说明：贴在那一行下面，字号跟摘要同一套，自动换行（说明都比较长）
+    @ViewBuilder
+    private func hintText(_ text: String) -> some View {
+        if hintOpen == text {
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(inkSub)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 3)
+                .transition(.opacity)
+        }
     }
 
     /// 标题 + 整行等宽分段（互斥项都走它）：标题一行小字，下面是胶囊，选中项下面可带一行摘要
@@ -573,9 +591,101 @@ struct OrbToolbar: View {
                     .minimumScaleFactor(0.75)
                     .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
             }
+            if let hint { hintText(hint) }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 2)
+    }
+
+    /// 画质那一行：五档预设 + 第 6 档「自定义」。点预设就换档；点「自定义」只摊开三项手动设置，
+    /// 不偷偷改当前值（当前值对不上任何预设时这一档本来就是选中态）
+    private func presetRow(selected presetIdx: Int) -> some View {
+        let names = Preset.allCases.map { L.t("preset_\($0.rawValue)") } + [L.t("quality_custom_short")]
+        let sel = presetIdx >= 0 ? presetIdx : Preset.allCases.count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(L.t("group_picture"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(ink)
+                    .shadow(color: .black.opacity(0.45), radius: 1, y: 0.5)
+                Spacer(minLength: 0)
+            }
+            segPills(names, selected: sel, columns: names.count) { k in
+                guard k < Preset.allCases.count else {
+                    // 第 6 档：自定义。只开合三项手动设置，画质等用户真改了才发
+                    withAnimation(.snappy(duration: 0.2, extraBounce: 0)) { customOpen.toggle() }
+                    return
+                }
+                let p = Preset.allCases[k]
+                // 换预设不动格式的选择方式：手动选的就还是手动选的
+                var q = p.quality(session.quality.codec)
+                q.manualCodec = session.quality.manualCodec
+                session.setQuality(q)
+                app.settings.preset = p.rawValue
+                if customOpen { withAnimation(.snappy(duration: 0.2, extraBounce: 0)) { customOpen = false } }
+            }
+            Text(qualityCaption(presetIdx))
+                .font(.caption2)
+                .foregroundStyle(inkFaint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .shadow(color: .black.opacity(0.34), radius: 1, y: 0.5)
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 2)
+    }
+
+    /// 「自定义」展开后的一行分段：标题 + 整行等宽胶囊，当前值不在选项里就不选中
+    private func segLine(_ title: String, labels: [String], values: [Int], current: Int,
+                         pick: @escaping (Int) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(inkSub)
+            segPills(labels, selected: values.firstIndex(of: current) ?? -1,
+                     columns: labels.count) { k in pick(values[k]) }
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 4)
+    }
+
+    /// 自定义的三项：分辨率上限 / 帧率 / 码率，改哪项发哪项（其余保持当前值）
+    private var customLines: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            segLine(L.t("quality_res"),
+                    labels: ["720p", "1080p", "1440p", L.t("quality_res_original")],
+                    values: [720, 1080, 1440, 0], current: session.quality.maxShort) { v in
+                applyCustom(maxShort: v)
+            }
+            segLine(L.t("quality_fps"), labels: ["24", "30", "60"],
+                    values: [24, 30, 60], current: session.quality.fps) { v in
+                applyCustom(fps: v)
+            }
+            segLine(L.t("quality_kbps"), labels: ["1.2", "4", "8", "16", "30"],
+                    values: [1200, 4000, 8000, 16000, 30000], current: session.quality.kbps) { v in
+                applyCustom(kbps: v)
+            }
+        }
+        .padding(.bottom, 2)
+    }
+
+    /// 手动改一项：其余值原样带着，编码格式的选择方式也不动
+    private func applyCustom(fps: Int? = nil, kbps: Int? = nil, maxShort: Int? = nil) {
+        let cur = session.quality
+        var q = Quality(fps: fps ?? cur.fps, kbps: kbps ?? cur.kbps,
+                        maxShort: maxShort ?? cur.maxShort, adaptive: cur.adaptive, codec: cur.codec)
+        q.manualCodec = cur.manualCodec
+        session.setQuality(q)
+    }
+
+    /// 选中档的摘要：对上预设就报预设档位，对不上就是把当前三项值列出来
+    private func qualityCaption(_ presetIdx: Int) -> String {
+        if presetIdx >= 0 { return L.t("preset_\(Preset.allCases[presetIdx].rawValue)_desc") }
+        let q = session.quality
+        let res = q.maxShort == 0 ? L.t("quality_res_original") : "\(q.maxShort)p"
+        let mbps = Double(q.kbps) / 1000
+        let rate = mbps >= 10 ? String(format: "%.0f Mbps", mbps) : String(format: "%.1f Mbps", mbps)
+        return "\(res) · \(q.fps) fps · \(rate)"
     }
 
     /// 等宽胶囊分段：选中只改底色，不出现打勾
@@ -652,6 +762,7 @@ struct OrbToolbar: View {
                      columns: AvBuffer.levelsMs.count) { k in
                 session.setAvBufferMs(AvBuffer.levelsMs[k])
             }
+            hintText(L.t("av_buffer_desc"))
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)

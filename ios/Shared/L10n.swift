@@ -78,6 +78,9 @@ enum L {
         "av_buffer_off": "关闭", "av_buffer_ms": "%d ms",
         // 声音与画质面板的三段标题与折叠入口（说明收进 ⓘ，面板里只留标题）
         "group_picture": "画质", "group_codec": "编码格式", "codec_desc": "自动按网络和对方能力选；手动选定的格式在噪声带宽下更吃细节，断流时也更难恢复", "more_advanced": "更多（高级）", "quality_custom": "自定义 · 分辨率与码率已手动指定",
+        // 画质第 6 档「自定义」与它展开后的三项手动设置
+        "quality_custom_short": "自定义", "quality_res": "分辨率上限", "quality_res_original": "原画",
+        "quality_fps": "帧率", "quality_kbps": "码率（Mbps）",
         "local_cursor": "拖动窗口时显示本地光标", "local_cursor_desc": "对方把光标画进画面里时照样画本机的光标，跟手不延迟",
         "settings_data": "数据", "clear_devices": "清除已保存的设备", "clear_devices_desc": "共 %d 台",
         "clear_devices_confirm": "“我的设备”里的所有设备都会被删除。",
@@ -296,6 +299,8 @@ enum L {
         "av_buffer": "Sync buffer", "av_buffer_desc": "Extra sound buffering to absorb network jitter; the picture waits the same amount, so sync is kept",
         "av_buffer_off": "Off", "av_buffer_ms": "%d ms",
         "group_picture": "Picture", "group_codec": "Codec", "codec_desc": "Automatic picks by network and host support; a manual codec keeps more detail on a noisy link but recovers harder when it breaks", "more_advanced": "More (advanced)", "quality_custom": "Custom · resolution and bitrate set by hand",
+        "quality_custom_short": "Custom", "quality_res": "Max resolution", "quality_res_original": "Native",
+        "quality_fps": "Frame rate", "quality_kbps": "Bitrate (Mbps)",
         "local_cursor": "Local cursor while dragging windows", "local_cursor_desc": "Keep drawing the local pointer when the remote draws its cursor into the picture",
         "settings_data": "Data", "clear_devices": "Clear saved devices", "clear_devices_desc": "%d devices",
         "clear_devices_confirm": "All devices in My devices will be removed.",

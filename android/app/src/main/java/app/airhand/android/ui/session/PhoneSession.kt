@@ -1417,7 +1417,10 @@ private fun Quality(session: RemoteSession) {
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
     val current = Preset.match(q)
-    // 预设：五档一行分段，和 iOS 的「声音与画质」面板、桌面端的画质面板同一形态。
+    // 第 6 档「自定义」是否摊开：点它只开合下面三项手动设置，不偷偷改当前值
+    // （当前值对不上任何预设时它本来就是选中态，这时默认摊开）
+    var customOpen by remember { mutableStateOf(false) }
+    // 预设：五档 + 第 6 档「自定义」一行分段，和 iOS 的「声音与画质」面板、桌面端的画质面板同一形态。
     // 原来每档各带一行说明（五档十行），面板矮，先看到的应该是按钮；说明只给选中的那一档留一行摘要
     FlowRow(
         Modifier.padding(horizontal = 18.dp),
@@ -1426,27 +1429,41 @@ private fun Quality(session: RemoteSession) {
         Preset.entries.forEach { p ->
             FilterChip(
                 selected = p == current,
-                onClick = { session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec)) },
+                onClick = {
+                    session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec))
+                    customOpen = false
+                },
                 label = { Text(presetName(p)) },
             )
         }
-        // 「自定义」不是第六档：手动改过码率或分辨率之后才对不上任何预设，这时才出现
-        if (current == null) {
-            FilterChip(
-                selected = true,
-                enabled = false,
-                onClick = {},
-                label = { Text(stringResource(R.string.preset_custom)) },
-            )
-        }
+        FilterChip(
+            selected = current == null,
+            onClick = { customOpen = !customOpen },
+            label = { Text(stringResource(R.string.preset_custom)) },
+        )
     }
     Text(
-        current?.let { presetDesc(it) } ?: stringResource(R.string.preset_custom_desc),
+        current?.let { presetDesc(it) } ?: customDesc(q.maxShort, q.fps, q.kbps),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 2.dp),
     )
+    if (customOpen || current == null) {
+        // 自定义的三项：改哪项发哪项，其余保持当前值（编码格式的选择方式也不动）
+        QualitySeg(
+            R.string.quality_res,
+            listOf("720p", "1080p", "1440p", stringResource(R.string.quality_res_original)),
+            listOf(720, 1080, 1440, 0), q.maxShort,
+        ) { session.setQuality(q.copy(maxShort = it)) }
+        QualitySeg(R.string.quality_fps, listOf("24", "30", "60"), listOf(24, 30, 60), q.fps) {
+            session.setQuality(q.copy(fps = it))
+        }
+        QualitySeg(
+            R.string.quality_kbps, listOf("1.2", "4", "8", "16", "30"),
+            listOf(1200, 4000, 8000, 16000, 30000), q.kbps,
+        ) { session.setQuality(q.copy(kbps = it)) }
+    }
     MenuDivider()
     Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp))
     val hostCodecs = hello?.codecs ?: listOf(Codec.H264)
@@ -1471,6 +1488,39 @@ private fun Quality(session: RemoteSession) {
     }
 }
 
+/** 「自定义」选中时的摘要：把当前三项值列出来（和 iOS、桌面端同一写法） */
+@Composable
+private fun customDesc(maxShort: Int, fps: Int, kbps: Int): String {
+    val res = if (maxShort == 0) stringResource(R.string.quality_res_original) else "${maxShort}p"
+    val mbps = kbps / 1000.0
+    val rate = if (mbps >= 10) "${(mbps + 0.5).toInt()} Mbps" else "%.1f Mbps".format(mbps)
+    return "$res · $fps fps · $rate"
+}
+
+/** 「自定义」展开后的一行：小标题 + 一排分段（当前值不在选项里就都不选中） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QualitySeg(title: Int, labels: List<String>, values: List<Int>, value: Int,
+                       onPick: (Int) -> Unit) {
+    val sel = values.indexOf(value)
+    Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp)) {
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            labels.forEachIndexed { k, label ->
+                FilterChip(
+                    selected = k == sel,
+                    onClick = { onPick(values[k]) },
+                    label = { Text(label) },
+                )
+            }
+        }
+    }
+}
+
 /** 分类 1：视频与画面（状态浮窗、适应当前画面、画质/编码、多屏切换、防窥模式） */
 @Composable
 private fun VideoCategoryPage(
@@ -1490,11 +1540,21 @@ private fun VideoCategoryPage(
         checked = settings.showStats,
     ) { v -> onUpdate { it.copy(showStats = v) } }
     // 横竖屏跟着系统那把锁（系统的自动旋转 / 旋转锁定）走，App 不再自己判断，所以这里没有「自动旋转」开关。
-    // 自适应分辨率开着时，手动转完屏（或者觉得画面尺寸不对）用它按当前方向重报一次尺寸
+    // 自适应分辨率开着时，手动转完屏（或者觉得画面尺寸不对）用它按当前方向重报一次尺寸。
+    // 这是一段动作、不是一项状态，所以做成一颗整行按钮（原来那行标题 + 说明看着像设置项）
     if (settings.adaptiveRes) {
-        MenuRow(stringResource(R.string.fit_now), stringResource(R.string.fit_now_desc)) {
-            session.fitViewport()
-            onClose()
+        Button(
+            onClick = {
+                session.fitViewport()
+                onClose()
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 6.dp),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            Text(stringResource(R.string.fit_now), style = MaterialTheme.typography.bodyMedium)
         }
     }
     if (view.zoomed) {
