@@ -10,7 +10,7 @@ import { useT } from "../../lib/i18n";
 import { forgetDevice } from "../../lib/actions";
 import { store, useStore } from "../../lib/store";
 import { closeDismiss } from "../../lib/dismiss";
-import { forgetPassword, loadPassword, savePassword } from "../../lib/unlock";
+import { forgetPassword, passwordStored, savePassword } from "../../lib/unlock";
 import { IconPencil, OsIcon } from "../Icons";
 import { ServerForm } from "../ServerPanel";
 import { Group, GroupHint, Row } from "./Section";
@@ -99,7 +99,7 @@ export function DevicesGroup() {
   useEffect(() => {
     let alive = true;
     const known = shown.filter((d) => d.hostKey);
-    void Promise.all(known.map(async (d) => [d.code, (await loadPassword(d.hostKey)) !== null] as const)).then((rows) => {
+    void Promise.all(known.map(async (d) => [d.code, await passwordStored(d.hostKey)] as const)).then((rows) => {
       if (alive) setStored(Object.fromEntries(rows));
     });
     return () => {

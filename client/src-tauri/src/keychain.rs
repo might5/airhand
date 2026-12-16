@@ -60,6 +60,52 @@ pub async fn unlock_forget(host_key: String) -> Result<(), Problem> {
         .map_err(Problem::failed)?
 }
 
+/// 这台设备存过密码没有。**不问钥匙串要明文**——界面只是想显示"已保存"
+#[tauri::command]
+pub async fn unlock_has(host_key: String) -> Result<bool, Problem> {
+    tauri::async_runtime::spawn_blocking(move || has(&host_key))
+        .await
+        .map_err(Problem::failed)?
+}
+
+/// "这一条在不在"。macOS 上走 `SecItemCopyMatching` 只取属性、不取加密的密码本体：
+/// 钥匙串只在**取明文**时按 ACL 问"要不要允许访问"，所以这个查询不会弹授权框
+///（设置面板一打开就会把每台设备问一遍，用 `load()` 会每次都弹）。
+#[cfg(target_os = "macos")]
+fn has(host_key: &str) -> Result<bool, Problem> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+
+    let Some(account) = account(host_key) else {
+        return Ok(false);
+    };
+    let mut options = ItemSearchOptions::new();
+    options
+        .class(ItemClass::generic_password())
+        .service(SERVICE)
+        .account(&account)
+        // 只要属性：load_data 打开就会去解密码，等于把明文取出来，授权框跟着来
+        .load_attributes(true)
+        .load_data(false)
+        .load_refs(false)
+        .limit(1);
+    match options.search() {
+        Ok(items) => Ok(items.iter().any(|it| matches!(it, SearchResult::Dict(_)))),
+        // 没有这一项是正常情况（这台设备还没记住过密码）
+        Err(e) if e.code() == -25300 => Ok(false),
+        Err(e) => {
+            warn!("could not look up the saved unlock password: {e}");
+            Err(Problem::failed(format!("{e}")))
+        }
+    }
+}
+
+/// Windows / Linux：凭据库里读一条不弹授权框（凭据管理器与 Secret Service 都不按签名问），
+/// 所以存在性判断直接读一遍，取到就是有
+#[cfg(not(target_os = "macos"))]
+fn has(host_key: &str) -> Result<bool, Problem> {
+    Ok(load(host_key)?.is_some())
+}
+
 fn store(host_key: &str, password: &str) -> Result<(), Problem> {
     if password.is_empty() {
         return forget(host_key);

@@ -716,6 +716,11 @@ export interface Backend {
   unlockStore(hostKey: string, password: string): Promise<void>;
   /** 这台设备记住的解锁密码；没记住是 null */
   unlockLoad(hostKey: string): Promise<string | null>;
+  /**
+   * 这台设备存过密码没有。界面只想显示"已保存/未保存"时用这个：
+   * 它不取明文，桌面版的钥匙串也就不会因为打开设置面板而弹授权框
+   */
+  unlockHas(hostKey: string): Promise<boolean>;
   /** 忘掉这台设备的解锁密码 */
   unlockForget(hostKey: string): Promise<void>;
   /**

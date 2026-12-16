@@ -1654,6 +1654,7 @@ pub fn run() {
             unlock,
             keychain::unlock_store,
             keychain::unlock_load,
+            keychain::unlock_has,
             keychain::unlock_forget,
             server_config,
             set_server_config,

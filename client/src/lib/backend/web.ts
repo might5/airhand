@@ -393,6 +393,13 @@ class WebConsole extends ConsoleLink implements Backend {
     return unseal(key, iv, ciphertext, hostKey);
   }
 
+  /** 这台设备存过没有：只看库里的记录在不在，不需要先解库 */
+  async unlockHas(hostKey: string): Promise<boolean> {
+    if (!vaultAvailable()) return false;
+    const record = await readRecord<UnlockRecord>(UNLOCK_KEYS, hostKey);
+    return !!record && record.fingerprint === hostKey;
+  }
+
   async unlockForget(hostKey: string): Promise<void> {
     if (!vaultAvailable()) return;
     await deleteRecord(UNLOCK_KEYS, hostKey);

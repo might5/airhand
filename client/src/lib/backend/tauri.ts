@@ -148,6 +148,11 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<string | null>("unlock_load", { hostKey });
   }
 
+  /** 存过没有：只查属性、不取明文，所以不会让钥匙串弹授权框 */
+  unlockHas(hostKey: string) {
+    return invoke<boolean>("unlock_has", { hostKey });
+  }
+
   unlockForget(hostKey: string) {
     return invoke<void>("unlock_forget", { hostKey });
   }

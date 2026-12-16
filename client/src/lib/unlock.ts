@@ -124,6 +124,21 @@ export async function disableVault(): Promise<void> {
 // ─────────────────────────── 存着的密码 ───────────────────────────
 
 /**
+ * 这台设备存过密码没有。**不取明文**：桌面版只查钥匙串里的那一条在不在（macOS 走属性查询，
+ * 不会弹"想要访问你的钥匙串"），网页版只看本地库里有没有记录（不用先解库）。
+ * 设置面板一打开就要显示"已保存/未保存"，必须用这个，别用 [`loadPassword`]
+ */
+export async function passwordStored(hostKey: string | null): Promise<boolean> {
+  if (!hostKey) return false;
+  try {
+    return await api.unlockHas(hostKey);
+  } catch {
+    // 查不到（凭据库被拒、权限不足）：按没存过处理
+    return false;
+  }
+}
+
+/**
  * 存着的密码，没有时返回 null。桌面版取系统凭据库；网页版要用户开过「自动解锁（本浏览器）」、且本页已经解出
  * 主密码才解得开（还没解库时返回 null，界面会把解锁弹窗换成「先解库」，见 components/UnlockDialog.tsx）
  */
