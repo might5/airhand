@@ -4956,7 +4956,13 @@ html.os-linux .win-btn {
 .route-button.direct { color: var(--good); }
 .route-button:hover,
 .route-button[aria-expanded="true"] { background: var(--hover-2); }
-.route-button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+/* 箭头指的就是展开方向：收着时朝右（图标本身朝右），弹层向下铺开时朝下。
+   原来展开时转 180° 变成朝左，和向下弹出的面板方向相反 */
+.route-button svg:last-child {
+  transform-origin: center;
+  transition: transform 0.15s;
+}
+.route-button[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
 @container (max-width: 330px) {
   .route-button > svg { display: none; }
   .route-button { padding-inline: 3px; }
