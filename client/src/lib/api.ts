@@ -329,9 +329,12 @@ export interface Settings {
  * 所以都由 Rust 那边给出，界面只管显示
  */
 export interface HostCodes {
-  /** 控制码（已经是分组的写法，和托盘菜单里显示的一样）；null 表示还没连上中转服务器 */
+  /** 控制码（已经是分组好的写法 `123 456`，和托盘菜单里显示的一样）；null 表示还没连上中转服务器 */
   code: string | null;
-  /** 配对码（第一次连接本机时要输入的 6 位数字）；null 表示还不知道（被控端还没启动） */
+  /**
+   * 配对码（第一次连接本机时要输入的 6 位数字）。也已经是分组好的写法 `123 456`；
+   * null 表示还不知道（被控端还没启动）。要复制、要交给对方的是纯数字，见 `digitsOf`
+   */
   pairing: string | null;
   /** 有人多次输错配对码，配对暂停了 */
   pairingLocked: boolean;
@@ -341,8 +344,19 @@ export interface HostCodes {
 export interface HostCodesSource {
   /** 现在的码。每次调用都重新读运行状态：别的窗口、托盘菜单里改过的也能看到 */
   get(): Promise<HostCodes>;
-  /** 码变了（连上中转服务器、配对码变了）。返回取消订阅的函数 */
+  /** 码变了（连上中转服务器、换了码、配对码变了）。返回取消订阅的函数 */
   onChanged(cb: (c: HostCodes) => void): () => void;
+  /**
+   * 换一个控制码（配对码也换一个，配对过的控制端全部忘掉，正连着的会被断开）。
+   * 新码由中转服务器分配，拿到之后写进 config.toml，再经 onChanged 回到界面。
+   * 没连上中转服务器、被控端没在跑时 reject
+   */
+  newCode(): Promise<void>;
+  /**
+   * 换一个配对码：暂停了的配对随之恢复，配对过的控制端不受影响。
+   * 写进 config.toml 的 `pairing`，再经 onChanged 回到界面。被控端没在跑时 reject
+   */
+  newPairing(): Promise<void>;
 }
 
 /**

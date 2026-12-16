@@ -5,8 +5,15 @@ import type { MouseMode, QualitySettings, ResumeToken, SavedDevice } from "./api
 /** 最多保存多少台（与 Rust 端 devices::MAX 相同） */
 export const MAX_DEVICES = 50;
 
-/** 控制码显示成 "123 456" */
+/** 控制码显示成 "123 456"（配对码也一样：看着方便，见下面的 digitsOf） */
 export const fmtCode = (code: string) => (code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code);
+
+/**
+ * `fmtCode` 的反面：`123 456` → `123456`。
+ *
+ * 只有**显示**的时候才断开，粘贴出去、发给别人、交给后端的都是纯数字，带个空格只是添乱
+ */
+export const digitsOf = (code: string) => code.replace(/\s+/g, "");
 
 /** 显示的名字：自己起的名字 > 对方的设备名 > 控制码 */
 export const deviceTitle = (d: SavedDevice) => d.alias?.trim() || d.name.trim() || fmtCode(d.code);

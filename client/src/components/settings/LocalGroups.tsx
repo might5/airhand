@@ -8,8 +8,9 @@
 // 托盘菜单里也能改同一份设置，改完两边同步。
 import { useEffect, useId, useState } from "react";
 import { api, type UpdateChannel, type UpdateStatus } from "../../lib/api";
+import { digitsOf } from "../../lib/devices";
 import { kickController, useHostControllers } from "../../lib/host-controllers";
-import { useHostCodes } from "../../lib/host-codes";
+import { newCode, newPairing, useHostCodes } from "../../lib/host-codes";
 import { t, useT } from "../../lib/i18n";
 import { updateProblemText } from "../../lib/messages";
 import { keys } from "../../lib/keys";
@@ -79,6 +80,8 @@ function HostCodeRows() {
         pending={t("settings.controlCodePending")}
         hint={t("settings.controlCodeHint")}
         pendingHint={t("settings.controlCodeOfflineHint")}
+        // 还没有码时不给「更换」：控制码由中转服务器分配，没连上就没有可换的
+        onChange={codes.code ? newCode : undefined}
       />
       <CodeRow
         label={t("settings.pair.title")}
@@ -86,22 +89,62 @@ function HostCodeRows() {
         pending={t("settings.pair.codePending")}
         hint={codes.pairingLocked ? t("settings.pair.codeLocked") : t("settings.pair.codeHint")}
         pendingHint={t("settings.pair.codeOfflineHint")}
+        // 配对暂停（有人多次输错）时正是靠换一个码恢复，所以这时也要能换
+        onChange={newPairing}
       />
     </>
   );
 }
 
-/** 一个 6 位码：有值时放大显示、可复制；没有时说清楚为什么没有（pending），别留空 */
-function CodeRow(props: { label: string; code: string | null; pending: string; hint: string; pendingHint: string }) {
-  const { label, code, pending, hint, pendingHint } = props;
+/**
+ * 一个 6 位码：有值时放大显示、可复制、可更换；没有时说清楚为什么没有（pending），别留空。
+ *
+ * 显示的是 Rust 分好组的写法（`123 456`，见 airhand_proto::format_code / format_pairing），
+ * 复制出去的是纯数字（`digitsOf`）：对方要输入的、后端认的都是纯数字。
+ * `onChange` 不传就是不提供「更换」（控制码还不知道是几时）。换码失败时只在下面那行说一句，
+ * 不弹窗——失败基本只有一个原因（被控端没在跑），说清楚比弹个框省事
+ */
+function CodeRow(props: {
+  label: string;
+  code: string | null;
+  pending: string;
+  hint: string;
+  pendingHint: string;
+  onChange?: () => Promise<void>;
+}) {
+  const t = useT();
+  const { label, code, pending, hint, pendingHint, onChange } = props;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const change = () => {
+    if (!onChange || busy) return;
+    setBusy(true);
+    setFailed(false);
+    void onChange()
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
   return (
     <div className="am-row am-stack">
       <div className="am-row-line">
         <span className="am-label">{label}</span>
-        {code && <CopyButton text={code} />}
+        {code && (
+          <span className="am-code-actions">
+            <CopyButton text={digitsOf(code)} />
+            {onChange && (
+              // 和左边的复制按钮同一档（chip-btn、同样带图标）：两件事挨着做，样式上不该分主次
+              <button type="button" className="chip-btn" disabled={busy} onClick={change}>
+                <IconRefresh size={13} />
+                <span>{t(busy ? "settings.codeChanging" : "settings.codeChange")}</span>
+              </button>
+            )}
+          </span>
+        )}
       </div>
       <div className={code ? "am-code" : "am-code muted"}>{code ?? pending}</div>
-      <div className="am-hint">{code ? hint : pendingHint}</div>
+      <div className={failed ? "am-hint warn" : "am-hint"}>
+        {!code ? pendingHint : failed ? t("settings.codeChangeFailed") : hint}
+      </div>
     </div>
   );
 }

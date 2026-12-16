@@ -77,8 +77,26 @@ open_enum! {
 
 /// 把控制码格式化为 `123 456` 形式，便于阅读。
 pub fn format_code(code: u32) -> String {
-    let s = format!("{code:06}");
-    format!("{} {}", &s[..3], &s[3..])
+    group(&format!("{code:06}"))
+}
+
+/// 把配对码格式化为 `123 456` 形式（和控制码一样便于阅读）。
+///
+/// 配对码在配置文件和握手消息里都是纯数字（见 [`parse_pairing`]）：只有显示的时候才按 3+3 断开，
+/// 复制出去、交给对方的始终是不带空格的 [`PAIRING_DIGITS`] 个数字。
+///
+/// 不是 6 位数字就原样返回（不该发生，但显示坏掉的码比显示空的更糟）
+pub fn format_pairing(code: &str) -> String {
+    group(code)
+}
+
+/// 6 位数字按 3+3 断开成 `123 456`。位数不对、含非数字就原样返回
+fn group(digits: &str) -> String {
+    if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
+        format!("{} {}", &digits[..3], &digits[3..])
+    } else {
+        digits.to_string()
+    }
 }
 
 /// 解析用户输入的控制码（允许空格/短横线分隔）。
@@ -117,6 +135,12 @@ mod tests {
         assert_eq!(parse_code("12345"), None);
         assert_eq!(parse_code("12345a"), None);
         assert_eq!(format_code(123456), "123 456");
+        assert_eq!(format_pairing("012345"), "012 345");
+        // 只有显示才断开：断开的写法再解析回来还是那 6 个数字
+        assert_eq!(parse_pairing(&format_pairing("985004")).as_deref(), Some("985004"));
+        // 位数不对、含非数字：原样返回，别显示成半个码
+        assert_eq!(format_pairing("12345"), "12345");
+        assert_eq!(format_pairing("12345a"), "12345a");
         assert_eq!(parse_pairing("012 345").as_deref(), Some("012345"));
         assert_eq!(parse_pairing("01234"), None);
         assert_eq!(parse_pairing("01234x"), None);

@@ -32,3 +32,18 @@ export function useHostCodes(): HostCodes | null {
   }, []);
   return codes;
 }
+
+/** 换一个控制码（配对码也换一个，配对过的控制端全部忘掉）。被控端没在跑时 reject，界面据此提示 */
+export function newCode(): Promise<void> {
+  const h = api.hostCodes;
+  // 网页版没有本机被控端：这两个码压根不显示，按一下也不该发生
+  if (!h) return Promise.resolve();
+  return h.newCode();
+}
+
+/** 换一个配对码（暂停了的配对随之恢复，配对过的控制端不受影响）。被控端没在跑时 reject */
+export function newPairing(): Promise<void> {
+  const h = api.hostCodes;
+  if (!h) return Promise.resolve();
+  return h.newPairing();
+}

@@ -737,6 +737,19 @@ html.os-web .title-actions {
   color: var(--text-3);
 }
 
+/* 码右边那两个按钮（复制 / 更换）：挨着排，别让 .am-row-line 的 space-between 把它们拉开 */
+.am-code-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* 换码没成功（被控端没在跑）时那一行提示：换成警示色，比灰字显眼但不用弹窗 */
+.am-hint.warn {
+  color: var(--danger);
+}
+
 /* 设置面板「被控行为」第一排：谁在控制本机。
    有人控制时整行换成警示底色（沿用离线胶囊那套颜色，浅色深色都压得住），左边一道竖杠，
    一眼能看出这台电脑正在被别人用；没人控制时退回普通行，只留一句灰字 */

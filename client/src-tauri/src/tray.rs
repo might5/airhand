@@ -217,8 +217,10 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             ),
         )?)?,
     }
-    // 配对码：点一下也复制（被控端还没启动、算不出码时只说一句）
-    match &st.host.pairing {
+    // 配对码：点一下也复制（被控端还没启动、算不出码时只说一句）。和控制码一样按 3+3 断开；
+    // 复制出去的是纯数字（`copy_pairing` 那边直接发运行状态里的那份）
+    let pairing = st.host.pairing.as_deref().map(airhand_proto::format_pairing);
+    match &pairing {
         Some(pairing) => menu.append(&item(
             app,
             "copy_pairing",

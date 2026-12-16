@@ -90,11 +90,16 @@ const settings: Settings = {
 
 /**
  * 「控制与配对」里的那两个码（见 src-tauri/src/lib.rs 的 host_codes）：控制码连上中转服务器才有、
- * 配对码要等被控端启动，都在 Rust 的运行状态里，变了由 Rust 发 host-codes-changed
+ * 配对码要等被控端启动，都在 Rust 的运行状态里，变了由 Rust 发 host-codes-changed。
+ *
+ * 换码也走这边（host_new_code / host_new_pairing）：新码由中转服务器分配、写进 config.toml，
+ * 回来还是经 host-codes-changed 到界面上，这里不用自己改值
  */
 const hostCodes: HostCodesSource = {
   get: () => invoke<HostCodes>("host_codes"),
   onChanged: (cb) => unlistenLater(listen<HostCodes>("host-codes-changed", (e) => cb(e.payload))),
+  newCode: () => invoke<void>("host_new_code"),
+  newPairing: () => invoke<void>("host_new_pairing"),
 };
 
 /**

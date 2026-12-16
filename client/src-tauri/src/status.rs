@@ -144,8 +144,9 @@ pub struct Controller {
 /// 控制台的设置面板「控制与配对」要显示的那几个码：控制码、配对码。
 ///
 /// 只挑面板用得上的几项，不把整个 [`HostStatus`] 发过去（服务器连接、权限开关这些面板不管，
-/// 发过去只会让面板跟着无关的变化重画）。控制码在这里就已经是分好组的写法
-/// （`airhand_proto::format_code`），和托盘菜单里显示的一样，界面不用自己会格式化
+/// 发过去只会让面板跟着无关的变化重画）。两个码在这里就已经是分好组的写法
+/// （`airhand_proto::format_code` / `format_pairing`，都是 3+3），和托盘菜单里显示的一样，
+/// 界面不用自己会格式化，也不用担心两边断得不一样。要复制出去的是纯数字，由界面自己去掉空格
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostCodes {
@@ -162,7 +163,7 @@ impl HostCodes {
     pub fn of(host: &HostStatus) -> Self {
         Self {
             code: host.code.map(airhand_proto::format_code),
-            pairing: host.pairing.clone(),
+            pairing: host.pairing.as_deref().map(airhand_proto::format_pairing),
             pairing_locked: host.pairing_locked,
         }
     }

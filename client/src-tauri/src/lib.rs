@@ -1592,6 +1592,43 @@ fn host_kick(app: AppHandle, session_id: Option<u64>) {
     }
 }
 
+/// 面板里点「更换」：换一个控制码再换一个配对码（配对过的控制端全部忘掉，见
+/// `host::gate` 的换码那一段）。
+///
+/// 和托盘菜单里那项走同一条路（[`HostCmd::NewCode`]）：新码由中转服务器分配，拿到之后写进
+/// config.toml 的 `code`，再经 [`HOST_CODES_CHANGED`] 回到面板上。所以没连上中转服务器时
+/// 换不了码——按钮那边也是没码时按不动
+#[tauri::command]
+fn host_new_code(app: AppHandle) -> Result<(), Problem> {
+    let state = app.state::<AppState>();
+    let services = state.services.lock().unwrap();
+    // 被控端没在跑（控制端模式、控制台窗口打开着）时没人会去拿新码
+    match &services.host {
+        Some(h) => {
+            h.send(HostCmd::NewCode);
+            Ok(())
+        }
+        None => Err(Problem::failed("the host isn't running")),
+    }
+}
+
+/// 面板里点「更换」：换一个配对码（暂停了的配对随之恢复，见 [`PairingCmd::NewCode`]）。
+///
+/// 配对过的控制端不受影响（那是 [`PairingCmd::Forget`]）：新码写进 config.toml 的 `pairing`，
+/// 再经 [`HOST_CODES_CHANGED`] 回到面板上
+#[tauri::command]
+fn host_new_pairing(app: AppHandle) -> Result<(), Problem> {
+    let state = app.state::<AppState>();
+    let services = state.services.lock().unwrap();
+    match &services.host {
+        Some(h) => {
+            h.pairing(PairingCmd::NewCode);
+            Ok(())
+        }
+        None => Err(Problem::failed("the host isn't running")),
+    }
+}
+
 /// 面板里改了之后让它马上生效：和托盘菜单里点一下走同一套（写文件、改运行中的状态都在里边，
 /// 见 [`Hosting::set_lock_on_end`] 这些）。
 ///
@@ -1836,6 +1873,8 @@ pub fn run() {
             host_codes,
             host_controls,
             host_kick,
+            host_new_code,
+            host_new_pairing,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
