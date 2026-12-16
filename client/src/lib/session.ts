@@ -30,6 +30,7 @@ import {
   type Problem,
   type QualitySettings,
   type ResumeToken,
+  type RouteStats,
   type SavedDevice,
   type SessionEvent,
   type MicState,
@@ -81,6 +82,8 @@ export interface Stats {
   decodeMs: number;
   /** 画面是从直连来的（不经过服务器） */
   direct: boolean;
+  /** 选路诊断：为什么走这条路（旧版被控端没有） */
+  route?: RouteStats;
 }
 
 export interface EncoderState {
@@ -404,6 +407,8 @@ export class RemoteSession {
   private resizeLocalTimer: number | undefined;
   /** 窗口还在变时暂存这次上报（见 `scheduleViewport`）：窗口停下来才真的发出去 */
   private viewportSettleTimer: number | undefined;
+  /** 「自适应分辨率」开关还没说出去（要等首报的尺寸发了之后再说，见 `scheduleViewport`） */
+  private adaptiveAfterViewport = false;
   /** 暂存那一报要不要挂过场（见 `scheduleViewport` / `flushViewport`） */
   private pendingViewportHint = true;
   /** 首次连接的过场不能一直盖着：对方迟迟不出画面时到点放出来（见 start） */
@@ -622,6 +627,7 @@ export class RemoteSession {
           hostKey: this.hostKey,
           pairing: this.pairing,
           settings: sent,
+          route: loadConnDefaults().route,
           audio,
           view,
           privacy: this.privacyWanted,
@@ -667,8 +673,9 @@ export class RemoteSession {
     // 「自适应分辨率」开着的状态也必须说一次：被控端只认开了它的那个控制端报的尺寸（见 `pushAdaptive`），
     // 没收到就一直按默认的 1080p 建屏。以前只在 `pushSettings` 里跟着画质一起发，首次连接画质没变、
     // 那里不会跑，于是第一次连上总要「切手动再切回自动」（`applyAdaptiveMode` 会重发）才按窗口对齐。
-    // 顺序照 `pushSettings`：尺寸先到（对方先记下）、开关后到（这时它按记下的尺寸建，不用等稳定那 800ms）
-    this.pushAdaptive();
+    // 顺序照 `pushSettings`：尺寸先到（对方先记下）、开关后到（这时它按记下的尺寸建，不用等稳定那 800ms）。
+    // 所以不能当场发——首报的尺寸还要等一帧级的安静期（见 `scheduleViewport`），当场发就成开关先到了
+    this.adaptiveAfterViewport = true;
     // 兜底：对方一直不出画面（显示器离线、编码器起不来）时别把过场永远盖在画面区域上，
     // 到点放出来，空画面自己会说"没有画面"（见 turning）
     clearTimeout(this.firstFrameTimer);
@@ -881,6 +888,7 @@ export class RemoteSession {
           height: ev.height,
           decodeMs: this.decodeMs,
           direct: ev.direct,
+          route: ev.route,
         };
         this.syncStats = this.videoSync;
         break;
@@ -1835,7 +1843,9 @@ export class RemoteSession {
     // 上报后被控端据此把短边上限压到 1066，画面被缩成 1894x1066 且发虚不满屏。
     const w = host.offsetWidth;
     const h = host.offsetHeight;
-    if (w <= 0 || h <= 0) return null;
+    // 还没上页面、量不到时 offsetWidth 是 undefined / NaN：按"量不到"处理，
+    // 交给 `measureWindow` 兜底（`w <= 0` 判断会把 NaN 漏过去，报出去的尺寸就成了 NaN）
+    if (!(w > 0) || !(h > 0)) return null;
     const dpr = devicePixelRatio || 1;
     // 协议里是 u16
     return {
@@ -1935,11 +1945,17 @@ export class RemoteSession {
     if (this.sid === null) return;
     const send = (manualOk: boolean) => {
       this.viewportSettleTimer = undefined;
+      // 「自适应分辨率」开关搭在首报后面：尺寸先到、开关后到（见 start 里那一段的说明）
+      const adaptive = this.adaptiveAfterViewport;
       // 不带 `force`：这里是布局自己在动（工具栏落位、状态条出现、重建画面后回弹），
       // 尺寸没真的变就不该发。带 `force` 的话，"画面区域跟着自己上次上报回弹 20×12"这种零头
       // 每次都被当成新尺寸报出去，被控端跟着重建，画面又开始回弹——就是分辨率来回跳的那个环
       // （见 [VIEWPORT_HYSTERESIS]）。明确动作（手点适配、重建画面）自己会带 `once` / `force`。
       this.pushViewport(false, hint, false, manualOk);
+      if (adaptive) {
+        this.adaptiveAfterViewport = false;
+        this.pushAdaptive();
+      }
     };
     clearTimeout(this.viewportSettleTimer);
     if (!this.sentViewport) {
@@ -2046,8 +2062,11 @@ export class RemoteSession {
     // 连上之后的补报都要如此），**不放行**"把测量零头当成新尺寸"——那正是分辨率在窗口尺寸与
     // 画面尺寸之间来回跳的来源（见 [VIEWPORT_HYSTERESIS] 与 `viewportMoved`）。
     // 缩放比例变了（窗口拖到另一块屏、HiDPI 开关）一律要报：被控端按它挑 1 倍还是 HiDPI。
+    // 尺寸一点没变才由 `force` 放行（手点「适配当前窗口」、重建画面、连上之后的补报）；测量零头
+    // （hysteresis 之内的几个像素）照样挡掉——那正是分辨率在窗口尺寸与画面尺寸之间来回跳的来源
     const moved = this.viewportMoved(last, size);
-    if (!moved && !force) return;
+    const same = last != null && last.w === size.w && last.h === size.h && last.scale === size.scale;
+    if (!moved && !(force && same)) return;
     this.sentViewport = size;
     this.deferredViewport = null;
     // `once`：手点「适配当前窗口」那一下。自适应关着时被控端也按这一报重建，之后窗口怎么变都不跟

@@ -70,6 +70,8 @@ open_enum! {
     pub enum Role {
         Host = 0 => "host",
         Controller = 1 => "controller",
+        /// 从另一地址族查询本机映射。只完成 Hello，不注册、不参与会话。
+        Observe = 2 => "observe",
     }
 }
 

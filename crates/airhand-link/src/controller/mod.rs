@@ -78,7 +78,7 @@ use crate::tasks::OwnedTask;
 use crate::wire::{read_msg, write_msg};
 use airhand_proto::files::FileMsg;
 use airhand_proto::framing;
-use airhand_proto::handshake::SEAL_OVERHEAD;
+use airhand_proto::handshake::{RoutePolicy, SEAL_OVERHEAD};
 use airhand_proto::media;
 use airhand_proto::session::{
     ControllerMsg, InputEvent, MAX_CLIPBOARD_TEXT, QualitySettings, StreamView, UnlockSecret,
@@ -325,6 +325,9 @@ type Pending = Arc<Mutex<HashMap<u32, oneshot::Sender<Result<SessionGrant, Probl
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectOptions {
+    /// 本次连接的选路偏好。控制端和被控端都在收集候选之前检查仅中转。
+    #[serde(default)]
+    pub route: RoutePolicy,
     /// 重连凭证：之前连上这个控制码时得到的（[`SessionInfo::resume`]），第一次连接时为 `None`
     #[serde(default)]
     pub resume: Option<ResumeToken>,
@@ -353,6 +356,8 @@ struct Live {
     conn: Connection,
     /// 连服务器的 endpoint：直连也从它发起（同一个 socket，见 [`crate::direct`]）
     endpoint: Endpoint,
+    /// 从这个 socket 发打洞包（和连中转、直连共用一个）
+    punch: direct::Punch,
     /// 被控端的通道、数据报按会话交给会话
     router: Arc<Router>,
     tx: mpsc::Sender<ClientMsg>,
@@ -555,8 +560,12 @@ impl ControllerService {
         // 直连：等被控端发来候选地址
         let (offers_tx, offers) = mpsc::channel(4);
         let answer = tx.clone();
+        let policy = opts.route;
+        let diagnostics = direct::controller::Diagnostics::new(policy);
         let direct = direct::controller::run(direct::controller::Session {
+            diagnostics: diagnostics.clone(),
             endpoint: live.endpoint.clone(),
+            punch: live.punch.clone(),
             session_id: grant.session_id,
             observed: grant.observed,
             paths: link.paths.clone(),
@@ -588,6 +597,7 @@ impl ControllerService {
             feedback: feedback.clone(),
             paths: link.paths,
             direct: session::Direct {
+                diagnostics,
                 offers: offers_tx,
                 task: Box::pin(direct),
             },
@@ -944,6 +954,7 @@ async fn connect_once(inner: &Arc<Inner>, report: &Report) -> Result<()> {
     *inner.live.lock().unwrap() = Some(Live {
         conn: sig.conn.clone(),
         endpoint: sig.endpoint.clone(),
+        punch: sig.punch.clone(),
         router,
         tx,
         pending: pending.clone(),

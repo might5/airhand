@@ -44,7 +44,9 @@ const LIMITS: [Limit; 2] = [
 /// 控制通道上只留最新值的槽位（写任务按这个先后发）
 const DISPLAYS: usize = 0;
 const CURSOR: usize = 1;
-const SLOTS: usize = 2;
+const MEDIA_PATH: usize = 2;
+const PATH_REPORT: usize = 3;
+const SLOTS: usize = 4;
 
 /// 一条消息在队列里怎么放
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +66,9 @@ impl Place {
         };
         let queued = |before| Place::Queued { lane, before };
         match msg {
+            HostMsg::MediaPath { .. } => Place::Latest(MEDIA_PATH),
             HostMsg::Displays { .. } => Place::Latest(DISPLAYS),
+            HostMsg::PathReport(_) => Place::Latest(PATH_REPORT),
             HostMsg::Hello(_) => queued(Some(DISPLAYS)),
             HostMsg::Cursor { .. } => Place::Latest(CURSOR),
             HostMsg::Notice(_)

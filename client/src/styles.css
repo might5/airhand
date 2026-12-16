@@ -4808,3 +4808,141 @@ html.os-linux .win-btn {
     animation: none;
   }
 }
+
+/* ───────────────────── 选路：连接偏好 / 连接诊断（见 components/Route.tsx） ───────────────────── */
+
+.route-options {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 4px 0 0;
+  min-inline-size: 0;
+  border: 0;
+  gap: 2px;
+}
+.route-options legend {
+  padding: 12px 0 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+.route-option {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding: 9px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.route-option:hover { background: var(--hover); }
+.route-option:has(:checked) { background: var(--surface-3); }
+.route-option .am-label { display: block; font-weight: 550; }
+.route-option .am-hint { display: block; margin-top: 2px; }
+.route-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.route-mark {
+  flex: none;
+  margin-block-start: 2px;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+}
+.route-option input:checked + .route-mark { border: 5px solid var(--accent); }
+.route-option input:focus-visible + .route-mark,
+.route-button:focus-visible,
+.route-settings:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .route-option input:checked + .route-mark { border-color: Highlight; }
+}
+
+/* 状态条上的那颗按钮：直连时用「好」的颜色，中转时和别的状态文字一样暗 */
+.route-anchor { flex: none; }
+.route-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 7px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 550;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.route-button.direct { color: var(--good); }
+.route-button:hover,
+.route-button[aria-expanded="true"] { background: var(--hover-2); }
+.route-button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+@container (max-width: 330px) {
+  .route-button > svg { display: none; }
+  .route-button { padding-inline: 3px; }
+}
+.popout-bar .route-button svg { display: none; }
+
+/* 诊断弹层 */
+.route-pop {
+  width: 322px;
+  padding: 15px 16px 16px;
+  text-align: start;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+  line-height: 1.5;
+  user-select: text;
+}
+.route-pop .pop-title { margin: 0; }
+.route-head,
+.route-info > div,
+.route-times dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.route-head > span,
+.route-info dt,
+.route-times dt,
+.route-pop .route-note {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.route-pop p { margin: 10px 0 0; }
+.route-pop dl { margin: 12px 0 0; }
+.route-pop dd { margin: 0; font-variant-numeric: tabular-nums; }
+.route-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.route-times > div {
+  background: var(--well);
+  padding: 9px 11px;
+  border-radius: 10px;
+}
+.route-times .selected { background: var(--surface-3); }
+.route-times .selected dt { color: var(--accent); font-weight: 600; }
+.route-times dd { font-size: 17px; font-weight: 600; }
+.route-info > div { margin-block: 4px; }
+.route-settings {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block-start: 12px;
+  padding-block-start: 11px;
+  border-top: 1px solid var(--edge);
+  width: 100%;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
+}
+.route-settings:hover { text-decoration: underline; }

@@ -8,6 +8,7 @@
 import { useState } from "react";
 import { BUFFER_LEVELS } from "../../lib/avsync";
 import { loadConnDefaults, saveConnDefaults, type ConnDefaults } from "../../lib/conn-defaults";
+import { RoutePreference } from "../Route";
 import { useT } from "../../lib/i18n";
 import { PRESETS, presetDesc, presetName } from "../../lib/presets";
 import { Group, GroupHint, Row, Toggle } from "./Section";
@@ -83,6 +84,10 @@ export function ConnGroup() {
         </div>
       </Row>
       <div className="am-hint">{t("settings.conn.qualityHint")}</div>
+
+      {/* 选路：自动 / 优先直连 / 仅中转。改的是下次连接和重连怎么选路，不打断当前会话 */}
+      <RoutePreference value={conn.route} onChange={(route) => set({ route })} />
+      <div className="am-hint">{t("route.apply")}</div>
     </Group>
   );
 }

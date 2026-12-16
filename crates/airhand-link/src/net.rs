@@ -419,7 +419,7 @@ async fn handshake(
     let (addrs, sni) = resolve(&cfg.server).await?;
     let expected = cfg.expected();
     let (endpoint, punch, conn, fp) =
-        connect_any(&cfg.server, addrs, sni, expected, mismatch).await?;
+        connect_any(&cfg.server, addrs.clone(), sni.clone(), expected, mismatch).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     let hello = ClientHello::new(role, cfg.name.clone(), cfg.os.clone());
     let mut out = framing::encode(&hello);
@@ -451,6 +451,21 @@ async fn handshake(
         }
         .into());
     }
+    let family = crate::direct::canonical(conn.remote_address()).is_ipv4();
+    let other: Vec<_> = addrs
+        .into_iter()
+        .map(crate::direct::canonical)
+        .filter(|a| a.is_ipv4() != family)
+        .take(2)
+        .collect();
+    if !other.is_empty() && endpoint.local_addr().is_ok_and(|a| a.is_ipv6()) {
+        punch.set_observer(Observer {
+            other,
+            sni,
+            fp,
+            last: Default::default(),
+        });
+    }
     Ok(Signal {
         conn,
         send,
@@ -459,6 +474,80 @@ async fn handshake(
         endpoint,
         punch,
     })
+}
+
+/// 主连接的映射由会话授权给出。仅在协商直连时，复用同一个 endpoint 从中转的另一
+/// 地址族再观察一次。即使首次信任，也只接受主连接已验证的那张证书，不使用外部 STUN。
+#[derive(Debug)]
+pub(crate) struct Observer {
+    other: Vec<SocketAddr>,
+    sni: String,
+    fp: [u8; 32],
+    last: tokio::sync::Mutex<Option<(Instant, Option<SocketAddr>)>>,
+}
+
+impl Observer {
+    pub(crate) async fn mapped(&self, endpoint: &Endpoint) -> Option<SocketAddr> {
+        // 同一 socket 上同时开始的会话共用结果；下一轮打洞重新观察。
+        let mut last = self.last.lock().await;
+        if let Some((t, result)) = *last
+            && t.elapsed() < Duration::from_secs(5)
+        {
+            return result;
+        }
+        let mut attempts = JoinSet::new();
+        let cfg = client_config(Some(self.fp), Arc::new(Seen::default())).ok()?;
+        for &addr in &self.other {
+            if let Ok(conn) = endpoint.connect_with(cfg.clone(), addr, &self.sni) {
+                attempts.spawn(observe(conn, addr.is_ipv4()));
+            }
+        }
+        let result = tokio::time::timeout(Duration::from_millis(900), async {
+            while let Some(done) = attempts.join_next().await {
+                match done {
+                    Ok(Ok(addr)) => return Some(addr),
+                    Ok(Err(e)) => tracing::debug!("alternate relay observation failed: {e:#}"),
+                    Err(_) => {}
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten();
+        *last = Some((Instant::now(), result));
+        result
+    }
+}
+
+async fn observe(connecting: quinn::Connecting, ipv4: bool) -> Result<SocketAddr> {
+    let conn = connecting.await?;
+    let (mut tx, mut rx) = conn.open_bi().await?;
+    tx.write_all(&framing::encode(&ClientHello::new(
+        Role::Observe,
+        String::new(),
+        String::new(),
+    )))
+    .await?;
+    tx.finish()?;
+    let mut buf = Vec::new();
+    anyhow::ensure!(
+        read_frame(&mut rx, MAX_SIGNAL_MSG, &mut buf).await?,
+        "missing observation"
+    );
+    let hello: ServerHello = framing::decode_known(&buf)?;
+    conn.close(0u32.into(), b"observed");
+    anyhow::ensure!(hello.version == SIGNAL_VERSION, "incompatible observation");
+    let addr = crate::direct::canonical(
+        hello
+            .observed
+            .context("relay does not report observations")?,
+    );
+    anyhow::ensure!(
+        addr.is_ipv4() == ipv4 && addr.port() != 0 && crate::direct::usable_ip(addr.ip()),
+        "invalid observation"
+    );
+    Ok(addr)
 }
 
 /// 证书固定校验器：只比较叶子证书的 SHA-256 指纹，但仍然校验 TLS 1.3 握手签名。

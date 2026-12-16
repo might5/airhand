@@ -525,6 +525,8 @@ mod tests {
                 "[2001:db8::7]:4433".parse().unwrap(),
             ],
             cert: [0xc5; 32],
+            punch: None,
+            observed: None,
         };
         let h = HostMsg::Direct(offer.clone());
         assert_eq!(h.lane(), SessionLane::Control);

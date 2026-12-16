@@ -226,6 +226,24 @@ pub struct ControllerIntro {
     /// 重连时带上，被控端就不会在重连的间隙里把本机屏幕露出来。false 时不写进线上的数组
     #[cbor(n(6), skip_if = "crate::session::is_false")]
     pub privacy: bool,
+    /// 只在建立会话时商定。省略仍按时延自动选路。
+    #[n(7)]
+    pub route: Option<RoutePolicy>,
+}
+
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Encode, Decode, serde::Serialize, serde::Deserialize,
+)]
+#[cbor(index_only)]
+#[serde(rename_all = "camelCase")]
+pub enum RoutePolicy {
+    #[default]
+    #[n(0)]
+    Auto,
+    #[n(1)]
+    PreferDirect,
+    #[n(2)]
+    RelayOnly,
 }
 
 /// 被控端的决定（加密，见 [`HandshakeReply::verdict`]）。

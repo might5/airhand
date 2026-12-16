@@ -4,7 +4,7 @@
 // 和悬浮条里的开关不是一回事：悬浮条里改的只对这一次远程有效（见 lib/session.ts），
 // 不写回这里；想改「以后每次连上都这样」就来设置里改。存在本机（localStorage），
 // 和外观、语言这些本机偏好一样，不进 config.toml。
-import type { Codec, QualitySettings } from "./api";
+import type { Codec, QualitySettings, RoutePolicy } from "./api";
 import { DEFAULT_BUFFER_MS, clampBufferMs } from "./avsync";
 import { DEFAULT_PRESET, PRESETS, presetSettings, type PresetId } from "./presets";
 
@@ -21,6 +21,8 @@ export interface ConnDefaults {
   privacy: boolean;
   /** 连上时的画质预设 */
   preset: PresetId;
+  /** 选路偏好：自动 / 优先直连 / 仅中转（见 lib/api.ts 的 RoutePolicy） */
+  route: RoutePolicy;
 }
 
 /** 存本机的键 */
@@ -33,9 +35,11 @@ export const DEFAULT_CONN: ConnDefaults = {
   avBufferMs: DEFAULT_BUFFER_MS,
   privacy: false,
   preset: DEFAULT_PRESET,
+  route: "auto",
 };
 
 const isPreset = (v: unknown): v is PresetId => PRESETS.some((p) => p.id === v);
+const isRoute = (v: unknown): v is RoutePolicy => v === "auto" || v === "preferDirect" || v === "relayOnly";
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 
 /** 读「连接默认」：没存过、存坏了都按默认值来 */
@@ -56,6 +60,7 @@ export function loadConnDefaults(): ConnDefaults {
       avBufferMs: typeof p.avBufferMs === "number" ? clampBufferMs(p.avBufferMs) : DEFAULT_CONN.avBufferMs,
       privacy: bool(p.privacy, DEFAULT_CONN.privacy),
       preset: isPreset(p.preset) ? p.preset : DEFAULT_CONN.preset,
+      route: isRoute(p.route) ? p.route : DEFAULT_CONN.route,
     };
   } catch {
     return { ...DEFAULT_CONN };

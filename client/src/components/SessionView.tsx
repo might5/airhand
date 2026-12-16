@@ -39,6 +39,7 @@ import {
 import { SETTINGS_MENU } from "../lib/menu";
 import { FloatingBall } from "./FloatingBall";
 import { Popover } from "./Popover";
+import { RouteIndicator } from "./Route";
 import { QualityPanel, fmtKbps } from "./QualityPanel";
 import { UnlockDialog, UnlockStatus } from "./UnlockDialog";
 
@@ -581,18 +582,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
       });
     }
     if (st.width > 0) {
+      // 直连 / 中转既是状态也能点开看原因（见 Route.tsx）：两套文案位置都放同一个按钮
       statItems.push({
         key: "path",
-        dense: (
-          <span className="muted" title={t("session.pathTitle")}>
-            {st.direct ? t("session.direct") : t("session.relayed")}
-          </span>
-        ),
-        rich: (
-          <span className="muted" title={t("session.pathTitle")}>
-            {st.direct ? t("session.directFull") : t("session.relayedFull")}
-          </span>
-        ),
+        dense: <RouteIndicator direct={st.direct} route={st.route} />,
+        rich: <RouteIndicator direct={st.direct} route={st.route} />,
       });
     }
     if (s.syncActive && s.syncStats.videoDelayMs >= 5) {

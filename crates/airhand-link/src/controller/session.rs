@@ -32,6 +32,7 @@ use tracing::{debug, info, warn};
 use super::{CLIPBOARD_POLL, Clip, ClipboardSync, send_clipboard};
 use crate::Problem;
 use crate::clock::now_us;
+use crate::direct::controller::{Diagnostics, RouteStats};
 use crate::files::{Files, LocalFs, RemoteOffer};
 use crate::tasks::OwnedTask;
 use airhand_proto::files::{FileEntry, FileError};
@@ -284,6 +285,8 @@ pub enum SessionEvent {
         frames: u64,
         /// 画面是从直连来的（不经过中转，见 [`crate::direct`]）
         direct: bool,
+        /// 直连为什么没用上、两条路各自多快（不含地址等敏感信息）
+        route: RouteStats,
     },
     /// 被控端发来的提示，由控制台按自己的界面语言显示
     Notice { notice: NoticeView },
@@ -507,6 +510,8 @@ pub(super) struct SessionIo {
 
 /// 会话的直连任务（[`crate::direct::controller`]）：被控端发来的候选地址交给它
 pub(super) struct Direct {
+    /// 选路的诊断（被控端发来的 [`HostMsg::PathReport`]、本端的测量结果汇总成界面显示的状态）
+    pub diagnostics: Diagnostics,
     pub offers: mpsc::Sender<DirectOffer>,
     pub task: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
 }
@@ -538,10 +543,12 @@ pub(super) async fn run(
         arrivals,
         feedback,
         paths,
-        direct: Direct {
-            offers,
-            task: direct_task,
-        },
+        direct:
+            Direct {
+                diagnostics,
+                offers,
+                task: direct_task,
+            },
         mic: (session_id, mut mic_rx, mut mic_sealer),
         files: (files, _files_task),
         remote,
@@ -595,6 +602,8 @@ pub(super) async fn run(
     let on_direct = video_direct.clone();
     let video_stats = recv.video_stats();
     let reporter_feedback = feedback.clone();
+    let ticker_diag = diagnostics.clone();
+    let host_reports = diagnostics.clone();
     let reader = async move {
         let mut cursor = super::cursor::CursorReceiver::default();
         loop {
@@ -690,6 +699,9 @@ pub(super) async fn run(
             };
             st.lock().unwrap().last_msg = Instant::now();
             match msg {
+                // 实际走哪条路由收到的帧自己分辨（Direct 读连接），这里不用它
+                HostMsg::MediaPath { .. } => {}
+                HostMsg::PathReport(report) => host_reports.report(report),
                 HostMsg::Hello(h) => {
                     let max_streams = h.max_streams();
                     let unlock = h.unlockable();
@@ -859,6 +871,7 @@ pub(super) async fn run(
                     height: s.h,
                     frames: s.total,
                     direct: s.direct,
+                    route: ticker_diag.snapshot(s.direct),
                 };
                 s.frames = [0; MAX_STREAMS as usize];
                 s.bytes = 0;
@@ -1237,6 +1250,7 @@ mod tests {
             height: 1,
             frames: 2,
             direct: true,
+            route: Diagnostics::new(Default::default()).snapshot(true),
         };
         let sv = serde_json::to_value(&s).unwrap();
         assert_eq!(sv["rttMs"], json!(null));

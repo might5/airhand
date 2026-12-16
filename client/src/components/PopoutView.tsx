@@ -10,6 +10,7 @@ import type { Popout } from "../lib/popout";
 import type { RemoteSession } from "../lib/session";
 import { useSession, useSessionTitle, useStore } from "../lib/store";
 import { IconExpand, IconPopIn, IconShrink, IconWarn } from "./Icons";
+import { RouteIndicator } from "./Route";
 import { useToolbarReveal } from "./SessionView";
 
 /** 所有会话的弹出窗口里的界面 */
@@ -67,6 +68,7 @@ function PopoutView({ s, p, display, gamePaused }: { s: RemoteSession; p: Popout
         <span className="popout-stats">
           {live ? `${Math.round(st.fps)} fps · ${rtt != null ? rtt : "—"} ms` : sessionStateText(s)}
         </span>
+        {live && <RouteIndicator direct={st.direct} route={st.route} popout />}
         <button
           className={`tb-btn icon ${fullscreen ? "on" : ""}`}
           // 原生点击按这个名字找回来（见 lib/nativeBar.ts）：点下去触发这颗按钮自己的 onClick

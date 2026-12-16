@@ -68,6 +68,7 @@ fn settings() -> QualitySettings {
         codec: Codec::H265,
         // 不带时不把光标画进画面（Android 不带）
         draw_cursor: false,
+        manual_codec: false,
     }
 }
 
@@ -175,6 +176,7 @@ fn connect_options() -> (Value, ConnectOptions) {
             "privacy": true
         }),
         ConnectOptions {
+            route: Default::default(),
             resume: Some([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
             host_key: Some("ab".repeat(32)),
             pairing: Some("482913".into()),

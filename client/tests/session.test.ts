@@ -55,6 +55,8 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
     fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, resolveTouchStyle, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
+    // 「连接默认」（lib/conn-defaults.ts）：沙箱没有 localStorage，按 DEFAULT_CONN 来
+    loadConnDefaults: () => ({ audio: true, mic: false, avSync: false, avBufferMs: 120, privacy: false, preset: "balanced", route: "auto" }),
     store: { get: () => storeState },
     toProblem: (e: any) => e,
     api: {
@@ -177,7 +179,7 @@ test("多屏：同时看所有显示器时每一路按它在拼好的画面里�
   // 对方按这个开始发两路：画面按位置摆好，鼠标在哪一块上就是哪一路
   s.onEvent({ type: "displays", displays, current: 1, shown: [1, 0] });
   assert.equal(s.canvases.length, 2);
-  s.hostEl = { getBoundingClientRect: () => ({ width: 2880, height: 1080 }) };
+  s.hostEl = { offsetWidth: 2880, offsetHeight: 1080, getBoundingClientRect: () => ({ width: 2880, height: 1080 }) };
   s.frames = [{ w: 960, h: 540 }, { w: 1920, h: 1080 }];
   s.applyCursor = () => {};
   s.layout();
@@ -211,7 +213,7 @@ test("弹出窗口：一个显示器放到单独的窗口里，主窗口拼剩�
   const added: any[] = [];
   Object.assign(s, {
     sid: 7, scaleMode: "fit", interactive: true, viewport: { w: 2880, h: 1080 }, emit() {},
-    hostEl: { getBoundingClientRect: () => ({ width: 2880, height: 1080 }) },
+    hostEl: { offsetWidth: 2880, offsetHeight: 1080, getBoundingClientRect: () => ({ width: 2880, height: 1080 }) },
     input: { mode: "auto", releaseAll() {}, reset() {}, setRemoteCursorHidden() {}, setTouchStyle() {} },
     applyCursor() {}, cursorVisible: true,
   });
@@ -271,12 +273,15 @@ test("画面增强：只给正在操作的会话，关着时不发显示区域�
   const s = h.session;
   const layouts: any[] = [];
   const style: any = {};
-  const area = (width: number, height: number) => ({ getBoundingClientRect: () => ({ width, height }) });
+  // 窗口尺寸按布局尺寸量（见 lib/session.ts 的 measureViewport）：offsetWidth/offsetHeight
+  const area = (width: number, height: number) => ({ offsetWidth: width, offsetHeight: height, getBoundingClientRect: () => ({ width, height }) });
   Object.assign(s, {
     view: { setLayout: (_stream: number, a: any, l: string) => layouts.push([a, l]) },
     hostEl: area(1920, 1080),
     screen: { style, getBoundingClientRect: () => ({ left: 10.3, top: 5.6 }) },
     frames: [{ w: 1280, h: 720 }], scaleMode: "fit", interactive: true,
+    // 过场（见 session.ts 的 turning）此刻不盖着：已连上、首帧已上屏、也没在换尺寸
+    state: "live", painted: true, firstStable: true,
     applyCursor() {}, updateView() {},
   });
   s.layout();
@@ -707,13 +712,15 @@ test("连上之后要把窗口尺寸重报一遍：首次连接也按窗口建�
   const h = sessionHarness(async () => granted);
   const s = h.session;
   // 默认：自适应分辨率开着、自动模式
-  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto", hidpiRes: true });
   Object.assign(s, {
     settings: { fps: 60, bitrateKbps: 8000, maxShort: 1080, adaptive: true, codec: "h265" },
     // 窗口 1440×900、2 倍屏：报出去的应该是设备像素
     hostEl: { ownerDocument: { defaultView: { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 } } },
   });
   await s.start();
+  // 首报不是当场发：`scheduleViewport` 给一帧级的短安静期，等画面区域摆好再报（见 session.ts）
+  while (h.timers.length) h.timers.shift()!();
   assert.deepEqual(plain(s.sentViewport), { w: 2880, h: 1800, scale: 200 });
   const viewports = h.calls.filter((c) => Array.isArray(c) && c[0] === "viewport");
   assert.deepEqual(viewports, [["viewport", 7]], "连上之后报了一次，不多不少");
@@ -768,7 +775,12 @@ test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关�
   const s = h.session;
   // 窗口大小：拖边框改的就是这几个数（h.hostEl 里引着同一个对象）
   const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
-  Object.assign(s, { sid: 7, hostEl: { ownerDocument: { defaultView: win } } });
+  // 被控端是 macOS 才会按这边的视口重建屏（`adaptiveHost` 由平台推断，见 session.ts）
+  // 已连上、首帧已上屏、也没在等首帧稳住：过场散着，拖边框才会真的重报（见 pushViewport 的 waitingFrame 分支）
+  Object.assign(s, {
+    sid: 7, hostOs: "macOS", state: "live", painted: true, firstStable: true,
+    hostEl: { ownerDocument: { defaultView: win } },
+  });
   // 连上时按窗口报过一次（连上那次自己会挂过场，见 hello）
   s.pushViewport(true, false);
   const reports = () => h.calls.filter((c) => c[0] === "viewport").length;
@@ -783,17 +795,20 @@ test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关�
   assert.equal(s.resizing, true, "顺手把过场挂上：新尺寸的第一帧上来之前画面一直糊着");
   assert.equal(s.resizeSize, "2400 × 1520", "中央写的是报出去的新尺寸");
 
-  // 手动模式：窗口怎么动都不挂过场，但尺寸照样报（不然对方不知道窗口多大）
+  // 手动模式：窗口怎么动都不报（也不挂过场），等用户点「适配当前窗口」那一下才报
   Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "manual" });
   s.resizing = false;
   assert.equal(s.resizeHintNeeded(), false);
   Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
   s.pushViewport(true, s.resizeHintNeeded());
   assert.equal(s.resizing, false, "手动模式不挂过场");
-  assert.equal(reports(), 3, "尺寸还是要报");
+  assert.equal(reports(), 2, "手动模式拖窗口不报：对方的分辨率只由用户点那一下决定");
+  s.fitWindow();
+  assert.equal(reports(), 3, "「适配当前窗口」才把尺寸报过去");
 
   // 自适应分辨率关着：画面只是本机缩放，换个大小不用重建屏，也不挂
   Object.assign(h.store, { adaptiveRes: false, adaptiveMode: "auto" });
+  s.resizing = false;
   assert.equal(s.resizeHintNeeded(), false);
   Object.assign(win, { innerWidth: 900, innerHeight: 600 });
   s.pushViewport(true, s.resizeHintNeeded());
