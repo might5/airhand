@@ -30,6 +30,7 @@ mod console;
 mod devices;
 mod http;
 mod identity;
+mod login;
 mod tls;
 mod trust;
 
@@ -118,8 +119,7 @@ async fn main() -> Result<()> {
             .and_then(|c| Some(Path::new(&c).parent()?.join("controller-key.txt")))
     });
     let devices_file = env("AIRHAND_WEB_DEVICES").map(PathBuf::from).or_else(|| {
-        env("AIRHAND_WEB_CERT")
-            .and_then(|c| Some(Path::new(&c).parent()?.join("devices.json")))
+        env("AIRHAND_WEB_CERT").and_then(|c| Some(Path::new(&c).parent()?.join("devices.json")))
     });
     if devices_file.is_some() && password.is_none() {
         warn!(

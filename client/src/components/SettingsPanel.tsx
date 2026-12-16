@@ -46,7 +46,12 @@ const SHARED: SectionDef[] = [
   { id: "devices", label: "settings.section.devices", render: () => <DevicesGroup /> },
 ];
 
-const ALL = [...LOCAL, ...SHARED];
+/**
+ * 网页版控制台里"本机"只剩两份有意义：外观语言（浏览器里真的会变）、关于（看版本）。
+ * 控制与配对、被控行为、开机自启、自动更新说的都是桌面版这台电脑自己的事，
+ * 网页版控制台跑在服务器上、没有本机被控端，这些开关点了也没有作用，干脆不列出来
+ */
+const LOCAL_WEB = LOCAL.filter((s) => s.id === "look" || s.id === "about");
 
 export function SettingsPanel({
   closing,
@@ -63,7 +68,10 @@ export function SettingsPanel({
 }) {
   const t = useT();
   const settings = useSettings();
-  const [active, setActive] = useState(ALL[0].id);
+  const web = api.kind === "web";
+  const local = web ? LOCAL_WEB : LOCAL;
+  const tabs = [...local, ...SHARED];
+  const [active, setActive] = useState(tabs[0].id);
   const navRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -80,7 +88,7 @@ export function SettingsPanel({
     navRef.current?.querySelector<HTMLElement>(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active]);
 
-  const cur = ALL.find((s) => s.id === active) ?? ALL[0];
+  const cur = tabs.find((s) => s.id === active) ?? tabs[0];
   // 检测到新版本时在「更新」这一项上点一颗小圆点：不然得挨个分类翻才看得见
   const hasUpdate = useStore((s) => s.update?.state === "available");
 
@@ -113,7 +121,7 @@ export function SettingsPanel({
 
         <nav className="settings-nav" ref={navRef} aria-label={t("settings.title")}>
           <div className="settings-nav-label">{t("settings.nav.local")}</div>
-          {LOCAL.map((s) => (
+          {local.map((s) => (
             <button
               key={s.id}
               className={`settings-tab ${active === s.id ? "active" : ""}`}

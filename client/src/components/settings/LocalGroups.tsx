@@ -6,7 +6,7 @@
 //
 // 开关的值都在 config.toml 里（Rust 的 config::SettingsSnapshot），改一项交给 lib/settings.ts 写盘；
 // 托盘菜单里也能改同一份设置，改完两边同步。
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type UpdateChannel, type UpdateStatus } from "../../lib/api";
 import { kickController, useHostControllers } from "../../lib/host-controllers";
 import { useHostCodes } from "../../lib/host-codes";
@@ -455,6 +455,16 @@ export function AboutGroup() {
   const t = useT();
   const app = useStore((s) => s.app);
   const web = api.kind === "web";
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void api.needsLogin?.().then((on) => {
+      if (alive) setSignedIn(on);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const version = t(web ? "menu.versionWeb" : "menu.version", { version: app?.version ?? "—" });
   return (
     <Group title={t("settings.section.about")} scope="local">
@@ -476,8 +486,21 @@ export function AboutGroup() {
         </div>
       )}
       <div className="am-row am-stack">
-        <div className="am-hint">{t("settings.about.hint")}</div>
+        <div className="am-hint">{web ? t("settings.about.hintWeb") : t("settings.about.hint")}</div>
       </div>
+      {/* 网页版的登录状态是一个长期 Cookie：公用电脑、或者想换个人用，得有个正经的退出口。
+          服务端没设访问密码时没有"登录"可言，这一行就不出现 */}
+      {web && signedIn && (
+        <div className="am-row am-stack">
+          <div className="am-row-line">
+            <span className="am-label">{t("settings.logout")}</span>
+            <button className="ghost-btn" onClick={() => void api.logout?.()}>
+              {t("settings.logoutAction")}
+            </button>
+          </div>
+          <div className="am-hint">{t("settings.logoutHint")}</div>
+        </div>
+      )}
     </Group>
   );
 }

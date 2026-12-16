@@ -744,6 +744,10 @@ export interface Backend {
   readonly hostCodes?: HostCodesSource;
   /** 设置面板「被控行为」第一排：正在控制本机的控制端（只有桌面版） */
   readonly hostControllers?: HostControllersSource;
+  /** 退出登录：清掉访问密码的 Cookie 回登录页（只有网页版设了 AIRHAND_WEB_PASSWORD 时才有意义） */
+  readonly logout?: () => Promise<void>;
+  /** 这台服务器设了访问密码吗（只有网页版）：决定设置面板里要不要出现「退出登录」 */
+  readonly needsLogin?: () => Promise<boolean>;
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */

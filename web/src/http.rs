@@ -19,7 +19,7 @@ use axum::http::header::{
 };
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -53,15 +53,29 @@ pub struct Conn {
 /// 与桌面版（`client/src-tauri/tauri.conf.json`）相同的内容安全策略；`connect-src 'self'` 包括同源的 WebSocket
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
+/// 登录页单独一份：它整页由服务端渲染，只有内联样式和一个同源表单提交，不需要脚本与任何外部资源
+const CSP_LOGIN: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub fn router(app: Arc<App>, root: &Path) -> Router {
     Router::new()
         .route("/ws", get(console::upgrade))
+        // 访问密码的登录页（没设密码时也不会用到：auth 中间件直接放行，这页只是个空表单）
+        .route(
+            crate::login::PATH,
+            get(crate::login::page).post(crate::login::submit),
+        )
+        // 退出登录：清 Cookie 回登录页（设置面板里那个按钮点它）
+        .route(crate::login::LOGOUT, post(crate::login::logout))
+        // 设没设访问密码：设置面板据此决定显不显示「退出登录」
+        .route("/api/auth", get(auth::info))
         // 浏览器每次变化都发整个列表（和桌面版写 config.toml 一样）
         .route(
             "/api/devices",
-            get(devices::get).put(devices::put).layer(devices::body_limit()),
+            get(devices::get)
+                .put(devices::put)
+                .layer(devices::body_limit()),
         )
         .fallback_service(ServeDir::new(root))
         .layer(middleware::from_fn_with_state(app.clone(), auth::check))
@@ -72,9 +86,14 @@ pub fn router(app: Arc<App>, root: &Path) -> Router {
 async fn headers(req: Request, next: Next) -> Response {
     // Vite 输出的 assets/ 文件名里带内容哈希，可以一直缓存；其它（index.html）每次都检查
     let immutable = req.uri().path().contains("/assets/");
+    // 登录页是服务端渲染的一张表单，用单独那份策略（别的地方一律不允许提交表单）
+    let login = req.uri().path() == crate::login::PATH;
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    h.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    h.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(if login { CSP_LOGIN } else { CSP }),
+    );
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     h.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));

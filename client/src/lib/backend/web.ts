@@ -606,6 +606,28 @@ class WebConsole extends ConsoleLink implements Backend {
     if (!Array.isArray(list)) throw new Error("the server didn't send a list of devices");
     return list.filter(isSavedDevice);
   }
+  /**
+   * 退出登录：让服务端把登录 Cookie 换成过期值，然后回登录页。
+   * 没设访问密码的部署点了等于刷新一页（服务端不拦，登录页会直接把人让回去）
+   */
+  /** 服务端设了 `AIRHAND_WEB_PASSWORD` 吗；问不到就当没设（不显示退出登录，而不是显示一个没用的按钮） */
+  async needsLogin(): Promise<boolean> {
+    try {
+      const res = await fetch(new URL("/api/auth", location.href).href, {
+        headers: { accept: "text/plain" },
+      });
+      return (await res.text()).trim() === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  async logout(): Promise<void> {
+    const url = new URL("/logout", location.href);
+    await fetch(url.href, { method: "POST", credentials: "same-origin" });
+    location.assign("/login");
+  }
+
   async saveDevices(devices: SavedDevice[]) {
     const res = await fetch(devicesUrl(), {
       method: "PUT",
