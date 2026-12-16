@@ -295,7 +295,7 @@ export default {
   "quality.idleHint": "画面静止时几乎不占带宽",
   "quality.codec": "编码格式",
   "quality.fps": "帧率",
-  "quality.fpsHint": "帧率和对方虚拟显示器的刷新率是同一档，只有 60 / 90 / 120。在「连接默认」里改",
+  "quality.fpsHint": "帧率和对方虚拟显示器的刷新率是同一档，只有 60 / 90 / 120。这里改的只对这次远程有效，每次连上用的那档在「连接默认」里改",
   "quality.noDecoder": "本机不支持硬件解码该格式",
   "quality.noEncoder": "对方电脑没有该格式的硬件编码器",
   "quality.adaptive": "自适应码率",

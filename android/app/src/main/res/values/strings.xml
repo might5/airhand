@@ -249,15 +249,15 @@
 
     <!-- Quality presets (same as the desktop console) -->
     <string name="preset_saver">Data saver</string>
-    <string name="preset_saver_desc">720p · 24 fps · 1.2 Mbps, for mobile data</string>
+    <string name="preset_saver_desc">720p · 60 fps · 1.2 Mbps, for mobile data</string>
     <string name="preset_balanced">Balanced</string>
-    <string name="preset_balanced_desc">1080p · 30 fps · 4 Mbps</string>
+    <string name="preset_balanced_desc">1080p · 60 fps · 4 Mbps</string>
     <string name="preset_smooth">Smooth</string>
-    <string name="preset_smooth_desc">1080p · 60 fps · 8 Mbps</string>
+    <string name="preset_smooth_desc">1080p · 90 fps · 8 Mbps</string>
     <string name="preset_hd">HD</string>
-    <string name="preset_hd_desc">1440p · 60 fps · 16 Mbps</string>
+    <string name="preset_hd_desc">1440p · 120 fps · 16 Mbps</string>
     <string name="preset_native">Original</string>
-    <string name="preset_native_desc">Native resolution · 60 fps · 30 Mbps</string>
+    <string name="preset_native_desc">Native resolution · 120 fps · 30 Mbps</string>
     <string name="preset_custom">Custom</string>
     <string name="preset_custom_desc">Resolution and bitrate are set by hand, matching no preset</string>
     <string name="quality_res">Max resolution</string>

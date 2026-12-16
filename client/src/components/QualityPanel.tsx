@@ -3,7 +3,16 @@ import type { Codec, QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { CODEC_PRIORITY, codecUsable } from "../lib/codec";
 import { ENHANCE_LEVELS } from "../lib/enhance";
-import { CODEC_LABEL, PRESETS, codecHint, matchPreset, presetDesc, presetName, presetSettings } from "../lib/presets";
+import {
+  CODEC_LABEL,
+  FPS_LEVELS,
+  PRESETS,
+  codecHint,
+  matchPreset,
+  presetDesc,
+  presetName,
+  presetSettings,
+} from "../lib/presets";
 import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
 import { IconFit, IconInfo } from "./Icons";
@@ -135,6 +144,22 @@ export function QualityPanel({
               </button>
             </>
           )}
+
+          {/* 帧率：只有 60 / 90 / 120 三档（见 presets 的 FPS_LEVELS），和对方虚拟显示器的刷新率是同一套档位。
+              改这里只动本次远程（「连接默认」在设置面板里），和上面几项一样是重发一次设置 */}
+          <Label text={t("quality.fps")} hint={t("quality.fpsHint")} />
+          <div className="segmented" role="group" aria-label={t("quality.fps")}>
+            {FPS_LEVELS.map((f) => (
+              <button
+                key={f}
+                className={cur.fps === f ? "active" : ""}
+                aria-pressed={cur.fps === f}
+                onClick={() => apply({ fps: f })}
+              >
+                {t("settings.conn.fpsLevel", { fps: f })}
+              </button>
+            ))}
+          </div>
 
           {/* 补屏清不清楚由用户定（见 store 的 hidpiRes）：2 倍屏字大又清楚，但不是每块屏都吃得消 */}
           <Label text={t("quality.hidpiRes")} hint={t("quality.hidpiResHint")} htmlFor={hidpiId} />

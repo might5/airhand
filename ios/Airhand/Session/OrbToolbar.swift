@@ -396,7 +396,7 @@ struct OrbToolbar: View {
     // 声音与画质（原来「声音」「麦克风」「画质」三颗按钮合成这一颗）：
     // 三段：声音（播放 / 麦克风 / 音画同步+缓冲）→ 画质（五档预设收成一行分段）→ 编码（自动 + 各格式一行分段）。
     // 面板里不再出现打勾：开关就是开关、互斥就是分段、点一下就执行的就是 ›。长说明一律收进行内 ⓘ（点按弹提示），
-    // 只有选中的档位下面留一行摘要（如「1080p · 30 fps · 4 Mbps」）。低频三项（自适应分辨率 / 高分辨率补屏 /
+    // 只有选中的档位下面留一行摘要（如「1080p · 60 fps · 4 Mbps」）。低频三项（自适应分辨率 / 高分辨率补屏 /
     // 适配当前画面）折进「更多（高级）」，默认收起 —— 和桌面端、安卓端同一套形态与顺序。
     private var audio: some View {
         VStack(spacing: 2) {
@@ -657,8 +657,8 @@ struct OrbToolbar: View {
                     values: [720, 1080, 1440, 0], current: session.quality.maxShort) { v in
                 applyCustom(maxShort: v)
             }
-            segLine(L.t("quality_fps"), labels: ["24", "30", "60"],
-                    values: [24, 30, 60], current: session.quality.fps) { v in
+            segLine(L.t("quality_fps"), labels: ["60", "90", "120"],
+                    values: [60, 90, 120], current: session.quality.fps) { v in
                 applyCustom(fps: v)
             }
             segLine(L.t("quality_kbps"), labels: ["1.2", "4", "8", "16", "30"],

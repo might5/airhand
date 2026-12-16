@@ -44,7 +44,9 @@ enum Preset: String, CaseIterable, Identifiable {
     case saver, balanced, smooth, hd, native
 
     var id: String { rawValue }
-    var fps: Int { [24, 30, 60, 60, 60][index] }
+    /// 帧率只走 60 / 90 / 120 三档（与 `airhand_proto::session::FPS_LEVELS`、桌面控制台一致）：
+    /// 这几档同时决定被控端的采集节拍与虚拟屏刷新率，三档以外的值会被协议吸附
+    var fps: Int { [60, 60, 90, 120, 120][index] }
     var kbps: Int { [1200, 4000, 8000, 16000, 30000][index] }
     var maxShort: Int { [720, 1080, 1080, 1440, 0][index] }
     private var index: Int { Preset.allCases.firstIndex(of: self)! }

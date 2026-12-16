@@ -241,15 +241,15 @@
 
     <!-- 画质预设（与桌面控制台相同） -->
     <string name="preset_saver">省流</string>
-    <string name="preset_saver_desc">720p · 24 fps · 1.2 Mbps，适合移动网络</string>
+    <string name="preset_saver_desc">720p · 60 fps · 1.2 Mbps，适合移动网络</string>
     <string name="preset_balanced">均衡</string>
-    <string name="preset_balanced_desc">1080p · 30 fps · 4 Mbps</string>
+    <string name="preset_balanced_desc">1080p · 60 fps · 4 Mbps</string>
     <string name="preset_smooth">流畅</string>
-    <string name="preset_smooth_desc">1080p · 60 fps · 8 Mbps</string>
+    <string name="preset_smooth_desc">1080p · 90 fps · 8 Mbps</string>
     <string name="preset_hd">高清</string>
-    <string name="preset_hd_desc">1440p · 60 fps · 16 Mbps</string>
+    <string name="preset_hd_desc">1440p · 120 fps · 16 Mbps</string>
     <string name="preset_native">原画</string>
-    <string name="preset_native_desc">原始分辨率 · 60 fps · 30 Mbps</string>
+    <string name="preset_native_desc">原始分辨率 · 120 fps · 30 Mbps</string>
     <string name="preset_custom">自定义</string>
     <string name="preset_custom_desc">分辨率与码率已手动指定，不在任何预设里</string>
     <string name="quality_res">分辨率上限</string>

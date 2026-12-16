@@ -285,7 +285,7 @@ const en: Record<MsgKey, Msg> = {
   "quality.idleHint": "Almost no bandwidth when the screen is still",
   "quality.codec": "Codec",
   "quality.fps": "Frame rate",
-  "quality.fpsHint": "Same level as the other side's virtual display refresh rate: 60 / 90 / 120 only. Change it under Connection defaults",
+  "quality.fpsHint": "Same level as the other side's virtual display refresh rate: 60 / 90 / 120 only. This applies to the current session; the starting value is under Connection defaults",
   "quality.noDecoder": "This computer can't hardware-decode this format",
   "quality.noEncoder": "The remote computer has no hardware encoder for this format",
   "quality.adaptive": "Adaptive bitrate",

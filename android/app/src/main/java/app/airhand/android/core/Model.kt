@@ -40,13 +40,14 @@ data class Quality(
         .also { if (manualCodec) it.put("manualCodec", true) }
 }
 
-/** 画质预设：与桌面控制台（client/src/lib/presets.ts）相同 */
+/** 画质预设：与桌面控制台（client/src/lib/presets.ts）相同。
+ *  帧率只走 60 / 90 / 120 三档（见 `airhand_proto::session::FPS_LEVELS`），三档以外的值会被协议吸附。 */
 enum class Preset(val id: String, val fps: Int, val kbps: Int, val maxShort: Int) {
-    SAVER("saver", 24, 1200, 720),
-    BALANCED("balanced", 30, 4000, 1080),
-    SMOOTH("smooth", 60, 8000, 1080),
-    HD("hd", 60, 16000, 1440),
-    NATIVE("native", 60, 30000, 0);
+    SAVER("saver", 60, 1200, 720),
+    BALANCED("balanced", 60, 4000, 1080),
+    SMOOTH("smooth", 90, 8000, 1080),
+    HD("hd", 120, 16000, 1440),
+    NATIVE("native", 120, 30000, 0);
 
     fun quality(codec: Codec) =
         Quality(fps, kbps, maxShort, true, codec)

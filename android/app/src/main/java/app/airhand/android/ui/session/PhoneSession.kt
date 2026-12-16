@@ -1456,7 +1456,7 @@ private fun Quality(session: RemoteSession) {
             listOf("720p", "1080p", "1440p", stringResource(R.string.quality_res_original)),
             listOf(720, 1080, 1440, 0), q.maxShort,
         ) { session.setQuality(q.copy(maxShort = it)) }
-        QualitySeg(R.string.quality_fps, listOf("24", "30", "60"), listOf(24, 30, 60), q.fps) {
+        QualitySeg(R.string.quality_fps, listOf("60", "90", "120"), listOf(60, 90, 120), q.fps) {
             session.setQuality(q.copy(fps = it))
         }
         QualitySeg(
@@ -1605,8 +1605,8 @@ private fun AudioCategoryPage(session: RemoteSession) {
         checked = avSyncOn,
         enabled = audioOn,
     ) { v -> session.setAvSync(v) }
-    // 缓冲档位：只在同步真正生效时（声音开着且同步开着）可改
-    BufferRow(bufferMs, enabled = audioOn && avSyncOn) { session.setAvBufferMs(it) }
+    // 缓冲档位：和桌面、iOS、TV 一致，打开音画同步才出现这一行；声音没开时同步本身不生效，档位置灰
+    if (avSyncOn) BufferRow(bufferMs, enabled = audioOn) { session.setAvBufferMs(it) }
 
     // 远程解锁屏幕：对方开着那个开关时才出现（见 RemoteSession.unlockState）
     val unlockable by session.unlockable.collectAsState()
