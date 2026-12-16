@@ -309,6 +309,8 @@ impl Host {
                 }
             },
             rx,
+            // Android 先不开手动地址直连（见 airhand-link 的 direct::manual）
+            false,
         ));
         Ok(Arc::new(Host { shared, cmd, task }))
     }

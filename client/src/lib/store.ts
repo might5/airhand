@@ -56,9 +56,14 @@ export type TouchMode = "auto" | "trackpad" | "touch";
 /** 本次关闭的会话（Ctrl+Shift+T 重新打开最近关闭的一个） */
 export interface Recent {
   code: string;
+  /** 按地址直连的地址（这时 `code` 可能是空串，见 RemoteSession.direct） */
+  direct?: string | null;
   name: string;
   settings: QualitySettings;
 }
+
+/** 认一条"最近关闭"：按地址连的看地址，否则看控制码（直连的会话没有控制码） */
+const recentKey = (r: { code: string; direct?: string | null }) => (r.direct ? `direct:${r.direct}` : r.code);
 
 /** 等用户确认的操作：关闭控制台 / 切换为被控端都会断开所有会话 */
 export type Confirm = null | { kind: "close" | "toHost"; sessions: number };
@@ -491,7 +496,7 @@ export const store = {
       sessions: [...state.sessions, s],
       view: s.id,
       draft: null,
-      recent: state.recent.filter((r) => r.code !== s.code),
+      recent: state.recent.filter((r) => recentKey(r) !== recentKey(s)),
     }),
   /** 关闭会话标签（断开连接）。和浏览器一样，关掉当前标签后显示右边的，没有就显示左边的 */
   remove: (id: string) => {
@@ -501,8 +506,8 @@ export const store = {
     s.dispose();
     const sessions = state.sessions.filter((x) => x.id !== id);
     const recent = [
-      { code: s.code, name: s.hostName, settings: s.settings },
-      ...state.recent.filter((r) => r.code !== s.code),
+      { code: s.code, direct: s.direct, name: s.hostName, settings: s.settings },
+      ...state.recent.filter((r) => recentKey(r) !== recentKey(s)),
     ].slice(0, MAX_RECENT);
     let { view, draft } = state;
     if (sessions.length === 0) {

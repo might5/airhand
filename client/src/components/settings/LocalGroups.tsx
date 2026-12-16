@@ -282,7 +282,80 @@ export function HostGroup() {
         disabled={!s}
         onChange={(on) => void changeSetting("privacy_mode", on)}
       />
+      <DirectAcceptRow />
     </Group>
+  );
+}
+
+/**
+ * 允许按地址直连：别人不用经中转撮合，填上本机地址就能找过来（A 档直连，见 crates/airhand-link 的 direct）。
+ * 开了以后本机就多一个入口，所以拨开之前先问一遍；开着的时候把本机能被连的地址列出来，让对方照着填。
+ * 这一项不热生效（见 src-tauri/src/lib.rs 的 apply_setting），要重启被控端才听得到，界面上照实说。
+ */
+function DirectAcceptRow() {
+  const t = useT();
+  const s = useSettings();
+  const codes = useHostCodes();
+  /** 正等着用户确认要开（还没写进 config.toml） */
+  const [asking, setAsking] = useState(false);
+  const on = s?.direct_accept ?? false;
+  const addrs = codes?.directAddrs ?? [];
+  return (
+    <>
+      <Toggle
+        label={t("settings.direct")}
+        hint={t("settings.directHint")}
+        checked={on}
+        disabled={!s}
+        onChange={(next) => {
+          // 开：先问一遍（关掉不用问，关掉是往安全那边走）
+          if (next) setAsking(true);
+          else {
+            setAsking(false);
+            void changeSetting("direct_accept", false);
+          }
+        }}
+      />
+      {asking && !on && (
+        <div className="am-row am-stack">
+          <div className="am-hint warn">{t("settings.directRisk")}</div>
+          <div className="am-row-line">
+            <span className="sp-tools">
+              <button
+                className="chip-btn danger"
+                onClick={() => {
+                  setAsking(false);
+                  void changeSetting("direct_accept", true);
+                }}
+              >
+                {t("settings.directEnable")}
+              </button>
+              <button className="chip-btn" onClick={() => setAsking(false)}>
+                {t("confirm.cancel")}
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+      {on && (
+        <div className="am-row am-stack">
+          <div className="am-row-line">
+            <span className="am-label">{t("settings.directAddrs")}</span>
+          </div>
+          {addrs.length === 0 ? (
+            <div className="am-hint">{t("settings.directAddrsEmpty")}</div>
+          ) : (
+            addrs.map((a) => (
+              <div className="am-row-line" key={a}>
+                <span className="sp-addr mono">{a}</span>
+                <CopyButton text={a} />
+              </div>
+            ))
+          )}
+          <div className="am-hint">{t("settings.directRestart")}</div>
+        </div>
+      )}
+    </>
   );
 }
 

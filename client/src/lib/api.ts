@@ -299,6 +299,8 @@ export interface SettingsSnapshot {
   pause_awdl: boolean;
   /** 允许控制端打开防窥模式 */
   privacy_mode: boolean;
+  /** 允许别人按地址直连本机（A 档直连，不经中转撮合）。改了要重启被控端才生效 */
+  direct_accept: boolean;
   /** 登录时自动启动 */
   autostart: boolean;
   update_channel: UpdateChannel;
@@ -338,6 +340,11 @@ export interface HostCodes {
   pairing: string | null;
   /** 有人多次输错配对码，配对暂停了 */
   pairingLocked: boolean;
+  /**
+   * 本机能被「按地址直连」的地址（`192.168.1.10:4433`，每个网卡一个）。
+   * 空：没开启「允许按地址直连」，或者被控端没在跑
+   */
+  directAddrs: string[];
 }
 
 /** 本机被控端的那几个码（只有桌面版：网页版控制台所在的那台电脑不归这个页面管） */
@@ -387,8 +394,10 @@ export interface HostControllersSource {
 
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
-  /** 6 位控制码 */
+  /** 6 位控制码；按地址直连记住的设备已经配对过，这里可以是空串 */
   code: string;
+  /** 按地址直连的地址（`192.168.1.10:4433`、`[fe80::1]:4433`）：记住之后下次不用再输；没直连过的是 null */
+  address?: string | null;
   /** 用户起的名字，null 表示用对方的设备名 */
   alias: string | null;
   /** 对方的设备名 */
@@ -462,6 +471,12 @@ export interface ConnectOptions {
   view?: StreamView[];
   /** 开始时要不要防窥模式：重连时带上现在的开关，对方的屏幕不会在重连的间隙里露出来；不带是不要 */
   privacy?: boolean;
+  /**
+   * 按地址直连的对方地址（`192.168.1.10:4433`、`[fe80::1]:4433`，见 `airhand_link::direct::manual`）：
+   * 填了就不经中转信令，直接连过去；地址写法不对时连接前就报错，原因原样透出来。
+   * 直连时不带 `resume`（那条路没有服务器发凭证），`code` 可以留空（对方记着这台控制端时）
+   */
+  direct?: string | null;
 }
 
 /**

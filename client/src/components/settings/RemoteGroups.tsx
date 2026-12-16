@@ -5,7 +5,7 @@
 // * 设备记忆是控制端这边的记录——连过谁、下次直接点开，只在控制台里有用。
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../../lib/api";
-import { deviceTitle, fmtCode, sortDevices } from "../../lib/devices";
+import { deviceKey, deviceTitle, fmtCode, sortDevices } from "../../lib/devices";
 import { useT } from "../../lib/i18n";
 import { forgetDevice } from "../../lib/actions";
 import { store, useStore } from "../../lib/store";
@@ -86,16 +86,16 @@ export function DevicesGroup() {
   // 正在连着的会话（「解锁」只对连着的这一台、而且要在当前标签上才有意义：解锁弹窗画在会话视图里）
   const sessions = useStore((s) => s.sessions);
   const view = useStore((s) => s.view);
-  /** 正在编辑密码的那台（控制码）；null = 都收着 */
+  /** 正在编辑密码的那台（deviceKey：有控制码按控制码，按地址直连过的按地址）；null = 都收着 */
   const [editing, setEditing] = useState<string | null>(null);
   const [pw, setPw] = useState("");
   /** 每台电脑存过密码没有（按对方公钥指纹问一次凭据库） */
   const [stored, setStored] = useState<Record<string, boolean>>({});
   /** 上一次操作的结果，显示在那一台下面 */
-  const [note, setNote] = useState<{ code: string; text: string } | null>(null);
+  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
 
   // 列表变了（连了新机器、忘了旧机器）就重新问一遍
-  const keySig = shown.map((d) => `${d.code}:${d.hostKey ?? ""}`).join(",");
+  const keySig = shown.map((d) => `${deviceKey(d)}:${d.hostKey ?? ""}`).join(",");
   useEffect(() => {
     let alive = true;
     const known = shown.filter((d) => d.hostKey);
@@ -114,31 +114,31 @@ export function DevicesGroup() {
     setNote(null);
   };
 
-  const save = async (code: string, hostKey: string | null) => {
+  const save = async (id: string, hostKey: string | null) => {
     if (pw === "") return;
     const ok = await savePassword(hostKey, pw);
     setPw("");
     if (!ok) {
       // 网页版没开启本地加密库、或者系统钥匙串拒绝了这一次写入
       setNote({
-        code,
+        id,
         text: t("settings.devices.unlockFailed", {
           detail: t(api.kind === "web" ? "settings.devices.unlockWebDetail" : "settings.devices.unlockKeychainDetail"),
         }),
       });
       return;
     }
-    setStored((v) => ({ ...v, [code]: true }));
-    setNote({ code, text: t("settings.devices.unlockSaved") });
+    setStored((v) => ({ ...v, [id]: true }));
+    setNote({ id, text: t("settings.devices.unlockSaved") });
     setEditing(null);
   };
 
-  const clear = async (code: string, hostKey: string | null) => {
+  const clear = async (id: string, hostKey: string | null) => {
     await forgetPassword(hostKey);
-    setStored((v) => ({ ...v, [code]: false }));
+    setStored((v) => ({ ...v, [id]: false }));
     setPw("");
     setEditing(null);
-    setNote({ code, text: t("settings.devices.unlockCleared") });
+    setNote({ id, text: t("settings.devices.unlockCleared") });
   };
 
   return (
@@ -150,13 +150,16 @@ export function DevicesGroup() {
         </Row>
       ) : (
         shown.map((d) => {
-          const open = editing === d.code;
-          const has = stored[d.code] ?? false;
+          const id = deviceKey(d);
+          // 按地址直连过的没有控制码：这一行就用地址顶上（见 lib/devices 的 keyOf / deviceTitle）
+          const sub = fmtCode(d.code) || (d.address ?? "").trim();
+          const open = editing === id;
+          const has = stored[id] ?? false;
           // 这台电脑的会话允许远程解锁、而且正连着：给一颗「解锁」按钮（原来在鼠标菜单里）
-          const live = sessions.find((x) => x.code === d.code && x.unlockable) ?? null;
+          const live = sessions.find((x) => (d.code ? x.code === d.code : x.direct === (d.address ?? "").trim()) && x.unlockable) ?? null;
           const liveHere = live !== null && live.id === view;
           return (
-            <Fragment key={d.code}>
+            <Fragment key={id}>
               <div className="am-row">
                 <span className="settings-device">
                   <span className="settings-device-icon">
@@ -167,7 +170,7 @@ export function DevicesGroup() {
                       {deviceTitle(d)}
                     </span>
                     <span className="muted small">
-                      {fmtCode(d.code)}
+                      {sub}
                       {has && ` · ${t("settings.devices.unlockSet")}`}
                     </span>
                   </span>
@@ -196,7 +199,7 @@ export function DevicesGroup() {
                     onClick={() => {
                       if (open) close();
                       else {
-                        setEditing(d.code);
+                        setEditing(id);
                         setPw("");
                         setNote(null);
                       }
@@ -204,7 +207,7 @@ export function DevicesGroup() {
                   >
                     {t("settings.devices.unlock")}
                   </button>
-                  <button className="chip-btn" onClick={() => forgetDevice(d.code)}>
+                  <button className="chip-btn" onClick={() => forgetDevice({ code: d.code, address: d.address })}>
                     {t("settings.devices.forget")}
                   </button>
                 </span>
@@ -226,18 +229,18 @@ export function DevicesGroup() {
                       }}
                       onKeyDown={(e) => {
                         e.stopPropagation();
-                        if (e.key === "Enter") void save(d.code, d.hostKey);
+                        if (e.key === "Enter") void save(id, d.hostKey);
                         else if (e.key === "Escape") close();
                       }}
                     />
-                    <button className="chip-btn accent" disabled={pw === ""} onClick={() => void save(d.code, d.hostKey)}>
+                    <button className="chip-btn accent" disabled={pw === ""} onClick={() => void save(id, d.hostKey)}>
                       {t("settings.devices.unlockSave")}
                     </button>
-                    <button className="chip-btn" disabled={!has} onClick={() => void clear(d.code, d.hostKey)}>
+                    <button className="chip-btn" disabled={!has} onClick={() => void clear(id, d.hostKey)}>
                       {t("settings.devices.unlockClear")}
                     </button>
                   </div>
-                  <div className="am-hint">{note && note.code === d.code ? note.text : t("settings.devices.unlockHint")}</div>
+                  <div className="am-hint">{note && note.id === id ? note.text : t("settings.devices.unlockHint")}</div>
                 </div>
               )}
             </Fragment>

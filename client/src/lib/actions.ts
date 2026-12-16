@@ -16,6 +16,11 @@ let pending: RemoteSession | null = null;
  */
 export interface OpenOptions {
   pairing?: string | null;
+  /**
+   * 按地址直连的对方地址（`192.168.1.10:4433`，见 airhand_link::direct::manual）：填了就不经中转信令，
+   * 直接连这个地址；这时 `code` 可以留空（对方记着这台控制端时不用控制码）
+   */
+  direct?: string | null;
 }
 
 /**
@@ -24,7 +29,10 @@ export interface OpenOptions {
  */
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions = {}): Promise<void> {
   const st = store.get();
-  const dup = st.sessions.find((s) => s.code === code);
+  // 按地址直连（`opts.direct`）：地址去空格后为空就是照旧按控制码连
+  const direct = (opts.direct ?? "").trim() || null;
+  // 同一台电脑：按地址连的看地址，按控制码连的看控制码
+  const dup = st.sessions.find((s) => (direct ? s.direct === direct : s.direct === null && s.code === code));
   if (dup) {
     if (st.view === "new") store.closeDraft();
     store.setView(dup.id);
@@ -36,11 +44,11 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   }
   if (!st.draft) store.newTab();
   if (store.get().draft?.busy) return;
-  store.patchDraft({ digits: code.split(""), busy: true, error: null });
+  store.patchDraft({ digits: direct ? [] : code.split(""), busy: true, error: null });
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
   // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
-  const saved = st.devices.find((d) => d.code === code);
-  const s = new RemoteSession(code, settings, saved, opts.pairing);
+  const saved = devices.findDevice(st.devices, { code, address: direct });
+  const s = new RemoteSession(code, settings, saved, opts.pairing, direct);
   pending = s;
   try {
     await s.open();
@@ -82,7 +90,7 @@ export function reopenLast() {
   const r = store.get().recent[0];
   if (!r) return;
   store.newTab();
-  void openSession(r.code, r.settings);
+  void openSession(r.code, r.settings, { direct: r.direct });
 }
 
 // ── 我的设备 ──
@@ -95,7 +103,9 @@ export async function loadDevices() {
   });
   // 读的时候控制台里可能已经记下了新连上的（很少见）：合在一起
   const now = store.get().devices;
-  const merged = list ? devices.sortDevices([...now, ...list.filter((d) => !now.some((x) => x.code === d.code))]) : now;
+  const merged = list
+    ? devices.sortDevices([...now, ...list.filter((d) => !now.some((x) => devices.isDevice(x, d)))])
+    : now;
   store.setDevices(merged.slice(0, devices.MAX_DEVICES), list !== null);
   if (list && now.length > 0) saveDevices();
 }
@@ -127,10 +137,14 @@ function setDevices(list: SavedDevice[]) {
   saveDevices();
 }
 
+/** 这台会话在「我的设备」里怎么认：按地址连的还要带上地址（它可能没有控制码） */
+const sessionRef = (s: RemoteSession): devices.DeviceRef => ({ code: s.code, address: s.direct });
+
 /** 连上了：记下这台电脑（名字、系统、重连凭证、画质、鼠标模式、时间） */
 export function rememberSession(s: RemoteSession) {
   const seen = {
     code: s.code,
+    address: s.direct,
     name: s.hostName,
     os: s.hostOs,
     resume: s.resumeToken,
@@ -144,17 +158,22 @@ export function rememberSession(s: RemoteSession) {
 
 /** 画质改了：下次用同样的画质连（只更新已经记下的） */
 function rememberQuality(s: RemoteSession) {
-  setDevices(devices.patchDevice(store.get().devices, s.code, { quality: s.settings }));
+  setDevices(devices.patchDevice(store.get().devices, sessionRef(s), { quality: s.settings }));
 }
 
 /** 输入偏好按设备记住（只更新已经记下的） */
 function rememberInputSettings(s: RemoteSession) {
-  setDevices(devices.patchDevice(store.get().devices, s.code, { mouse: s.mouseMode, swapCtrlCommand: s.swapCtrlCommand }));
+  setDevices(
+    devices.patchDevice(store.get().devices, sessionRef(s), {
+      mouse: s.mouseMode,
+      swapCtrlCommand: s.swapCtrlCommand,
+    }),
+  );
 }
 
-export const renameDevice = (code: string, name: string) =>
-  setDevices(devices.renameDevice(store.get().devices, code, name));
-export const forgetDevice = (code: string) => setDevices(devices.forgetDevice(store.get().devices, code));
+export const renameDevice = (ref: devices.DeviceRef, name: string) =>
+  setDevices(devices.renameDevice(store.get().devices, ref, name));
+export const forgetDevice = (ref: devices.DeviceRef) => setDevices(devices.forgetDevice(store.get().devices, ref));
 export const restoreDevice = (d: SavedDevice) => setDevices(devices.restoreDevice(store.get().devices, d));
 
 /** 等正在保存的存完（关闭控制台之前） */

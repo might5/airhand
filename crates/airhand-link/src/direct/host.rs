@@ -1,7 +1,8 @@
 //! 被控端的直连（见 [`super`] 的模块说明）。
 //!
 //! * [`DirectHub`]：被控端和服务器的一条连接上一个。在连中转的 endpoint 上接受控制端连过来的直连，按控制端证书的指纹
-//!   交给那个会话（有会话在发候选地址时才接受：被控端不是一台随便能连的服务器）；
+//!   交给那个会话（有会话在发候选地址时才接受：被控端不是一台随便能连的服务器）；`[direct].accept` 开着时也接
+//!   没有会话在等的连接（手动地址直连，见 [`super::manual`]：那里把首帧读出来交给 `host` 的主循环起会话）。
 //! * [`run`]：每个会话一个任务。会话开始之后发一轮候选地址（[`HostMsg::Direct`]，带着本端证书的指纹），等控制端回答
 //!   （带着它的指纹）、打洞、等它连过来（它可能从好几个地址都连上了：用它开了流的那一条，见 [`chosen`]）；
 //!   通了之后接到会话的 [`Paths`] 上，每 [`PROBE_EVERY`] 在两条路上各探测一次（`HostDatagram::Probe`），
@@ -15,16 +16,16 @@ use std::time::Duration;
 use airhand_proto::SessionLane;
 use airhand_proto::handshake::RoutePolicy;
 use airhand_proto::session::{DirectOffer, HostDatagram, HostMsg, PathReport, PathState};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use quinn::{Connection, Endpoint, RecvStream};
-use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
 use super::select::{PROBE_EVERY, Selector, Switch};
 use super::tls::{self, Cert};
-use super::{Punch, Via, candidates, usable};
+use super::{Punch, Via, candidates, manual, usable};
 use crate::clock::now_us;
 use crate::host::{Acks, Outbox, Request};
 use crate::lanes::{Feed, accept_direct, open_lane};
@@ -59,6 +60,47 @@ pub struct DirectHub {
     state: Mutex<HubState>,
     /// 有会话开始等控制端了
     expected: Notify,
+    /// 允许手动地址直连（配置里的 `[direct].accept`）：没有会话在等的入站连接也接
+    manual: ManualAccept,
+}
+
+/// 手动地址直连的入站（配置里的 `[direct].accept`，见 [`super::manual`]）。
+///
+/// 关着时和没有手动直连之前完全一样：一个入站连接都不接。开着时同一时间只接一条——没有服务器在中间
+/// 撮合，来的是谁也不知道，接两条也不会有两个会话在等它们。
+pub struct ManualAccept {
+    /// 接不接
+    enabled: bool,
+    /// 名额：手动直连的会话结束才放（挂在 [`manual::Arrival`] 上，跟着会话走）
+    permits: Arc<Semaphore>,
+    /// 接到了（握手的第一条消息读出来了）交给谁：`host` 的主循环，由它起会话
+    arrivals: mpsc::Sender<manual::Arrival>,
+    /// 没认成功的连接退避、连错太多次锁一会儿
+    gate: Arc<manual::ManualGate>,
+}
+
+impl ManualAccept {
+    /// 收手动直连
+    pub fn new(arrivals: mpsc::Sender<manual::Arrival>, gate: Arc<manual::ManualGate>) -> Self {
+        Self {
+            enabled: true,
+            permits: Arc::new(Semaphore::new(1)),
+            arrivals,
+            gate,
+        }
+    }
+
+    /// 不收（`[direct].accept` 关着）
+    pub fn off() -> Self {
+        // 收端已经丢掉：真有人发也只会失败（关着时一个连接都不会走到那一步）
+        let (arrivals, _) = mpsc::channel(1);
+        Self {
+            enabled: false,
+            permits: Arc::new(Semaphore::new(0)),
+            arrivals,
+            gate: Arc::new(manual::ManualGate::new()),
+        }
+    }
 }
 
 /// 交给每个会话的直连（[`crate::host::Incoming::direct`]）
@@ -89,11 +131,12 @@ impl Drop for Expecting {
 
 impl DirectHub {
     /// 在被控端和服务器的连接上开始接受直连（`endpoint`、`punch`、`relay` 是 [`crate::net::Signal`] 里的）。
-    /// 返回的任务丢掉时停止
+    /// `manual`：也让没人在等的连接进来（手动地址直连，见 [`super::manual`]）。返回的任务丢掉时停止
     pub fn start(
         endpoint: &Endpoint,
         punch: &Punch,
         relay: &Connection,
+        manual: ManualAccept,
     ) -> Result<(Arc<Self>, OwnedTask<()>)> {
         let cert = Cert::generate()?;
         endpoint.set_server_config(Some(tls::server_config(&cert)?));
@@ -104,9 +147,24 @@ impl DirectHub {
             cert,
             state: Mutex::default(),
             expected: Notify::new(),
+            manual,
         });
         let task = OwnedTask(tokio::spawn(hub.clone().accept()));
         Ok((hub, task))
+    }
+
+    /// 手动地址直连开着时，对方该填的地址（本机活动网卡的 IPv4 + 这个 endpoint 的端口）。
+    ///
+    /// 端口每次启动都可能不同（endpoint 是临时的），所以只能从 `local_addr` 现取；
+    /// 关着 `[direct].accept` 时给空：开着端口也没人接，界面上不写出来免得让人白填
+    pub fn manual_addrs(&self) -> Vec<SocketAddr> {
+        if !self.manual.enabled {
+            return Vec::new();
+        }
+        let Ok(local) = self.endpoint.local_addr() else {
+            return Vec::new();
+        };
+        super::interfaces::manual(local.port())
     }
 
     fn offering(self: &Arc<Self>) -> Offering {
@@ -125,8 +183,25 @@ impl DirectHub {
         let arriving = Arc::new(Semaphore::new(MAX_ARRIVING));
         while let Some(incoming) = self.endpoint.accept().await {
             let wanted = self.state.lock().unwrap().offering > 0;
+            // 手动地址直连来的连接：没有会话在等它，`[direct].accept` 开着才接，同一时间只接一条
+            // （关着的时候连名额都不占：不然这里会把没人等的连接当成手动直连接进来）
+            let manual = if self.manual.enabled {
+                self.manual.permits.clone().try_acquire_owned().ok()
+            } else {
+                None
+            };
+            let busy = self.manual.enabled && manual.is_none();
+            let is_manual = manual.is_some();
             let permit = arriving.clone().try_acquire_owned();
-            let (true, Ok(permit)) = (wanted, permit) else {
+            let (true, Ok(permit)) = (wanted || is_manual, permit) else {
+                if busy {
+                    // 已经有一条手动直连在进行：拒掉新的，并且算一次没成功（反复连的话会被节流一会儿）
+                    self.manual.gate.fail();
+                    debug!(
+                        from = %incoming.remote_address(),
+                        "a manual direct connection is already in progress"
+                    );
+                }
                 incoming.refuse();
                 continue;
             };
@@ -134,8 +209,11 @@ impl DirectHub {
             tokio::spawn(async move {
                 let _permit = permit;
                 let from = incoming.remote_address();
-                match tokio::time::timeout(CONNECT_TIMEOUT, hub.arrive(incoming)).await {
+                match tokio::time::timeout(CONNECT_TIMEOUT, hub.arrive(incoming, manual)).await {
                     Ok(Ok(())) => {}
+                    Ok(Err(e)) if is_manual => {
+                        debug!(%from, "a manual direct connection failed: {e:#}");
+                    }
                     Ok(Err(e)) => debug!(%from, "refused a direct connection: {e:#}"),
                     Err(_) => debug!(%from, "a direct connection isn't expected by any session"),
                 }
@@ -143,10 +221,18 @@ impl DirectHub {
         }
     }
 
-    /// 控制端连过来：握手，按它证书的指纹交给在等它的会话（会话可能还没收到它的回答：等一会儿）
-    async fn arrive(&self, incoming: quinn::Incoming) -> Result<()> {
+    /// 控制端连过来：握手，按它证书的指纹交给在等它的会话（会话可能还没收到它的回答：等一会儿）。
+    /// `manual`：手动地址直连（[`super::manual`]）来的连接占的名额：没有会话在等，认出来之后交给 `host` 的主循环
+    async fn arrive(
+        &self,
+        incoming: quinn::Incoming,
+        manual: Option<OwnedSemaphorePermit>,
+    ) -> Result<()> {
         let conn = incoming.accept()?.await?;
         let fp = tls::peer_fingerprint(&conn).context("no client certificate")?;
+        if let Some(permit) = manual {
+            return self.arrive_manual(conn, permit).await;
+        }
         loop {
             let expected = self.expected.notified();
             let to = self.state.lock().unwrap().expecting.get(&fp).cloned();
@@ -155,6 +241,34 @@ impl DirectHub {
             }
             expected.await;
         }
+    }
+
+    /// 手动地址直连进来的一条连接：把握手的第一条消息读出来，交给 `host` 的主循环起会话。
+    ///
+    /// 认不认它由会话里的端到端握手决定（认证不在这一层，这里只有 TLS 的通道）：所以这里只做
+    /// "读第一帧 + 限流"，剩下的和经中转来的会话走同一条路（见 [`crate::host::Incoming`]）。
+    async fn arrive_manual(&self, conn: Connection, permit: OwnedSemaphorePermit) -> Result<()> {
+        let from = conn.remote_address();
+        self.manual.gate.begin().map_err(anyhow::Error::new)?;
+        let (router, router_task, init) =
+            manual::manual_respond(&conn).await.map_err(anyhow::Error::new)?;
+        info!(ip = %from, "a manual direct connection is ready: starting a session");
+        let arrival = manual::Arrival {
+            conn,
+            router,
+            router_task,
+            init,
+            peer_ip: from,
+            permit,
+        };
+        self.manual
+            .arrivals
+            .send(arrival)
+            .await
+            .map_err(|_| anyhow!("the host isn't taking manual direct connections"))?;
+        // 会话交给主循环了：退避从头算（之后被控制端拒绝是会话自己的事，见 `host::session`）
+        self.manual.gate.ok();
+        Ok(())
     }
 }
 

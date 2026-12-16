@@ -49,6 +49,10 @@ const MAX_CODE: usize = 1024;
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub code: String,
+    /// 按地址直连记住的设备：内网 / 公网 IP 或者域名（见 `airhand_link::direct::manual`）。
+    /// 有它时 `code` 可以是空的（已经配对过的设备不用控制码）
+    #[serde(default)]
+    pub address: Option<String>,
     /// 用户起的名字（为空时显示对方的设备名）
     #[serde(default)]
     pub alias: Option<String>,
@@ -94,14 +98,32 @@ fn clip(s: &str) -> String {
     s.trim().chars().take(MAX_TEXT).collect()
 }
 
+/// 按地址直连的地址（去掉两头的空白；空字符串算没填）
+fn address_of(d: &Device) -> Option<String> {
+    d.address
+        .as_deref()
+        .map(clip)
+        .filter(|a| !a.is_empty())
+}
+
+/// 一台设备按什么认：有控制码按控制码，没有的按直连地址（见 [`Device::address`]）
+fn key_of(d: &Device) -> Option<String> {
+    if valid_code(&d.code) {
+        return Some(d.code.clone());
+    }
+    address_of(d)
+}
+
 /// 整理控制台发来的列表：去掉无效的、重复的，按最后连接时间排序，最多 [`MAX`] 台
 pub fn normalize(mut list: Vec<Device>) -> Vec<Device> {
-    list.retain(|d| valid_code(&d.code));
+    // 没有控制码、但记住了直连地址的也算（已经配对过的设备不用控制码）
+    list.retain(|d| key_of(d).is_some());
     list.sort_by_key(|d| std::cmp::Reverse(d.last_used));
     let mut seen = std::collections::HashSet::new();
-    list.retain(|d| seen.insert(d.code.clone()));
+    list.retain(|d| seen.insert(key_of(d).unwrap_or_default()));
     list.truncate(MAX);
     for d in &mut list {
+        d.address = address_of(d);
         d.name = clip(&d.name);
         d.os = clip(&d.os);
         d.alias = d.alias.as_deref().map(clip).filter(|a| !a.is_empty());
@@ -150,13 +172,23 @@ fn from_table(t: &Table) -> Option<Device> {
             .map(clip)
             .unwrap_or_default()
     };
-    let code = t.get("code")?.as_str()?.trim().to_string();
-    if code.is_empty() || code.len() > MAX_CODE {
+    let code = t
+        .get("code")
+        .and_then(Item::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if code.len() > MAX_CODE {
+        return None;
+    }
+    // 直连记住的设备：没有控制码，只有地址
+    let address = t.get("address").and_then(Item::as_str).map(clip).filter(|a| !a.is_empty());
+    if (code.is_empty() && address.is_none()) || code.contains(['\n', '\r']) {
         return None;
     }
     let alias = str_of("alias");
     Some(Device {
         code,
+        address,
         alias: (!alias.is_empty()).then_some(alias),
         name: str_of("name"),
         os: str_of("os"),
@@ -208,9 +240,17 @@ fn quality_from(item: &Item) -> Option<QualitySettings> {
 /// 解不开（别的账户保存的、坏了的）返回 `None`
 fn open(mut d: Device) -> Option<Device> {
     if !valid_code(&d.code) {
-        d.code = crate::config::secret::open_device_code(&d.code).ok()?;
+        // 按地址直连记住的设备可以没有控制码：靠地址和记着的公钥连（`code` 空着）。
+        // 只有真的是空的才算：加密过的 `code` 是别的账户存的，解不开就不该当成本账户的设备
+        let direct = d.code.is_empty() && address_of(&d).is_some();
+        if !direct {
+            d.code = crate::config::secret::open_device_code(&d.code).ok()?;
+        }
         if !valid_code(&d.code) {
-            return None;
+            if !direct {
+                return None;
+            }
+            d.code.clear();
         }
     }
     Some(d)
@@ -241,18 +281,31 @@ pub fn for_file(mine: Vec<Device>) -> Result<Vec<Device>> {
 }
 
 fn seal(mut d: Device) -> Result<Device> {
-    d.code = crate::config::secret::seal_device_code(&d.code)?;
+    // 直连记住的设备没有控制码，不用加密（空串加密出来也是空的，还白跑一次 DPAPI）
+    if !d.code.is_empty() {
+        d.code = crate::config::secret::seal_device_code(&d.code)?;
+    }
     Ok(d)
 }
 
 /// 写进 config.toml 的一项。文字太长、`code` 不像样的直接丢掉（Windows 上这份列表来自命名管道，要再检查一遍）
 pub fn to_table(d: &Device) -> Option<Table> {
     let code = d.code.trim();
-    if code.is_empty() || code.len() > MAX_CODE || code.contains(['\n', '\r']) {
+    if code.len() > MAX_CODE || code.contains(['\n', '\r']) {
+        return None;
+    }
+    let address = address_of(d);
+    // 既没有控制码、也没有直连地址的没意义
+    if code.is_empty() && address.is_none() {
         return None;
     }
     let mut t = Table::new();
-    t["code"] = toml_edit::value(code);
+    if !code.is_empty() {
+        t["code"] = toml_edit::value(code);
+    }
+    if let Some(a) = &address {
+        t["address"] = toml_edit::value(a);
+    }
     t["name"] = toml_edit::value(clip(&d.name));
     if let Some(a) = d.alias.as_deref().map(clip).filter(|a| !a.is_empty()) {
         t["alias"] = toml_edit::value(a);
@@ -361,6 +414,7 @@ mod tests {
     fn device(code: &str, last_used: i64) -> Device {
         Device {
             code: code.into(),
+            address: None,
             alias: None,
             name: format!("PC-{code}"),
             os: "Windows 11".into(),
@@ -494,5 +548,25 @@ name = "no code"
             ..device("482913", 1)
         };
         assert_eq!(open(broken), None);
+    }
+
+    /// 按地址直连记住的设备：没有控制码，靠地址认出它，写进 config.toml 再读回来也还在
+    #[test]
+    fn direct_address_without_code() {
+        let mut d = device("", 1_762_597_230_000);
+        d.address = Some(" 192.168.1.10:4433 ".into());
+        // 没有控制码、有地址的能留（iname 缺、resume 之类都不用）
+        let normalized = normalize(vec![d.clone()]);
+        assert_eq!(normalized.len(), 1);
+        assert_eq!(normalized[0].code, "");
+        assert_eq!(normalized[0].address.as_deref(), Some("192.168.1.10:4433"));
+        // 存下来再读回来还是它（open 不会因为 code 空就把它丢掉）
+        let back = from_table(&to_table(&normalized[0]).unwrap()).unwrap();
+        assert_eq!(back.address.as_deref(), Some("192.168.1.10:4433"));
+        assert_eq!(back.code, "");
+        // 既没有控制码也没有地址的：不留
+        let mut empty = device("", 1);
+        empty.address = None;
+        assert!(normalize(vec![empty]).is_empty());
     }
 }

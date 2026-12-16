@@ -114,6 +114,9 @@ pub struct Settings {
     /// 见 `host::virtual_display`）。
     /// 模板里没有它：要禁止时手动写上 `privacy_mode = false`
     pub privacy_mode: bool,
+    /// 允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（`[direct].accept`，被控端）。
+    /// 默认关闭：打开后这台电脑的直连端口对能连上它的人开放。见 [`direct_accept`]
+    pub direct_accept: bool,
     /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_lock_on_end`]，马上生效，不用重新启动）
     pub lock_on_end: bool,
@@ -151,6 +154,7 @@ impl Default for Settings {
             autostart: true,
             language: None,
             privacy_mode: true,
+            direct_accept: false,
             lock_on_end: true,
             prevent_sleep: false,
             auto_unlock: false,
@@ -224,6 +228,15 @@ pub fn read_text() -> Option<String> {
     std::fs::read_to_string(path()?).ok()
 }
 
+/// 允许控制端用手动地址（内网 IP / 公网 IP + 端口）直接连这台电脑，不经过中转服务器（`[direct].accept`，默认关）。
+///
+/// 打开后本机的直连端口就对能连上它的人开放（端口转发到公网时对公网也开放）：认证仍然要走端到端握手
+/// （控制码 / 配对码），但这是没有服务器撮合的入站，只在可信的内网里打开。改了要重新启动 Airhand 才生效
+/// （和别的设置一样，见 [`settings`]）
+pub fn direct_accept() -> bool {
+    settings().direct_accept
+}
+
 /// 控制码会不会保存下来（有配置文件）：保存的话，注册时请服务器一直为它保留（`Register::keep`）
 pub fn persistent() -> bool {
     path().is_some()
@@ -269,6 +282,8 @@ pub struct SettingsSnapshot {
     pub pause_awdl: bool,
     /// 允许控制端打开防窥模式
     pub privacy_mode: bool,
+    /// 允许按地址直连（`[direct].accept`）：开着时本机接受没经中转撮合、直接连到端口的控制端。改了要重启才生效
+    pub direct_accept: bool,
     /// 开机自动启动（macOS 上是登录时自动启动的记录）
     pub autostart: bool,
     /// 更新通道：`"stable"`（正式版）或 `"prerelease"`（预发布版）
@@ -286,6 +301,7 @@ impl SettingsSnapshot {
             auto_unlock: s.auto_unlock,
             pause_awdl: s.pause_awdl,
             privacy_mode: s.privacy_mode,
+            direct_accept: s.direct_accept,
             autostart: s.autostart,
             update_channel: s.update_channel.code(),
             check_updates: s.check_updates,
@@ -323,6 +339,7 @@ pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
         "auto_unlock" if same(now.auto_unlock) => return Ok(false),
         "pause_awdl" if same(now.pause_awdl) => return Ok(false),
         "privacy_mode" if same(now.privacy_mode) => return Ok(false),
+        "direct_accept" if same(now.direct_accept) => return Ok(false),
         "autostart" if same(now.autostart) => return Ok(false),
         "check_updates" if same(now.check_updates) => return Ok(false),
         "update_channel" if value.as_str() == Some(now.update_channel) => return Ok(false),
@@ -343,6 +360,7 @@ pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
                     privacy_mode_note,
                 );
             }
+            "direct_accept" => put_direct(doc, bool_of(key, value)?),
             "autostart" => put_autostart(doc, bool_of(key, value)?),
             "check_updates" => put_check_updates(doc, bool_of(key, value)?),
             "update_channel" => {
@@ -383,6 +401,13 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("privacy_mode").and_then(|v| v.as_bool()) {
         s.privacy_mode = v;
+    }
+    if let Some(v) = doc
+        .get("direct")
+        .and_then(|t| t.get("accept"))
+        .and_then(|v| v.as_bool())
+    {
+        s.direct_accept = v;
     }
     if let Some(v) = doc.get("lock_on_end").and_then(|v| v.as_bool()) {
         s.lock_on_end = v;
@@ -740,6 +765,13 @@ autostart = true
 # 托盘菜单"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
 # secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Airhand 能解开
 [code]
+
+# 手动地址直连：允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（控制端那边手动填地址）。
+# 默认关闭。打开后，这台电脑的直连端口对能连上它的人开放（端口转发到公网时对公网也开放），
+# 谁都能来试认证；认证仍然要过端到端握手（控制码 / 配对码），但只在可信的内网里打开。
+# 改了要重新启动 Airhand 才生效
+[direct]
+accept = false
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit", then open Airhand again).
 # Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the console's "My devices"); your edits and comments are kept.
@@ -761,6 +793,13 @@ autostart = true
 # "Change control code" in the tray menu gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
 [code]
+
+# Manual direct connection: let a controller reach this computer by "LAN IP / public IP + port" without going through the relay server (the controller types the address in by hand).
+# Off by default. When it's on, this computer's direct port is reachable for anyone who can connect to it (also from the internet once the port is forwarded) and anyone can try to authenticate;
+# authentication still goes through the end-to-end handshake (control code / pairing code), but only turn it on inside a trusted network.
+# Restart Airhand after changing it
+[direct]
+accept = false
 "#
     )
 }
@@ -794,6 +833,13 @@ fn template_user(server: &str, fp: &str) -> String {
 # 菜单里"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
 # secret 是取回这个控制码的凭据
 [code]
+
+# 手动地址直连：允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（控制端那边手动填地址）。
+# 默认关闭。打开后，这台电脑的直连端口对能连上它的人开放（端口转发到公网时对公网也开放），
+# 谁都能来试认证；认证仍然要过端到端握手（控制码 / 配对码），但只在可信的内网里打开。
+# 改了要重新启动 Airhand 才生效
+[direct]
+accept = false
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
 # Airhand maintains this file (it saves the control code, the UI language and the console's "My devices"); your edits and comments are kept.
@@ -812,6 +858,13 @@ fn template_user(server: &str, fp: &str) -> String {
 # "Change control code" in the menu gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code
 [code]
+
+# Manual direct connection: let a controller reach this computer by "LAN IP / public IP + port" without going through the relay server (the controller types the address in by hand).
+# Off by default. When it's on, this computer's direct port is reachable for anyone who can connect to it (also from the internet once the port is forwarded) and anyone can try to authenticate;
+# authentication still goes through the end-to-end handshake (control code / pairing code), but only turn it on inside a trusted network.
+# Restart Airhand after changing it
+[direct]
+accept = false
 "#
     )
 }
@@ -903,6 +956,13 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("check_updates").and_then(Item::as_bool) {
         put_check_updates(&mut doc, on);
+    }
+    if let Some(on) = old
+        .get("direct")
+        .and_then(|t| t.get("accept"))
+        .and_then(Item::as_bool)
+    {
+        put_direct(&mut doc, on);
     }
     if let (Some(from), Some(to)) = (
         old.get("code").and_then(Item::as_table_like),
@@ -1315,6 +1375,21 @@ fn theme_note() -> String {
         "# 主窗口的外观：\"system\"（跟随系统，默认）、\"light\"（浅色）或 \"dark\"（深色）。在主窗口的设置里切换时记下\n",
         "# Look of the main window: \"system\" (follow the system, the default), \"light\" or \"dark\". Saved when you switch it in the main window's settings\n"
     )
+}
+
+/// 写入 `[direct].accept`（模板里有它：默认关。重新生成配置文件时接着用手动改成的值）
+fn put_direct(doc: &mut DocumentMut, accept: bool) {
+    match doc.get_mut("direct").and_then(Item::as_table_like_mut) {
+        Some(t) => {
+            t.insert("accept", toml_edit::value(accept));
+        }
+        // 模板里本来就有这一节：走到了这里说明是被删掉了，按整节加回去（这次的说明就没了，用户清楚它在做什么）
+        None => {
+            let mut t = toml_edit::Table::new();
+            t.insert("accept", toml_edit::value(accept));
+            doc.insert("direct", toml_edit::Item::Table(t));
+        }
+    }
 }
 
 /// `update_channel` 前面的说明
@@ -1837,6 +1912,23 @@ pub(crate) mod secret {
 mod tests {
     use super::*;
 
+    /// 手动地址直连的开关：模板里写着、默认关，改成 true 就读得到；重新生成配置文件时接着用改过的值
+    #[test]
+    fn direct_accept_is_off_unless_the_file_says_otherwise() {
+        assert!(!Settings::default().direct_accept);
+        let text = template();
+        assert!(text.contains("[direct]\naccept = false"));
+        assert!(!parse(&text).unwrap().direct_accept);
+        let on = text.replace("accept = false", "accept = true");
+        assert!(parse(&on).unwrap().direct_accept);
+        let again = regenerate(Some(&on)).unwrap().to_string();
+        assert!(parse(&again).unwrap().direct_accept);
+        // 用户把整节删掉了：重新生成时按默认（关）
+        let gone = text.replace("[direct]\naccept = false\n", "");
+        assert!(!parse(&gone).unwrap().direct_accept);
+        assert!(!parse(&regenerate(Some(&gone)).unwrap().to_string()).unwrap().direct_accept);
+    }
+
     /// 第一次连上服务器时记下的指纹：跟着服务器地址走，再记只改值，文件被删掉重新生成时接着用
     #[test]
     fn server_trust_roundtrip_and_survives_regeneration() {
@@ -2060,6 +2152,7 @@ mod tests {
     fn device(code: &str) -> crate::devices::Device {
         crate::devices::Device {
             code: code.into(),
+            address: None,
             alias: None,
             name: format!("PC-{code}"),
             os: "macOS 15.3".into(),

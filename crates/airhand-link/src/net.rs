@@ -37,6 +37,8 @@ use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::future::Future;
+
 use tokio::task::JoinSet;
 use tracing::{info, warn};
 
@@ -256,8 +258,8 @@ fn client_config(expected: Option<[u8; 32]>, seen: Arc<Seen>) -> Result<ClientCo
     Ok(cfg)
 }
 
-/// 解析服务器地址，返回 (全部地址，按连接的先后排好, SNI)。
-async fn resolve(addr: &str) -> Result<(Vec<SocketAddr>, String)> {
+/// 解析服务器地址，返回 (全部地址，按连接的先后排好, SNI)。手动地址直连也要解析用户的输入（见 [`crate::direct::manual`]）
+pub(crate) async fn resolve(addr: &str) -> Result<(Vec<SocketAddr>, String)> {
     let host = addr
         .rsplit_once(':')
         .map(|(h, _)| h)
@@ -333,22 +335,70 @@ async fn attempt(
 }
 
 /// Happy Eyeballs（RFC 8305）：按顺序每隔 250 ms 多试一个地址（前一个失败了马上试下一个），
-/// 先连上的胜出，其余的取消
-async fn connect_any(
+/// 先连上的胜出，其余的取消。手动地址直连也用它（被控端的地址就是这个）
+pub(crate) async fn connect_any(
     server: &str,
     addrs: Vec<SocketAddr>,
     sni: String,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
 ) -> Result<Attempt> {
-    const STAGGER: Duration = Duration::from_millis(250);
-    type Attempts = JoinSet<Result<Attempt>>;
     let sni: Arc<str> = sni.into();
+    race(server, addrs, move |addr| {
+        attempt(addr, sni.clone(), expected, mismatch.clone())
+    })
+    .await
+}
+
+/// 连上手动地址直连的被控端（[`crate::direct::manual`]）：Happy Eyeballs 和上面一样，TLS 用直连那套
+/// （[`crate::direct::tls::client_config_tofu`]：出示本端的证书、接受对面的任何证书，身份由之后的端到端握手认）。
+/// 返回连上的 endpoint、打洞用的句柄和连接
+pub(crate) async fn connect_any_direct(
+    server: &str,
+    addrs: Vec<SocketAddr>,
+    sni: String,
+) -> Result<(Endpoint, Punch, Connection)> {
+    let cert = crate::direct::tls::Cert::generate()?;
+    let config = Arc::new(crate::direct::tls::client_config_tofu(&cert)?);
+    let sni: Arc<str> = sni.into();
+    race(server, addrs, move |addr| {
+        let (sni, config) = (sni.clone(), config.clone());
+        async move {
+            let (socket, punch, runtime) =
+                crate::direct::bind(addr).context("can't create a UDP socket")?;
+            let mut endpoint = Endpoint::new_with_abstract_socket(
+                EndpointConfig::default(),
+                None,
+                socket,
+                runtime,
+            )
+            .context("can't create a QUIC endpoint")?;
+            endpoint.set_default_client_config((*config).clone());
+            let conn = endpoint
+                .connect(addr, &sni)?
+                .await
+                .with_context(|| format!("can't connect to {addr}"))?;
+            Ok((endpoint, punch, conn))
+        }
+    })
+    .await
+}
+
+/// 几个地址一起试：按顺序每隔 `STAGGER` 多试一个（前一个失败了马上试下一个），先连上的胜出，其余的取消
+async fn race<T, F, Fut>(server: &str, addrs: Vec<SocketAddr>, dial: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: Fn(SocketAddr) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<T>> + Send + 'static,
+{
+    const STAGGER: Duration = Duration::from_millis(250);
+    let dial = Arc::new(dial);
     let mut next = addrs.into_iter();
-    let mut tasks: Attempts = JoinSet::new();
+    let mut tasks: JoinSet<Result<T>> = JoinSet::new();
     let mut last_err: Option<anyhow::Error> = None;
-    let spawn = |tasks: &mut Attempts, addr: SocketAddr| {
-        tasks.spawn(attempt(addr, sni.clone(), expected, mismatch.clone()));
+    let spawn = |tasks: &mut JoinSet<Result<T>>, addr: SocketAddr| {
+        let dial = dial.clone();
+        tasks.spawn(async move { dial(addr).await });
     };
     if let Some(addr) = next.next() {
         spawn(&mut tasks, addr);
