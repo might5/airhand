@@ -84,6 +84,12 @@
   --brand: linear-gradient(180deg, var(--brand-1), var(--brand-2));
   /* 压在 --brand 上的字：深色主题下主按钮是白金属，字用近黑 */
   --on-brand: #0b0b0c;
+  /* 画在「自己一块固定深色」上的字与图标（头像块 .avatar、过场球 .turn-orb 这类：
+     底色写死深灰、不随主题变）。这些地方绝不能跟主题走 —— 浅色主题下 --text 是近黑，
+     压在写死的深灰上就是深底深字（1.05:1，等于没有）。语义是「容器恒深、字恒浅」，
+     所以两套主题共用同一组值，浅色块里不覆盖。 */
+  --on-dark: #f1f0ed;
+  --on-dark-2: rgba(241, 240, 237, 0.74);
   /* 唯一的彩色：极克制的暖沙，只用在焦点环和几处强调上 */
   --accent: #cbb896;
   /* 工具条图标的「开启态」高亮（用户要的橙色）：一个图标同时表达三件事里的两件也能分清 ——
@@ -996,26 +1002,39 @@ kbd {
   background: linear-gradient(90deg, var(--brand-1), var(--brand-2));
   transition: width 0.3s ease;
 }
+/* 「保存」「解锁密码（展开态）」「立即更新」这类强调按钮。
+   ⚠️ 底色是 --brand（0.4.13 起收敛成白金属，深色主题下接近纯白），字必须用 --on-brand，
+   绝不能写死 #fff —— 那是「白字压白底」，整颗按钮上的字直接消失（0.4.14 用户反馈的
+   「按钮样式与文字同色、不能识别」就是这里）。浅色主题下 --brand 转深、--on-brand 转白，
+   同一个变量对两套主题都成立。 */
 .chip-btn.accent {
-  color: #fff;
+  color: var(--on-brand);
   border-color: transparent;
   background: var(--brand);
 }
 /* chip-btn 里的图标：普通按钮提亮一档（--text，比文字 --text-2 更亮）；
-   accent（品牌色底、白字）上的图标压一档不透明度——同一块颜色里图标和文字不再糊成一片 */
+   accent（品牌色底）上的图标压一档不透明度——同一块颜色里图标和文字不再糊成一片 */
 .chip-btn > svg {
   color: var(--text);
 }
 .chip-btn.accent > svg {
-  color: #fff;
+  color: var(--on-brand);
   opacity: 0.72;
 }
 .chip-btn:hover:not(.accent) > svg {
   color: var(--text);
 }
 .chip-btn.accent:hover {
-  color: #fff;
+  color: var(--on-brand);
   filter: brightness(1.1);
+}
+/* 不能点时不留一颗半透明的白药丸（白底 + 半透明字同样糊）：回到和 .primary-btn:disabled
+   同一档的中性面板色，字用 --text-3，看得见「这颗按钮现在不能按」 */
+.chip-btn.accent:disabled {
+  opacity: 1;
+  color: var(--text-3);
+  border-color: var(--edge);
+  background: var(--surface-2);
 }
 .chip-btn:disabled {
   opacity: 0.6;
@@ -1251,7 +1270,8 @@ kbd {
   flex-shrink: 0;
   font-weight: 700;
   font-size: 14px;
-  color: var(--text);
+  /* 底色写死深灰，字用 --on-dark（不能跟主题走，浅色主题下 --text 是近黑，会变成深底深字） */
+  color: var(--on-dark);
   background: #171717;
   border: 1px solid var(--edge-2);
   box-shadow: none;
@@ -3041,7 +3061,8 @@ kbd {
   justify-content: center;
   padding: 18px 22px 16px;
   border-radius: 22px;
-  color: var(--text);
+  /* 过场球底色写死深灰：字与图标一律用 --on-dark，别跟着主题变 */
+  color: var(--on-dark);
   background: #16161c;
   border: 1px solid var(--edge-2);
   /* 只留一圈贴身的投影：60px 的大范围暗影铺在过场遮罩上会形成一圈说不清的暗晕 */
@@ -3065,7 +3086,7 @@ kbd {
   height: 72px;
   display: grid;
   place-items: center;
-  color: var(--text);
+  color: var(--on-dark);
 }
 .turn-ring {
   position: absolute;
@@ -3092,13 +3113,13 @@ kbd {
   font-weight: 500;
   letter-spacing: 0.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--text);
+  color: var(--on-dark);
 }
 .turn-label {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 1px;
-  color: var(--text-2);
+  color: var(--on-dark-2);
   max-width: 128px;
   white-space: nowrap;
   overflow: hidden;
@@ -3127,7 +3148,7 @@ kbd {
   font-size: 11.5px;
   line-height: 1.45;
   text-align: center;
-  color: var(--text-3);
+  color: var(--on-dark-2);
 }
 @keyframes turn-spin {
   to { transform: rotate(360deg); }

@@ -181,6 +181,101 @@ for (const [themeName, tokens] of [['dark', dark], ['light', light]]) {
   }
 }
 
+/* ---------------- 检查 1b：品牌底规则上的文字色 ----------------
+ * 0.4.13 把 --brand 收敛成「白金属」（深色主题下近纯白：#faf9f6 → #dedcd6）后，
+ * 任何还写死 #fff 的品牌色按钮都变成**白底白字**——0.4.14 用户反馈的
+ * 「按钮样式与文字同色、不能识别」（设置 → 远程 → 保存 / 解锁密码）就是这么翻的车。
+ * token 级检查抓不到它（--on-brand 本身是达标的），必须逐条规则核对：
+ * 凡是自己铺了 var(--brand*) 底的规则，它的 color 在两套主题下都要过 AA。 */
+function resolveValue(raw, tokens) {
+  const v = raw.trim();
+  const ref = v.match(/^var\((--[a-z0-9-]+)\)$/i);
+  if (ref) return resolve(ref[1], tokens);
+  return parseColor(v);
+}
+
+const brandTextRows = [];
+{
+  const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(noComments))) {
+    const sel = m[1].split(/[{}]/).pop().trim().replace(/\s+/g, ' ');
+    if (!sel || sel.startsWith('@')) continue;
+    const body = m[2];
+    const bgDecl = body.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/);
+    if (!bgDecl || !/var\(--brand(-[123])?\)/.test(bgDecl[1])) continue;
+    const colorDecl = body.match(/(?:^|;)\s*color\s*:\s*([^;]+)/);
+    if (!colorDecl) continue;
+    for (const [themeName, tokens] of [
+      ['dark', dark],
+      ['light', light],
+    ]) {
+      const fg = resolveValue(colorDecl[1], tokens);
+      if (!fg) continue;
+      // 品牌底是渐变：两端都算，取较差的一端
+      const ends = [resolve('--brand-1', tokens), resolve('--brand-2', tokens)].filter(Boolean);
+      if (!ends.length) continue;
+      const worst = ends
+        .map((bg) => ({ bg, ratio: contrast(fg, bg) }))
+        .sort((a, b) => a.ratio - b.ratio)[0];
+      brandTextRows.push({
+        theme: themeName,
+        sel,
+        color: colorDecl[1].trim(),
+        bg: bgDecl[1].trim(),
+        ratio: Math.round(worst.ratio * 100) / 100,
+        passAA: worst.ratio >= 4.5,
+      });
+    }
+  }
+}
+
+/* ---------------- 检查 1c：写死的深底不许跟主题取文字色 ----------------
+ * 反向的同类翻车：容器底色写死成深灰（.avatar #171717、.turn-orb #16161c 这类），
+ * 文字色却用 --text / --text-2 / --text-3。深色主题下侥幸能读，浅色主题一换
+ * （--text 变 #1b1b1e）就成深底深字，整块内容消失。这类容器的语义是「底恒深、字恒浅」，
+ * 必须用 --on-dark / --on-dark-2。 */
+const fixedDarkRows = [];
+{
+  const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  // 浅色主题里已经给这些选择器重新铺了底色的，说明「深底」只是深色主题的形态，
+  // 浅色主题下有另一套（.orb 就是：深色是 #161618 实心球，浅色换成白球）——不该按深底判。
+  const lightOverridden = new Set();
+  for (const sm of noComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = sm[1].split(/[{}]/).pop().trim().replace(/\s+/g, ' ');
+    if (!sel) continue;
+    if (!/(?:^|;)\s*background(?:-color)?\s*:/.test(sm[2])) continue;
+    for (const one of sel.split(',')) {
+      const t = one.trim().replace(/:root\[data-theme=["']light["']\]\s*/g, '').replace(/\s+/g, ' ');
+      if (t && t !== one.trim()) lightOverridden.add(t);
+    }
+  }
+  let m;
+  while ((m = re.exec(noComments))) {
+    const sel = m[1].split(/[{}]/).pop().trim().replace(/\s+/g, ' ');
+    if (!sel || sel.startsWith('@')) continue;
+    const body = m[2];
+    const bgDecl = body.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/);
+    if (!bgDecl || /var\(/.test(bgDecl[1])) continue; // 跟主题走的底色不在此列
+    const bgCol = parseColor(bgDecl[1].trim());
+    if (!bgCol || (bgCol.a ?? 1) < 1) continue;
+    if (luminance(bgCol) > 0.06) continue; // 只认「写死的深底」
+    const colorDecl = body.match(/(?:^|;)\s*color\s*:\s*([^;]+)/);
+    if (!colorDecl) continue;
+    if (!/var\(\s*--text(-2|-3)?\s*\)/.test(colorDecl[1])) continue;
+    const sels = sel.split(',').map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    if (sels.length && sels.every((x) => lightOverridden.has(x))) continue; // 浅色主题另有底色
+    fixedDarkRows.push({
+      sel,
+      color: colorDecl[1].trim(),
+      bg: bgDecl[1].trim(),
+      ratioLight: Math.round(contrast(resolveValue(colorDecl[1], light), bgCol) * 100) / 100,
+    });
+  }
+}
+
 /* ---------------- 检查 2：字号档位 ---------------- */
 
 const fontSizeRe = /font-size\s*:\s*([0-9.]+)(px|rem)/g;
@@ -411,6 +506,8 @@ for (const surface of GLASS_TEXT_SURFACES) {
 
 const fails = contrastRows.filter((r) => !r.passAA);
 const glassFails = glassTextRows.filter((r) => r.problem);
+const brandFails = brandTextRows.filter((r) => !r.passAA);
+const fixedDarkFails = fixedDarkRows;
 
 const report = {
   css: relative(ROOT, CSS_PATH),
@@ -420,6 +517,8 @@ const report = {
     fails,
     worst: [...contrastRows].sort((a, b) => a.ratio - b.ratio).slice(0, 8),
   },
+  brandText: { rows: brandTextRows, fails: brandFails },
+  fixedDarkText: { rows: fixedDarkRows, fails: fixedDarkFails },
   typography: { tiers: fontTiers, tierCount: fontTiers.length, under11px: tinyText },
   glassText: { minAlpha: GLASS_TEXT_MIN_ALPHA, rows: glassTextRows, fails: glassFails },
   motion: { backdropBlurDeclarations: backdropBlurs.length, mediaQueries: mediaQueries.length },
@@ -450,6 +549,18 @@ if (AS_JSON) {
     for (const f of fails) {
       L.push('  ' + f.theme.padEnd(6) + f.fg.padEnd(12) + f.bg.padEnd(10) + f.ratio + ':1');
     }
+  }
+  L.push('');
+  L.push('【品牌底文字】自己铺 var(--brand*) 底的规则，文字色必须过 AA（白底白字的拦网）');
+  L.push(`  检查规则 ${brandTextRows.length} 条，不通过 ${brandFails.length} 条`);
+  for (const r of brandFails) {
+    L.push(`  ❌ ${r.theme} ${r.sel} — color: ${r.color} / background: ${r.bg}（${r.ratio}:1）`);
+  }
+  L.push('');
+  L.push('【固定深底文字】底色写死成深灰的容器，文字必须用 --on-dark，不许跟主题取色');
+  L.push(`  检查规则 ${fixedDarkRows.length} 条，不通过 ${fixedDarkFails.length} 条`);
+  for (const r of fixedDarkFails) {
+    L.push(`  ❌ ${r.sel} — color: ${r.color} / background: ${r.bg}（浅色主题下仅 ${r.ratioLight}:1）`);
   }
   L.push('');
   L.push('【玻璃层文字衬底】behindWindow 玻璃上的文字必须有近实底衬底');
@@ -499,6 +610,8 @@ if (
   STRICT &&
   (fails.length > 0 ||
     glassFails.length > 0 ||
+    brandFails.length > 0 ||
+    fixedDarkFails.length > 0 ||
     !flags.prefersReducedMotion ||
     !flags.focusVisible)
 ) {
