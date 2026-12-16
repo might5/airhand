@@ -87,11 +87,9 @@ export function SettingsPanel({
   return (
     <div className={`settings-layer ${inWindow ? "in-window" : ""}`} role="presentation">
       {/* 遮罩：只把画面压暗、吞掉点击，不响应关闭（习惯性点外面的人有 Esc 和 × 这两条明路）。
-          「只改设置」的窗口里没有别的东西要压暗，也不该让人误以为点外面能退出 */}
-      {inWindow ? (
-        // 顶上这条空白是窗口的拖动区（无边框窗口，和标题栏一样靠 data-tauri-drag-region 拖动）
-        <div className="settings-grip" data-tauri-drag-region />
-      ) : (
+          「只改设置」的窗口里没有别的东西要压暗，也不该让人误以为点外面能退出；
+          那只窗口里面板自己铺满整窗，拖动区由面板头部承担（见下面 header 的 data-tauri-drag-region） */}
+      {!inWindow && (
         <div className="settings-veil" aria-hidden onPointerDown={(e) => e.stopPropagation()} />
       )}
       <div
@@ -101,8 +99,13 @@ export function SettingsPanel({
         aria-label={t("settings.title")}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <header className="settings-head">
-          <h2 className="settings-title">{t("settings.title")}</h2>
+        <header className="settings-head" {...(inWindow ? { "data-tauri-drag-region": true } : {})}>
+          <h2
+            className="settings-title"
+            {...(inWindow ? { "data-tauri-drag-region": true } : {})}
+          >
+            {t("settings.title")}
+          </h2>
           <button className="settings-close" title={t("settings.close")} aria-label={t("settings.close")} onClick={onClose}>
             <IconClose size={16} />
           </button>

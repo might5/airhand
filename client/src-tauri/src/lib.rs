@@ -451,8 +451,13 @@ fn open_console(app: &AppHandle) {
                 #[cfg(target_os = "windows")]
                 {
                     use tauri::window::{Effect, EffectsBuilder};
-                    if let Err(e) =
-                        w.set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
+                    // 「只改设置」的那只窗口不挂系统材质：Mica 是画在窗口矩形上的，
+                    // 而这只窗口里设置页铺满整窗（见 styles.css 的 .settings-layer.in-window），
+                    // 材质只会从面板四角的直角处漏出一点，看着就是一圈多余的边。
+                    // 材质留给控制台——它顶上那条标题栏正需要透出桌面的材质。
+                    if !settings_only
+                        && let Err(e) =
+                            w.set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
                     {
                         warn!("can't apply the system backdrop: {e}");
                     }
@@ -556,6 +561,9 @@ fn promote_settings_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(CONSOLE) {
         let _ = w.set_size(tauri::LogicalSize::new(CONSOLE_W, CONSOLE_H));
         let _ = w.center();
+        // 换回整只控制台：红绿灯要从「设置窗口」的隐藏状态亮回来并摆回标签栏的位置
+        #[cfg(target_os = "macos")]
+        settle_traffic_lights(&w);
         let _ = w.emit(SETTINGS_ONLY_CHANGED, false);
     }
 }
@@ -728,6 +736,17 @@ fn traffic_lights_now(window: &tauri::WebviewWindow) {
     ) else {
         return;
     };
+    // 托盘「设置…」开的那只窗口不要红绿灯：面板铺满整窗（见 styles.css 的 .settings-panel），
+    // 左上是「设置」标题，三个系统按钮没有标题栏可落，浮在那儿就是没擦干净的残留。
+    // 关掉面板有面板自己的 ×，⌘W 也照旧可用；换回控制台时（promote_settings_window）再亮回来。
+    for button in [close.clone(), miniaturize.clone(), zoom.clone()] {
+        if button.isHidden() != settings_only {
+            button.setHidden(settings_only);
+        }
+    }
+    if settings_only {
+        return;
+    }
     let close_rect = close.frame();
     let window_height = ns.frame().size.height;
     // 标题栏容器：关闭按钮 → 按钮组 → 容器（和 tao 一样往上两层）。
