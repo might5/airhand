@@ -238,6 +238,10 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
     // 权限没给全时才有：点了打开系统设置里对应的页面
     #[cfg(target_os = "macos")]
     permission_items(app, &menu)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    // 设置：和原生菜单的「设置…」（Cmd+,）是同一个面板，点这一项直接打开发那个浮层，
+    // 不用先进控制台再找齿轮
+    menu.append(&item(app, "open_settings", tr!("设置…", "Settings…"))?)?;
     menu.append(&item(app, "console", tr!("打开控制台", "Open console"))?)?;
     menu.append(&item(app, "quit", tr!("退出", "Quit"))?)?;
     Ok(menu)

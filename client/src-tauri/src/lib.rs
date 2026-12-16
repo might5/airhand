@@ -78,6 +78,8 @@ pub struct AppState {
     /// 本机的控制码：本进程里的被控端停下再启动（macOS / Linux 打开、关掉控制台）时接着用它
     host_code: HostCode,
     console_opening: AtomicBool,
+    /// 托盘菜单点了「设置…」，而控制台是这一次才打开的：界面挂上之后自己来取（见 [`take_pending_settings`]）
+    open_settings: AtomicBool,
     webview_dirs: Mutex<Vec<PathBuf>>,
     /// Windows 安装版：被控端在系统服务里运行（托盘只负责显示和操作），切换模式不影响它
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -461,6 +463,30 @@ fn open_console(app: &AppHandle) {
     });
 }
 
+/// 托盘菜单「设置…」：把控制台叫到前面，并直接打开设置面板（和原生菜单的 Cmd+, 是同一个面板）。
+///
+/// 被控端模式下没有控制台窗口，这一次是新建的：界面还没挂上监听，事件这会儿发过去会丢，
+/// 所以先把「要打开设置」记下来，界面挂好之后自己来取（见 [`take_pending_settings`]）。
+fn open_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(CONSOLE) {
+        open_console(app);
+        // 和原生菜单的「设置…」走同一条路（见前端 App.tsx 的 menuAction）
+        let _ = w.emit("menu", "settings");
+        return;
+    }
+    app.state::<AppState>()
+        .open_settings
+        .store(true, Ordering::Release);
+    set_mode(app, Mode::Controller);
+}
+
+/// 托盘菜单点了「设置…」、而控制台是这一次才打开的：把这件事交给刚挂上来的界面。
+/// 取一次就清掉（React 严格模式下界面会调用两次，第二次拿到 false，不会重复打开）
+#[tauri::command]
+fn take_pending_settings(state: tauri::State<AppState>) -> bool {
+    state.open_settings.swap(false, Ordering::AcqRel)
+}
+
 fn console_title() -> String {
     tr!("Airhand 控制台", "Airhand Console")
 }
@@ -821,6 +847,8 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
 
         // Windows 安装版从被控端模式打开控制台时，也要启动控制端服务，不能只创建窗口。
         "to_controller" | "console" => set_mode(app, Mode::Controller),
+        // 托盘菜单「设置…」：和原生菜单的「设置…」（Cmd+,）打开的是同一个面板
+        "open_settings" => open_settings(app),
         "to_host" => set_mode(app, Mode::Host),
         "lang_zh" => set_lang(app, Lang::Zh),
         "lang_en" => set_lang(app, Lang::En),
@@ -1586,6 +1614,7 @@ pub fn run() {
             services: Mutex::default(),
             host_code: HostCode::default(),
             console_opening: AtomicBool::new(false),
+            open_settings: AtomicBool::new(false),
             webview_dirs: Mutex::default(),
             service_mode,
             console: Default::default(),
@@ -1602,6 +1631,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             console_url,
             console_ready,
+            take_pending_settings,
             glass::orb_sync,
             glass::glass_rect_sync,
             glass::glass_rect_hide,

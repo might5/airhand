@@ -33,6 +33,13 @@ if (isTauri()) {
     // alpha 0 拨到 1，露出来必须是最终画面，不能再盖着一层要淡出的底
     document.getElementById("boot")?.remove();
     void invoke("console_ready").catch(() => {});
+    // 托盘菜单的「设置…」：窗口是点它才打开的，那一刻界面还没挂上监听，事件发过来会丢，
+    // 后端先把这件事记下，这里取一次（取完就清，见 src-tauri/src/lib.rs 的 take_pending_settings）
+    void invoke<boolean>("take_pending_settings")
+      .then((pending) => {
+        if (pending) store.askSettings();
+      })
+      .catch(() => {});
   };
   const withFonts = () => {
     const fonts = document.fonts;
