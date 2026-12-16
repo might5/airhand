@@ -2,6 +2,7 @@ import { isTauri, invoke } from "@tauri-apps/api/core";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { SETTINGS_MENU } from "./lib/menu";
 import { store } from "./lib/store";
 import "./lib/theme";
 import "./styles.css";
@@ -46,12 +47,15 @@ if (isTauri()) {
   // 托盘菜单的「设置…」：窗口是点它才打开的，那一刻界面还没挂上监听，事件发过来会丢，
   // 后端先把这件事记下，这里取一次（取完就清，见 src-tauri/src/lib.rs 的 take_pending_settings）。
   // "settings-only" = 这一次的窗口只是用来改设置的（不画标签栏和连接页，关掉面板就关窗）。
-  // 要赶在 show() 之前取：窗口是在 console_ready 那一帧才露出来的，晚一步就会先闪一下完整控制台
+  // 这只是兜底：建窗时后端已经把「这是设置窗口」注入成 window.__AIRHAND_SETTINGS_ONLY__，
+  // store 初始化就按它摆好了第一帧（见 lib/store.ts 的 BOOT_SETTINGS_ONLY）。
+  // 真要走到这里，说明后端那会儿没读到标记（例如窗口早就开着、这次是重新点托盘），
+  // 那就直接同步把面板打开 —— 不要再绕着 settingsSignal 转一手，那条路只在组件挂载之后才认账。
   void invoke<"console" | "settings-only" | null>("take_pending_settings")
     .then((pending) => {
       if (!pending) return;
       if (pending === "settings-only") store.setSettingsOnly(true);
-      store.askSettings();
+      store.setOpenMenu(SETTINGS_MENU);
     })
     .catch(() => {})
     .then(() => {

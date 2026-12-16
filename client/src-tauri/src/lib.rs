@@ -344,14 +344,21 @@ fn open_console(app: &AppHandle) {
         let builder = builder
             .title(console_title())
             // 首屏就用当前语言（之后的切换通过 lang-changed 事件通知）
+            // settings_only 也一并注入：界面靠它第一帧就知道自己是「只改设置」的那只窗口，
+            // 直接摆出面板（见前端 lib/store.ts 的 BOOT_SETTINGS_ONLY）——若等 take_pending_settings
+            // 那句异步 invoke 回来，窗口已经露出来一帧了，用户看到的就是「闪一下只剩红绿灯」
             .initialization_script(format!(
-                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?};",
+                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; window.__AIRHAND_SETTINGS_ONLY__ = {:?};",
                 i18n::current().code(),
-                theme.code()
+                theme.code(),
+                settings_only
             ))
             .inner_size(size.0, size.1)
             .min_inner_size(min_size.0, min_size.1)
             .center()
+            // 「只改设置」的窗口建出来先藏着，等网页首帧（console_ready）再显示：它顶上那条空白
+            // 和面板要是分两拍出现，看着就是「闪一下、只剩红绿灯」。控制台仍然一建好就显示
+            .visible(!settings_only)
             .incognito(true)
             .disable_drag_drop_handler()
             .theme(theme.native())
@@ -397,8 +404,8 @@ fn open_console(app: &AppHandle) {
             //      目标圆心 26 → y 取 29，正落在 52px 标签栏（--titlebar-h）的中线上。
             // 整组占宽 = 左边缘 19 + 3×14 + 2×9 = 79px（样式里的 ::after 遮罩按这个宽度对齐）。
             .traffic_light_position(tauri::LogicalPosition::new(
-                TRAFFIC_LIGHT_INSET.0,
-                TRAFFIC_LIGHT_INSET.1,
+                traffic_light_inset(settings_only).0,
+                traffic_light_inset(settings_only).1,
             ));
         #[cfg(target_os = "windows")]
         let builder = builder
@@ -461,20 +468,50 @@ fn open_console(app: &AppHandle) {
                 {
                     let target = w.clone();
                     let handle = w.clone();
+                    // 「只改设置」的窗口先藏着：它顶上要留一条空给红绿灯（.settings-grip），
+                    // 面板还没画出来就先露一块空底、再让面板浮上来，就是用户说的「闪一下只剩红绿灯」。
+                    // 等网页首帧（console_ready）再显示，露出来就是最终画面。
+                    // 控制台照旧一建好就显示：它是整窗实底，网页没画好也不难看，早显示反而少一次等待。
+                    let reveal = !settings_only;
                     let _ = handle.run_on_main_thread(move || {
                         layout_title_bar(&target);
                         traffic_lights_now(&target);
                         // 先关掉网页层自己的白底，否则它会把 webview 之下的功能层玻璃盖住
                         glass::clear_webview_background(target.app_handle(), CONSOLE);
-                        let _ = target.show();
-                        let _ = target.set_focus();
+                        if reveal {
+                            let _ = target.show();
+                            let _ = target.set_focus();
+                        }
                         settle_traffic_lights(&target);
                     });
+                    if !reveal {
+                        let fallback = w.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1500));
+                            // 网页没能上报首帧（脚本出错之类）时不能把窗口永远藏着
+                            if !matches!(fallback.is_visible(), Ok(true)) {
+                                let _ = fallback.show();
+                                let _ = fallback.set_focus();
+                            }
+                        });
+                    }
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
-                    let _ = w.show();
-                    let _ = w.set_focus();
+                    // 同 macOS：设置窗口等网页首帧（console_ready）再露出来，别先给一块空底
+                    if !settings_only {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    } else {
+                        let fallback = w.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(1500));
+                            if !matches!(fallback.is_visible(), Ok(true)) {
+                                let _ = fallback.show();
+                                let _ = fallback.set_focus();
+                            }
+                        });
+                    }
                 }
             }
             Err(e) => warn!("can't open the console: {e}"),
@@ -524,16 +561,21 @@ fn promote_settings_window(app: &AppHandle) {
 }
 
 /// 托盘菜单点了「设置…」、而控制台是这一次才打开的：把这件事交给刚挂上来的界面。
-/// 取一次就清掉（React 严格模式下界面会调用两次，第二次拿到 None，不会重复打开）。
+/// 取一次就清掉 `open_settings`（React 严格模式下界面会调用两次，第二次拿到 None，不会重复打开）。
 ///
 /// 返回 `"settings-only"` 表示这一次的窗口只是为了改设置（见 [`open_settings`]），
 /// `"console"` 是以前的行为：打开一整只控制台并展开设置面板。
+///
+/// 注意这里**不动** `settings_only`：它描述的是「这只窗口现在是不是设置窗口」，
+/// 要一直留到窗口关掉（见 [`on_console_destroyed`]）或换成整只控制台（见 [`promote_settings_window`]）。
+/// 以前在这里把它 swap 成 false，结果界面已经按设置窗口渲染、后端却记成普通窗口，
+/// 托盘里再点「打开控制台」就不换尺寸了。
 #[tauri::command]
 fn take_pending_settings(state: tauri::State<AppState>) -> Option<&'static str> {
     if !state.open_settings.swap(false, Ordering::AcqRel) {
         return None;
     }
-    Some(if state.settings_only.swap(false, Ordering::AcqRel) {
+    Some(if state.settings_only.load(Ordering::Acquire) {
         "settings-only"
     } else {
         "console"
@@ -563,6 +605,25 @@ fn console_ready(window: tauri::WebviewWindow) {
 /// （tao 的 y 不是按钮坐标，见建窗处 `traffic_light_position` 的注释）。建窗和重放都用它。
 #[cfg(target_os = "macos")]
 const TRAFFIC_LIGHT_INSET: (f64, f64) = (19.0, 29.0);
+
+/// 托盘「设置…」开的那只小窗口里红绿灯的位置（macOS）。
+///
+/// 那只窗口没有标签栏，顶上只是一条留给拖动的空白（样式里的 `.settings-grip`，56px），
+/// 面板从 56px 处开始。红绿灯要和面板拉开距离、并且正好居中在这条空白里：
+/// 圆心落在 28px（y = 圆心 + 3 ≈ 31，见 TRAFFIC_LIGHT_INSET 上关于斜率的说明）。
+/// 以前和控制台共用 29，圆心只到 26 不到，按钮几乎贴着面板上边，看着憋。
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_INSET_SETTINGS: (f64, f64) = (19.0, 31.0);
+
+/// 这一次建窗 / 重放该用哪组红绿灯位置：设置窗口走上面那组，控制台照旧。
+#[cfg(target_os = "macos")]
+fn traffic_light_inset(settings_only: bool) -> (f64, f64) {
+    if settings_only {
+        TRAFFIC_LIGHT_INSET_SETTINGS
+    } else {
+        TRAFFIC_LIGHT_INSET
+    }
+}
 
 /// 系统默认的圆心间距（关闭 → 最小化）。只在按钮当前间距量不出来时兜底用。
 #[cfg(target_os = "macos")]
@@ -653,7 +714,13 @@ fn traffic_lights_now(window: &tauri::WebviewWindow) {
     let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
         return;
     };
-    let (x, y) = TRAFFIC_LIGHT_INSET;
+    // 这只窗口是控制台还是「只改设置」的那只：两组的红绿灯高度不一样（见 TRAFFIC_LIGHT_INSET_SETTINGS）
+    let settings_only = window
+        .app_handle()
+        .state::<AppState>()
+        .settings_only
+        .load(Ordering::Acquire);
+    let (x, y) = traffic_light_inset(settings_only);
     let (Some(close), Some(miniaturize), Some(zoom)) = (
         ns.standardWindowButton(NSWindowButton::CloseButton),
         ns.standardWindowButton(NSWindowButton::MiniaturizeButton),

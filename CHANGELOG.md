@@ -3,6 +3,18 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.10-rc.15 — 2026-12-16
+
+### 修复
+
+- **托盘「设置…」第一次点，窗口闪一下就只剩红绿灯，得再点一次才出来**：这只小窗口以前要等前端那句异步 `take_pending_settings` 回来，才知道自己是「只改设置」的那只——可窗口在那之前早就显示了，第一帧就是空控制台；等标记回来界面切成「只改设置」时面板又还没挂上，于是露出一只只有红绿灯的空壳，再点一次托盘（走 `menu` 事件）面板才补上来。现在分三处堵住：建窗时把 `settings_only` 直接注入成 `window.__AIRHAND_SETTINGS_ONLY__`，`store` 初始化就按它摆好第一帧（面板同时直接展开，不再绕 `settingsSignal` 转一手）；这只窗口建出来先 `visible(false)`，等网页首帧（`console_ready`）再显示，露出来就是最终画面；另外挂一条 1.5 秒的兜底显示，网页万一没上报首帧也不会把窗口永远藏着。控制台仍是一建好就显示。
+- **设置窗口的红绿灯几乎贴住面板上边**：这只窗口没有标签栏，顶上只有一条留给拖动的空白（`.settings-grip`）。空白从 40px 加到 56px，并给设置窗口单独一组红绿灯位置（`TRAFFIC_LIGHT_INSET_SETTINGS`，圆心 28px），正好居中在这条空白的正中，上下都留出余量。
+- **小窗口里点「打开控制台」可能不换尺寸**：`take_pending_settings` 以前顺手把 `settings_only` 也 swap 成 false，界面已经按设置窗口渲染、后端却记成普通窗口，`promote_settings_window` 便不再动手。现在这个标志只由窗口关闭（`on_console_destroyed`）和换回控制台两处重置。
+
+### 变更
+
+- **Windows 上从托盘打开的设置页去掉了背后那块底板**：窗口在 Windows 上本来是透明 + DWM 材质，而 `.settings-layer.in-window` 又给整窗铺了一层 `--bg` 实色，于是面板外多出一圈同色、没有任何内容的边，看着像「先开了一只空窗口再把设置塞进去」。现在 Windows 上一律不铺底板（`html.os-win .settings-layer.in-window` 透明），只留设置面板自己浮着。
+
 ## v0.4.10-rc.14 — 2026-12-16
 
 ### 修复

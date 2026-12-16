@@ -241,6 +241,19 @@ export const emptyDraft = (): Draft => ({
   error: null,
 });
 
+/**
+ * 这只窗口是不是托盘「设置…」单独开的那只 —— 建窗时由 Rust 注入
+ * （见 src-tauri/src/lib.rs 里 initialization_script 的 `__AIRHAND_SETTINGS_ONLY__`）。
+ *
+ * 一定要在模块初始化时就读到它：take_pending_settings 是一句异步 invoke，等它回来时
+ * 窗口往往已经画完第一帧了，那一帧要么是空控制台、要么面板还没开，看着就是「闪一下只剩红绿灯」。
+ * 有了这个注入值，第一帧就是最终的设置窗口。网页版 / 普通控制台里它是 undefined。
+ */
+const BOOT_SETTINGS_ONLY =
+  typeof window !== "undefined" &&
+  (window as unknown as { __AIRHAND_SETTINGS_ONLY__?: boolean }).__AIRHAND_SETTINGS_ONLY__ ===
+    true;
+
 let state: State = {
   sessions: [],
   view: "new",
@@ -261,8 +274,10 @@ let state: State = {
   chrome: loadChrome(),
   barShown: loadBarShown(),
   settingsSignal: 0,
-  settingsOnly: false,
-  openMenu: null,
+  settingsOnly: BOOT_SETTINGS_ONLY,
+  // 这只窗口只为改设置开的，面板就得是第一帧的样子：直接同步成「打开」，不等 take_pending_settings
+  // 那句异步 invoke（见 main.tsx）。否则窗口一露出来先是空控制台甚至一片空白，要再点一次托盘才出现
+  openMenu: BOOT_SETTINGS_ONLY ? "app:settings" : null,
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
   adaptiveMode: loadAdaptiveMode(),

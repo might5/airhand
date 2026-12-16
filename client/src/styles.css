@@ -4568,11 +4568,21 @@ html.os-linux .win-btn {
   justify-content: flex-start;
   background: var(--bg);
 }
+/* Windows：这只窗口里只该有设置页本身，不要外围那圈底板。
+ * 窗口在 Windows 上本来就是透明 + DWM 系统材质（见 src-tauri/src/lib.rs 的 set_effects），
+ * 以前这里给整窗铺了一层 --bg 实色，面板外就多出一圈同样颜色、没有任何内容的边，
+ * 看着像「先开了一只空窗口、再把设置塞进去」。面板自己有 --pop 底色和描边圆角，边界够清楚，
+ * 外围留空处直接透出去就行，面板看起来是浮在桌上的。 */
+html.os-win .settings-layer.in-window {
+  background: transparent;
+}
 .settings-grip {
   flex: none;
   /* macOS 的红绿灯按钮叠在窗口左上角（见 src-tauri/src/lib.rs 的 TitleBarStyle::Overlay），
-   * 这条空白留够高度，让它们落在空处，不压住下面的「设置」标题 */
-  height: 40px;
+   * 这条空白留够高度，让它们落在空处，不压住下面的「设置」标题。
+   * 56px：红绿灯同高 14px、在 Rust 里摆到圆心 28px 处（TRAFFIC_LIGHT_INSET_SETTINGS），
+   * 正好是这条空白的正中 —— 按钮既不会顶着窗口上边，也不会贴住面板上边 */
+  height: 56px;
   cursor: default;
 }
 .settings-layer.in-window .settings-panel {
