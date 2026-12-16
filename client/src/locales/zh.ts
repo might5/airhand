@@ -321,6 +321,8 @@ export default {
   "route.title": "连接诊断",
   "route.preference": "连接偏好",
   "route.apply": "用于从这里发起的新连接和重连。更改不会中断当前会话。",
+  "route.webNote":
+    "网页版里的「直连」指中转服务器与被控端之间直连：浏览器到服务器这一跳始终经过服务器。",
   "route.auto": "自动",
   "route.autoHint": "比较两条路径的延迟。延迟相近时，优先直连。",
   "route.preferDirect": "优先直连",

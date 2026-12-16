@@ -14,6 +14,7 @@ import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { useT, type MsgKey } from "../lib/i18n";
 import { useStore } from "../lib/store";
 import { useSettings } from "../lib/settings";
+import { api } from "../lib/api";
 import { IconClose } from "./Icons";
 import {
   AboutGroup,
@@ -118,8 +119,9 @@ export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose:
 
         <div className="settings-body" ref={bodyRef}>
           {cur.render()}
-          {/* 还没读到配置（或者写不进去）：说明一句，开关仍然可以点，点了会重试 */}
-          {!settings && <div className="settings-warn">{t("settings.loading")}</div>}
+          {/* 还没读到配置（或者写不进去）：说明一句，开关仍然可以点，点了会重试。
+              网页版没有本机设置这一份（见 api.settings），永远读不到，就别一直挂着这句 */}
+          {api.settings && !settings && <div className="settings-warn">{t("settings.loading")}</div>}
         </div>
       </div>
     </div>

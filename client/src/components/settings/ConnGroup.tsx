@@ -9,6 +9,7 @@ import { useState } from "react";
 import { BUFFER_LEVELS } from "../../lib/avsync";
 import { loadConnDefaults, saveConnDefaults, type ConnDefaults } from "../../lib/conn-defaults";
 import { RoutePreference } from "../Route";
+import { api } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { PRESETS, presetDesc, presetName } from "../../lib/presets";
 import { Group, GroupHint, Row, Toggle } from "./Section";
@@ -88,6 +89,8 @@ export function ConnGroup() {
       {/* 选路：自动 / 优先直连 / 仅中转。改的是下次连接和重连怎么选路，不打断当前会话 */}
       <RoutePreference value={conn.route} onChange={(route) => set({ route })} />
       <div className="am-hint">{t("route.apply")}</div>
+      {/* 网页版的「直连」是服务器 ↔ 被控端之间的事，浏览器到服务器那一跳始终是中转，得说明白 */}
+      {!api.settings && <div className="am-hint">{t("route.webNote")}</div>}
     </Group>
   );
 }

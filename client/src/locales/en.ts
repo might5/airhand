@@ -310,6 +310,8 @@ const en: Record<MsgKey, Msg> = {
   "route.title": "Connection details",
   "route.preference": "Connection preference",
   "route.apply": "Applies to new connections and reconnects from this controller. Changing it won't interrupt a session.",
+  "route.webNote":
+    "In the web console, \u201cdirect\u201d means the relay server reaches the host directly. The browser's own hop always goes through the server.",
   "route.auto": "Automatic",
   "route.autoHint": "Compare latency on both paths. Prefer direct when the difference is small.",
   "route.preferDirect": "Prefer direct",
