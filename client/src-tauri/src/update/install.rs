@@ -477,6 +477,49 @@ mod macos {
     pub(super) const STAGED: &str = ".Airhand-update-";
     pub(super) const OLD: &str = ".Airhand-old-";
 
+    /// 本进程退出之后：删掉换下来的旧版本，再把新版本拉起来（`$1` 是本进程 pid、`$2` 旧 App、
+    /// `$3` App、`$4` 要清掉权限记录的 bundle id，空字符串表示不清）。
+    ///
+    /// 刚换过 App，LaunchServices 有时还没认出新包，`open` 会失败（rc.9、rc.10 更新后起不来的
+    /// 就是这一步）—— 等两秒再试，最多三次。`open` 返回成功也不代表新版本站得住：起来之后自己
+    /// 退出的话 `open` 照样是成功的，所以再回看一眼进程。两种失败都记进
+    /// `~/Library/Logs/Airhand/update.log`；真起不来就直接跑包里的可执行文件兜底，输出留在同目录的
+    /// `launch.log`，下次遇到就有得查了
+    const RESTART: &str = r#"LOG="$HOME/Library/Logs/Airhand"
+mkdir -p "$LOG" 2>/dev/null
+OUT="$LOG/update.log"
+say() { echo "[$(date '+%F %T')] $*" >>"$OUT"; }
+: >"$OUT"
+say "waiting for pid $1 to exit"
+while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+if [ -n "$4" ]; then
+  say "clearing the permissions recorded for $4"
+  /usr/bin/tccutil reset All "$4" >>"$OUT" 2>&1
+fi
+rm -rf "$2"
+say "old version removed; opening $3"
+i=1
+while [ "$i" -le 3 ]; do
+  if msg=$(/usr/bin/open "$3" 2>&1); then
+    say "open: attempt $i ok"
+    break
+  fi
+  say "open: attempt $i failed: $msg"
+  sleep 2
+  i=$((i + 1))
+done
+sleep 3
+if pgrep -f "$3/Contents/MacOS/" >/dev/null 2>&1; then
+  say "the new version is running"
+  exit 0
+fi
+BIN=$(/usr/bin/find "$3/Contents/MacOS" -maxdepth 1 -type f -perm -111 2>/dev/null | head -n 1)
+say "nothing running after 3s; starting $BIN directly, its output goes to launch.log"
+if [ -n "$BIN" ]; then
+  "$BIN" >>"$LOG/launch.log" 2>&1 &
+fi
+exit 0"#;
+
     fn failed(what: &str, e: impl std::fmt::Display) -> UpdateProblem {
         UpdateProblem::Install {
             detail: format!("{what}: {e}"),
@@ -589,7 +632,7 @@ mod macos {
             OsStr::new("")
         };
         after_exit(
-            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; [ -z "$4" ] || /usr/bin/tccutil reset All "$4"; rm -rf "$2"; exec /usr/bin/open "$3""#,
+            RESTART,
             &[old.as_os_str(), app.as_os_str(), reset],
         )?;
         Ok(Done::Restart)
