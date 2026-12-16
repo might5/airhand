@@ -158,6 +158,8 @@ function ControllersRow() {
                 <span className="am-controlling-name" title={c.ip}>
                   {c.name || c.ip}
                 </span>
+                {/* 对方的地址：不藏在提示里，直接写出来（和手机端「共享本机」页一致） */}
+                {c.name && <span className="am-controlling-ip">{c.ip}</span>}
                 {c.safety && (
                   <span className="am-controlling-safety" title={t("settings.controllingSafety")}>
                     {c.safety}

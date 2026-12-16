@@ -193,11 +193,25 @@ impl Controlling {
             .iter()
             .map(|c| Self {
                 name: c.peer.name.clone(),
-                ip: c.peer.ip.to_string(),
+                ip: peer_ip(c.peer.ip),
                 safety: c.safety.clone(),
                 session_id: c.session_id,
             })
             .collect()
+    }
+}
+
+/// 服务器报的控制端地址，写成界面能直接看的文字。
+///
+/// 服务器那边可能是 IPv6 套接字，IPv4 的控制端在它眼里是 `::ffff:192.168.1.20` 这种映射地址：
+/// 照原样写上去没人看得懂，所以映射的一律按 IPv4 写
+fn peer_ip(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => v6.to_string(),
+        },
+        v4 => v4.to_string(),
     }
 }
 
@@ -266,5 +280,17 @@ mod tests {
         assert_eq!(json["sessionId"], 7);
         assert_eq!(json["name"], "MacBook Pro");
         assert_eq!(json["safety"], "123-456");
+    }
+
+    /// 服务器在 IPv6 套接字上看到 IPv4 的控制端：地址是映射写法，界面上要按 IPv4 写
+    #[test]
+    fn peer_ip_unwraps_ipv4_mapped_addresses() {
+        assert_eq!(peer_ip("192.168.1.20".parse().unwrap()), "192.168.1.20");
+        assert_eq!(
+            peer_ip("::ffff:203.0.113.9".parse().unwrap()),
+            "203.0.113.9"
+        );
+        // 真的 IPv6 照原样
+        assert_eq!(peer_ip("2001:db8::1".parse().unwrap()), "2001:db8::1");
     }
 }
