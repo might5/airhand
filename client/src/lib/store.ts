@@ -19,6 +19,16 @@ import type { RemoteSession } from "./session";
 /** "new" = 新建连接标签，"grid" = 多屏总览，其余为会话 id */
 export type View = "new" | "grid" | string;
 
+/**
+ * 「打开设置，并停在哪儿」（见 State 的 settingsTarget）。
+ * category = 左侧分类的 id（SettingsPanel 里 LOCAL / SHARED 那些，如 "conn"）；
+ * anchor = 内容区某个元素的 id，滚过去并闪一下（如连接偏好那一行，见 Route.tsx 的 ROUTE_PREF_ANCHOR）
+ */
+export interface SettingsTarget {
+  category?: string;
+  anchor?: string;
+}
+
 /** 新建连接标签里正在输入的内容（切到别的标签再回来时还在） */
 export interface Draft {
   digits: string[];
@@ -89,8 +99,17 @@ interface State {
   chrome: Chrome;
   /** 窗口模式的工具栏有没有展开：记在本地（浮在画面上，不占画面尺寸） */
   barShown: boolean;
-  /** 原生菜单 / Command+, 要求打开设置面板：每次加一，设置按钮看到变了就展开 */
+  /**
+   * 原生菜单 / Command+, 要求打开设置面板：每次加一，设置按钮看到变了就展开。
+   * 「连接偏好」这类入口要的不只是打开，还得落在某个分类、某一行上：附带的东西放 settingsTarget
+   */
   settingsSignal: number;
+  /**
+   * 这次打开设置要落在哪：category 是左侧那个分类（如 "conn"），anchor 是内容里某个元素的 id
+   * （没有锚点机制，就是自己挂上去的那个 id，见 Route.tsx 的 ROUTE_PREF_ANCHOR）。
+   * 一次性：设置面板定位完就 consumeSettingsTarget 清掉，下次从菜单打开还是首页，不重复跳
+   */
+  settingsTarget: SettingsTarget | null;
   /**
    * 这只窗口只是托盘「设置…」开出来改设置的那只（见 src-tauri/src/lib.rs 的 open_settings）：
    * 只画设置面板，不画标签栏和连接页；关掉面板就等于关掉这只窗口
@@ -274,6 +293,7 @@ let state: State = {
   chrome: loadChrome(),
   barShown: loadBarShown(),
   settingsSignal: 0,
+  settingsTarget: null,
   settingsOnly: BOOT_SETTINGS_ONLY,
   // 这只窗口只为改设置开的，面板就得是第一帧的样子：直接同步成「打开」，不等 take_pending_settings
   // 那句异步 invoke（见 main.tsx）。否则窗口一露出来先是空控制台甚至一片空白，要再点一次托盘才出现
@@ -373,8 +393,16 @@ export const store = {
     saveLocal(CHROME_KEY, chrome);
     set({ chrome });
   },
-  /** 要求打开设置面板（原生菜单的「设置…」、Command+,）：设置按钮自己听着 */
-  askSettings: () => set({ settingsSignal: state.settingsSignal + 1 }),
+  /**
+   * 要求打开设置面板（原生菜单的「设置…」、Command+,）：设置按钮自己听着。
+   * 传 target 就顺便说明停在哪个分类、滚到哪一行（会话里的「连接偏好」走这条）
+   */
+  askSettings: (target?: SettingsTarget) =>
+    set({ settingsTarget: target ?? null, settingsSignal: state.settingsSignal + 1 }),
+  /** 设置面板定位完把 target 清掉：一次性，别让下次打开菜单又跳过去 */
+  consumeSettingsTarget: () => {
+    if (state.settingsTarget) set({ settingsTarget: null });
+  },
   /**
    * 这只窗口是不是「只改设置」的那只（见 State 的 settingsOnly）。
    * 换成整只控制台时（托盘「打开控制台」）Rust 会发事件回来，这里跟着改

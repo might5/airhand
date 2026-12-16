@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { DismissLevel, useDismiss } from "../lib/dismiss";
 import { useT, type MsgKey } from "../lib/i18n";
-import { useStore } from "../lib/store";
+import { store, useStore } from "../lib/store";
 import { useSettings } from "../lib/settings";
 import { api } from "../lib/api";
 import { IconClose } from "./Icons";
@@ -82,6 +82,43 @@ export function SettingsPanel({
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
   }, [active]);
+
+  // 「打开设置，并停在哪儿」：会话里那颗「连接偏好」带了分类和锚点过来（见 store 的 settingsTarget）。
+  // 分类切过去之后，内容区还是从顶部开始的，这里再把那一行滚到中间、闪一下，
+  // 免得用户以为只是打开了首页。目标是一次性的，用完就清，从菜单打开还是首页
+  const signal = useStore((s) => s.settingsSignal);
+  const target = useStore((s) => s.settingsTarget);
+  const landed = useRef<string | null>(null);
+  const [flash, setFlash] = useState<{ anchor: string; n: number } | null>(null);
+
+  useEffect(() => {
+    if (!target) return;
+    // 同一个信号只落一次（面板卸载重挂、signal 未变时不重复跳）
+    const stamp = `${signal}:${target.category ?? ""}:${target.anchor ?? ""}`;
+    if (landed.current === stamp) return;
+    landed.current = stamp;
+    if (target.category && tabs.some((s) => s.id === target.category)) {
+      setActive(target.category);
+    }
+    if (target.anchor) setFlash((f) => ({ anchor: target.anchor!, n: (f?.n ?? 0) + 1 }));
+    store.consumeSettingsTarget();
+  }, [signal, target, tabs]);
+
+  // 滚到目标那一行：等分类切完、内容渲染出来再滚（同一批 setState 之后 DOM 已经是新的）。
+  // 分类切换那个 effect 先把内容拉回顶部，这里随后滚过去，顺序不能反
+  useEffect(() => {
+    if (!flash) return;
+    const host = bodyRef.current;
+    const el = host?.querySelector<HTMLElement>(`#${flash.anchor}`);
+    if (!host || !el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("settings-flash");
+    const timer = window.setTimeout(() => el.classList.remove("settings-flash"), 1600);
+    return () => {
+      window.clearTimeout(timer);
+      el.classList.remove("settings-flash");
+    };
+  }, [flash]);
 
   // 窄屏时分类是一排横向滚动的 chip：切到看不见的那一项时把它滚进来
   useEffect(() => {

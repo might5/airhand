@@ -11,12 +11,28 @@ import { Popover } from "./Popover";
 
 const POLICIES: RoutePolicy[] = ["auto", "preferDirect", "relayOnly"];
 
+/**
+ * 连接偏好这一行在设置面板里的 id。设置面板按分类切换、切换时回到顶部，
+ * 所以光切到「连接默认」还不够，得有个落点：诊断里那颗「连接偏好」按钮带着它过去，
+ * 面板滚到这里并闪一下（见 SettingsPanel 的 settingsTarget）。设置里只有这一处画它
+ */
+export const ROUTE_PREF_ANCHOR = "settings-route-preference";
+
 /** 三档选路偏好：改一项就存一项（和「连接默认」那几行一致，没有保存按钮） */
-export function RoutePreference({ value, onChange }: { value: RoutePolicy; onChange: (v: RoutePolicy) => void }) {
+export function RoutePreference({
+  value,
+  onChange,
+  id: anchor = ROUTE_PREF_ANCHOR,
+}: {
+  value: RoutePolicy;
+  onChange: (v: RoutePolicy) => void;
+  /** 这行的元素 id，默认就是设置面板里那个落点 */
+  id?: string;
+}) {
   const t = useT();
   const id = useId();
   return (
-    <fieldset className="route-options">
+    <fieldset className="route-options" id={anchor}>
       <legend>{t("route.preference")}</legend>
       {POLICIES.map((policy) => (
         <label className="route-option" key={policy} htmlFor={`${id}-${policy}`}>
@@ -131,7 +147,9 @@ export function RouteIndicator({ route, direct, popout = false }: { route?: Rout
                 className="route-settings"
                 onClick={() => {
                   setOpen(false);
-                  store.askSettings();
+                  // 不只是打开设置：跳到「连接默认」里那一行（设置首页离它隔了一屏，两边都在
+                  // 「远程 · 共用」下面，翻起来才知道在哪）。网页版和原生窗口的面板都吃这一套
+                  store.askSettings({ category: "conn", anchor: ROUTE_PREF_ANCHOR });
                 }}
               >
                 <IconSettings size={15} />
