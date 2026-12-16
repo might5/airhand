@@ -67,7 +67,7 @@ fn signal_and_handshake_layout() {
             privacy: false,
             route: None,
         },
-        "8601625043615785181e190fa0190438f500f580",
+        "86016250436157851878190fa0190438f500f580",
     );
     // 防窥模式：开着才写，数组多一项
     golden(
@@ -81,7 +81,7 @@ fn signal_and_handshake_layout() {
             privacy: true,
             route: None,
         },
-        "8701625043615785181e190fa0190438f500f580f5",
+        "87016250436157851878190fa0190438f500f580f5",
     );
     golden(
         HostVerdict {
@@ -381,7 +381,7 @@ fn stream_reports_and_quality_keep_their_wire_encoding() {
     let quality = QualitySettings::default();
     assert_eq!(
         hex(&framing::to_vec(&ControllerMsg::Settings(quality))),
-        "82038185181e190fa0190438f500"
+        "820381851878190fa0190438f500"
     );
     let cursor = QualitySettings {
         draw_cursor: true,
@@ -389,6 +389,6 @@ fn stream_reports_and_quality_keep_their_wire_encoding() {
     };
     assert_eq!(
         hex(&framing::to_vec(&ControllerMsg::Settings(cursor))),
-        "82038186181e190fa0190438f500f5"
+        "820381861878190fa0190438f500f5"
     );
 }

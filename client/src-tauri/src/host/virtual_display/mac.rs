@@ -115,13 +115,14 @@ const MAIN_QUIET: Duration = Duration::from_secs(3);
 const STARTING: Duration = Duration::from_millis(100);
 /// 打开防窥之后这么久黑窗口还没盖上（主线程没处理），就算没能打开
 const COVER_WAIT: Duration = Duration::from_secs(5);
-/// 虚拟显示器的刷新率档位：全部注册进 `settings.modes`，系统设置 → 显示器 里就能挑（多档才出选单）。
-/// 合成节拍跟的是**当前选中的那一档**，不是 `modes` 的第一个元素（实测：Crisp 的虚拟屏注册 50/60/75，
-/// 选中 75 时 ScreenCaptureKit 稳定采到 75.0fps、p99 间隔 13.33ms）。换档走
+/// 虚拟显示器的刷新率档位：只有 60 / 90 / 120 三档，和帧率（`QualitySettings::fps`）一一对应。
+/// 全部注册进 `settings.modes`，系统设置 → 显示器 里就能挑（多档才出选单）。合成节拍跟的是
+/// **当前选中的那一档**（实测：注册 50/60/75 选中 75 时 ScreenCaptureKit 稳定采到 75.0fps、
+/// p99 间隔 13.33ms），控制端选的帧率也落在这一套档位上。换档走
 /// [`VirtualDisplay::sync_refresh_rate`]，只替换模式、不重建屏
-const HZ_RATES: [f64; 5] = [50.0, 60.0, 75.0, 90.0, 120.0];
-/// 建屏用的刷新率（[`HzWant::default`] 算出来也是它）：取最高档。刷新率由被控端
-/// 系统设置 → 显示器 决定（客户端不再提要求），这里只是建屏那一刻的默认值
+const HZ_RATES: [f64; 3] = [60.0, 90.0, 120.0];
+/// 建屏用的刷新率（[`HzWant::default`] 算出来也是它）：默认取最高档，控制端选了别的档
+/// 由 [`set_quality`] 换过去
 const HZ: f64 = 120.0;
 /// 自动档的刷新率不低于它：屏太慢，控制端操作起来一卡一卡的
 const HZ_MIN: f64 = HZ_RATES[0];
@@ -209,8 +210,8 @@ fn mirror(id: CGDirectDisplayID, of: CGDirectDisplayID) {
     }
 }
 
-/// 控制端要的虚拟显示器刷新率：手动档（1..=120）就用它，0（默认）是自动、跟着帧率走（不低于 [`HZ_MIN`]）。
-/// 档位落在 [`HZ_RATES`] 里最近的一档上：屏上只有注册过的模式能换
+/// 控制端要的虚拟显示器刷新率：控制端选的帧率（60 / 90 / 120，其余值由协议层吸附）
+/// 就是这一档，落在 [`HZ_RATES`] 里最近的一档上：屏上只有注册过的模式能换
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HzWant {
     /// 控制端要的最大帧率
@@ -246,20 +247,26 @@ fn wanted_hz() -> f64 {
     nearest_hz(f64::from(fps).clamp(HZ_MIN, *HZ_RATES.last().unwrap()))
 }
 
-/// 注册过的档位里离 `hz` 最近的一档：只有注册过的模式能换，离得远也比没得换好
+/// 注册过的档位里离 `hz` 最近的一档：只有注册过的模式能换，离得远也比没得换好。
+/// 正好卡在中间（60 和 90 之间的 75）时取高一档 —— 和协议的 `snap_fps` 同一套分界，两处不能各算一套
 fn nearest_hz(hz: f64) -> f64 {
     HZ_RATES
         .iter()
         .copied()
-        .min_by(|a, b| (a - hz).abs().total_cmp(&(b - hz).abs()))
+        .min_by(|a, b| {
+            (a - hz)
+                .abs()
+                .total_cmp(&(b - hz).abs())
+                .then(b.total_cmp(a))
+        })
         .unwrap_or(HZ)
 }
 
 /// 改虚拟显示器的刷新率（[`VirtualDisplay::sync_refresh_rate`] 会跟上）。
 ///
-/// 控制端已经不再提这个要求（画质面板没有帧率/刷新率选项了，见 pipeline 的 `CAPTURE_FPS`）：建屏后
-/// 用哪一档由被控端 系统设置 → 显示器 决定，这里留着给测试和命令行用。
-#[allow(dead_code)]
+/// 调用点都在 `host/pipeline.rs`：管线起来时先报一次（屏还没建的话建屏就按这一档，见 [`wanted_hz`]），
+/// 之后设置变化时再报 —— 控制端在「连接默认」里换了帧率，采集节拍和这块屏的刷新率一起换；
+/// `fps` 没变时这里什么也不做（用户可以自己在 系统设置 → 显示器 里挑另一档，Airhand 不覆盖）。
 pub(super) fn set_quality(fps: u8) {
     let mut want = HZ_WANT.lock().unwrap();
     if want.fps != fps {
@@ -1493,19 +1500,21 @@ mod hz_tests {
     fn the_refresh_rate_lands_on_a_registered_step() {
         assert_eq!(nearest_hz(120.0), 120.0);
         assert_eq!(nearest_hz(144.0), 120.0);
-        assert_eq!(nearest_hz(75.0), 75.0);
-        assert_eq!(nearest_hz(15.0), 50.0);
-        assert_eq!(nearest_hz(70.0), 75.0);
-        // 自动档跟着帧率走，不低于 50
+        assert_eq!(nearest_hz(90.0), 90.0);
+        assert_eq!(nearest_hz(15.0), 60.0);
+        assert_eq!(nearest_hz(70.0), 60.0);
+        // 正好卡在两档中间：取高一档，和协议那边 `snap_fps(75) == 90` 对齐
+        assert_eq!(nearest_hz(75.0), 90.0);
+        // 帧率落在三档上，不足 60 的抬到 60
         *HZ_WANT.lock().unwrap() = HzWant { fps: 120, epoch: 1 };
         assert_eq!(wanted_hz(), 120.0);
         *HZ_WANT.lock().unwrap() = HzWant { fps: 15, epoch: 2 };
-        assert_eq!(wanted_hz(), 50.0);
-        // 90 落在 90 上，76 落回 75
+        assert_eq!(wanted_hz(), 60.0);
+        // 90 落在 90 上，76 抬到 90
         *HZ_WANT.lock().unwrap() = HzWant { fps: 90, epoch: 3 };
         assert_eq!(wanted_hz(), 90.0);
         *HZ_WANT.lock().unwrap() = HzWant { fps: 76, epoch: 4 };
-        assert_eq!(wanted_hz(), 75.0);
+        assert_eq!(wanted_hz(), 90.0);
         *HZ_WANT.lock().unwrap() = HzWant::default();
         assert_eq!(wanted_hz(), HZ);
     }

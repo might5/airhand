@@ -105,8 +105,8 @@ static double select_mode(CGDirectDisplayID display, uint32_t width, uint32_t he
     return picked;
 }
 
-// 全部可注册档位（与 mac.rs 的 HZ_RATES 对齐）。系统设置 → 显示器 里这块屏能选到哪几档，就看这里注册了几档。
-static const double kAllHz[] = {50.0, 60.0, 75.0, 90.0, 120.0};
+// 全部可注册档位（与 mac.rs 的 HZ_RATES 对齐，只有 60 / 90 / 120）。系统设置 → 显示器 里这块屏能选到哪几档，就看这里注册了几档。
+static const double kAllHz[] = {60.0, 90.0, 120.0};
 
 // 帧缓冲上限（像素），**建屏时一次给足**，往后热切到多大都不必重建（见 ah_vd_set_size）。
 //

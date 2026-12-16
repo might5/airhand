@@ -199,18 +199,37 @@ const COMMON: [(u32, u32); 10] = [
     (3440, 1440),
 ];
 
-/// 设置文件的内容：一个显示器，`mode` 排第一（首选），再加上几个常见的分辨率（都是 60 Hz）。
+/// 虚拟显示器注册的刷新率档位：只有 60 / 90 / 120 三档，和控制端选的帧率一一对应
+/// （和 macOS 的 `mac::HZ_RATES`、协议的 `QualitySettings::fps` 是同一套档位）
+const HZ_LEVELS: [u32; 3] = [60, 90, 120];
+
+/// 把任意刷新率吸附到 [`HZ_LEVELS`] 里最近的一档：虚拟屏只留这三档，144/165 之类的落到 120。
+/// 分界点和协议的 `snap_fps` 保持一致（并列时取高一档），两处不能各算一套
+pub(super) fn snap_hz(hz: u32) -> u32 {
+    if hz < 75 {
+        HZ_LEVELS[0]
+    } else if hz < 105 {
+        HZ_LEVELS[1]
+    } else {
+        HZ_LEVELS[2]
+    }
+}
+
+/// 设置文件的内容：一个显示器，`mode` 排第一（首选），再加上几个常见的分辨率。
+/// 刷新率只给 60 / 90 / 120 三档（想要的档排在最前），其余档位一概不注册。
 /// 不写全局的刷新率：驱动会把它们和每个分辨率组合一遍，和单独写的重复
 pub(super) fn settings_xml(mode: Mode) -> String {
     let mut list: Vec<(u32, u32, Vec<u32>)> = Vec::new();
-    let mut rates = vec![mode.hz.clamp(24, 240)];
-    if rates[0] != 60 {
-        rates.push(60);
+    let mut rates = vec![snap_hz(mode.hz)];
+    for hz in HZ_LEVELS {
+        if !rates.contains(&hz) {
+            rates.push(hz);
+        }
     }
     list.push((mode.width, mode.height, rates));
     for (w, h) in COMMON {
         if !list.iter().any(|(lw, lh, _)| (*lw, *lh) == (w, h)) {
-            list.push((w, h, vec![60]));
+            list.push((w, h, HZ_LEVELS.to_vec()));
         }
     }
     let mut out = String::from(
@@ -546,7 +565,8 @@ mod tests {
             hz: 144,
         });
         let first = xml.find("<width>").unwrap();
-        assert!(xml[first..].starts_with("<width>2560</width>\n            <height>1440</height>\n            <refresh_rate>144</refresh_rate>\n            <refresh_rate>60</refresh_rate>"));
+        // 144 不在三档里：吸附到 120 排在最前，另外两档补在后面
+        assert!(xml[first..].starts_with("<width>2560</width>\n            <height>1440</height>\n            <refresh_rate>120</refresh_rate>\n            <refresh_rate>60</refresh_rate>\n            <refresh_rate>90</refresh_rate>"));
         assert_eq!(
             xml.matches("<width>2560</width>\n            <height>1440</height>")
                 .count(),
@@ -558,9 +578,25 @@ mod tests {
         // XML 注释里不能有 --
         assert!(!xml.replace("<!--", "").replace("-->", "").contains("--"));
         let plain = settings_xml(Mode::default());
-        assert_eq!(
-            plain.matches("<refresh_rate>60</refresh_rate>").count(),
-            COMMON.len()
-        );
+        // 每个分辨率都只有 60 / 90 / 120 三档（主分辨率也在内），别的档位一个都不注册
+        let resolutions = plain.matches("<width>").count();
+        for hz in HZ_LEVELS {
+            assert_eq!(
+                plain
+                    .matches(&format!("<refresh_rate>{hz}</refresh_rate>"))
+                    .count(),
+                resolutions,
+                "{hz} Hz should be offered for every resolution"
+            );
+        }
+        for hz in [50, 75, 100, 144, 165, 240] {
+            assert_eq!(
+                plain
+                    .matches(&format!("<refresh_rate>{hz}</refresh_rate>"))
+                    .count(),
+                0,
+                "{hz} Hz must not be offered"
+            );
+        }
     }
 }

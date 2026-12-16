@@ -3685,22 +3685,6 @@ kbd {
   opacity: 0.55;
   cursor: default;
 }
-.qp-bitrate {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 30px;
-}
-.qp-bitrate input[type="range"] {
-  flex: 1;
-  min-width: 0;
-}
-.qp-value {
-  min-width: 62px;
-  text-align: right;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
 /* 分组小标题：下面的设置只影响本机，不发给对方 */
 .qp-section {
   grid-column: 1 / -1;

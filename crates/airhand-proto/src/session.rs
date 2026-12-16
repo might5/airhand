@@ -1008,7 +1008,9 @@ pub const INPUT_MAX_AGE: Duration = Duration::from_secs(2);
 #[derive(Encode, Decode, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct QualitySettings {
-    /// 最大帧率 1..=120
+    /// 帧率：用户可选 60 / 90 / 120 三档，同时决定被控端虚拟显示器的刷新率
+    /// （非这三档的值会在 [`QualitySettings::sanitized`] 里吸附到最近的一档；
+    /// 控制端后台省流用的 ≤ [`FPS_THROTTLE_MAX`] 例外，原样保留）
     #[n(0)]
     pub fps: u8,
     /// 目标码率 kbps
@@ -1043,10 +1045,31 @@ pub(crate) fn is_false(v: &bool) -> bool {
     !*v
 }
 
+/// 用户能选的帧率：这三档和虚拟显示器的刷新率一一对应（采集节拍、虚拟屏刷新率、协议里的 fps 共用一套）
+pub const FPS_LEVELS: [u8; 3] = [60, 90, 120];
+
+/// 控制端在后台/窗口隐藏时用的低帧节流上限（见 client 的 `BACKGROUND_FPS`、iOS 的 `RemoteSession`）：
+/// 这是省流手段，不是用户选的档位，[`snap_fps`] 原样留着不吸附（虚拟屏那边照样按 [`FPS_LEVELS`] 取档）
+pub const FPS_THROTTLE_MAX: u8 = 10;
+
+/// 帧率归一：用户档位吸附到 [`FPS_LEVELS`] 里最近的一档（老客户端传 30/144 之类的值也能落到三档上），
+/// 后台节流用的低帧（≤ [`FPS_THROTTLE_MAX`]）原样保留，0 抬到 1
+pub fn snap_fps(fps: u8) -> u8 {
+    if fps <= FPS_THROTTLE_MAX {
+        fps.max(1)
+    } else if fps < 75 {
+        FPS_LEVELS[0]
+    } else if fps < 105 {
+        FPS_LEVELS[1]
+    } else {
+        FPS_LEVELS[2]
+    }
+}
+
 impl Default for QualitySettings {
     fn default() -> Self {
         Self {
-            fps: 30,
+            fps: FPS_LEVELS[2],
             bitrate_kbps: 4_000,
             max_short: 1080,
             adaptive: true,
@@ -1060,7 +1083,7 @@ impl Default for QualitySettings {
 impl QualitySettings {
     /// 范围校验；不认识的编码格式按 H.264、传输方式按自动处理
     pub fn sanitized(mut self) -> Self {
-        self.fps = self.fps.clamp(1, 120);
+        self.fps = snap_fps(self.fps);
         self.bitrate_kbps = self.bitrate_kbps.clamp(100, 100_000);
         self.codec = self.codec.or_h264();
         self
@@ -1257,6 +1280,39 @@ mod tests {
                 },
                 InputEvent::MouseDelta { dx: 1, dy: 1 },
             ]
+        );
+    }
+
+    /// 用户选的帧率只有 60 / 90 / 120 三档，别的值吸附到最近的一档；后台省流用的低帧原样留着
+    #[test]
+    fn fps_snaps_to_the_three_levels() {
+        for fps in FPS_LEVELS {
+            assert_eq!(snap_fps(fps), fps);
+        }
+        assert_eq!(snap_fps(30), 60);
+        assert_eq!(snap_fps(60), 60);
+        assert_eq!(snap_fps(74), 60);
+        assert_eq!(snap_fps(75), 90);
+        assert_eq!(snap_fps(90), 90);
+        assert_eq!(snap_fps(104), 90);
+        assert_eq!(snap_fps(105), 120);
+        assert_eq!(snap_fps(144), 120);
+        assert_eq!(snap_fps(240), 120);
+        // 后台节流（2 帧、5 帧）不吸附：那是控制端在省带宽，不是用户选的档位
+        assert_eq!(snap_fps(2), 2);
+        assert_eq!(snap_fps(5), 5);
+        assert_eq!(snap_fps(FPS_THROTTLE_MAX), FPS_THROTTLE_MAX);
+        assert_eq!(snap_fps(0), 1);
+        // 默认档就是最高档
+        assert_eq!(QualitySettings::default().fps, 120);
+        assert_eq!(
+            QualitySettings {
+                fps: 33,
+                ..Default::default()
+            }
+            .sanitized()
+            .fps,
+            60
         );
     }
 

@@ -12,7 +12,7 @@ import { loadConnDefaults, saveConnDefaults, type ConnDefaults } from "../../lib
 import { RoutePreference } from "../Route";
 import { api } from "../../lib/api";
 import { useT } from "../../lib/i18n";
-import { CODEC_LABEL, PRESETS, codecHint, presetDesc, presetName } from "../../lib/presets";
+import { CODEC_LABEL, FPS_LEVELS, PRESETS, codecHint, presetDesc, presetName } from "../../lib/presets";
 import { useStore } from "../../lib/store";
 import { Group, GroupHint, Row, Toggle } from "./Section";
 
@@ -43,27 +43,30 @@ export function ConnGroup() {
         onChange={(v) => set({ mic: v })}
       />
 
-      {/* 音画同步与缓冲档位：和悬浮条里那两行是同一套档位（见 lib/avsync.ts），只是这里定的是默认值 */}
+      {/* 音画同步与缓冲档位：和悬浮条里那两行是同一套档位（见 lib/avsync.ts），只是这里定的是默认值。
+          缓冲只在打开同步时才有意义（关着的时候它是被忽略的值），所以跟着开关一起显隐 */}
       <Toggle
         label={t("session.avSync")}
         hint={t("session.avSyncHint")}
         checked={conn.avSync}
         onChange={(v) => set({ avSync: v })}
       />
-      <Row label={t("session.avBuffer")} hint={t("session.avBufferHint")}>
-        <div className="segmented wrap" role="group" aria-label={t("session.avBuffer")}>
-          {BUFFER_LEVELS.map((ms) => (
-            <button
-              key={ms}
-              className={conn.avBufferMs === ms ? "active" : ""}
-              aria-pressed={conn.avBufferMs === ms}
-              onClick={() => set({ avBufferMs: ms })}
-            >
-              {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
-            </button>
-          ))}
-        </div>
-      </Row>
+      {conn.avSync && (
+        <Row label={t("session.avBuffer")} hint={t("session.avBufferHint")}>
+          <div className="segmented wrap" role="group" aria-label={t("session.avBuffer")}>
+            {BUFFER_LEVELS.map((ms) => (
+              <button
+                key={ms}
+                className={conn.avBufferMs === ms ? "active" : ""}
+                aria-pressed={conn.avBufferMs === ms}
+                onClick={() => set({ avBufferMs: ms })}
+              >
+                {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
+              </button>
+            ))}
+          </div>
+        </Row>
+      )}
 
       {/* 防窥：连上就请对方把显示器全部熄掉。对方设置里不允许、或者装不上虚拟显示器的，连上时会在画面上提示 */}
       <Toggle
@@ -126,6 +129,24 @@ export function ConnGroup() {
         </div>
       </Row>
       <div className="am-hint">{t("settings.conn.codecHint")}</div>
+
+      {/* 帧率：只有 60 / 90 / 120 三档，改一项就存。这个值同时决定被控端采集的节拍
+          和虚拟显示器的刷新率（见 host/pipeline.rs 与 virtual_display 的 set_quality） */}
+      <Row label={t("settings.conn.fps")}>
+        <div className="segmented wrap" role="group" aria-label={t("settings.conn.fps")}>
+          {FPS_LEVELS.map((f) => (
+            <button
+              key={f}
+              className={conn.fps === f ? "active" : ""}
+              aria-pressed={conn.fps === f}
+              onClick={() => set({ fps: f })}
+            >
+              {t("settings.conn.fpsLevel", { fps: f })}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <div className="am-hint">{t("settings.conn.fpsHint")}</div>
 
       {/* 选路：自动 / 优先直连 / 仅中转。改的是下次连接和重连怎么选路，不打断当前会话 */}
       <RoutePreference value={conn.route} onChange={(route) => set({ route })} />

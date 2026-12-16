@@ -854,6 +854,25 @@ fn save_language(state: &AppState, lang: Lang) {
     });
 }
 
+/// 把主窗口选的外观记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写；
+/// 服务还没连上时照旧自己写（这一下写不进去就只有这一次记不住，下次切回来就好）
+fn save_theme_pref(state: &AppState, theme: theme::Theme) {
+    #[cfg(windows)]
+    if state.service_mode {
+        if let Some(Hosting::Service(link)) = &state.services.lock().unwrap().host {
+            link.send(winsvc::ipc::ToAgent::SetTheme { theme });
+            return;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = state;
+    std::thread::spawn(move || {
+        if let Err(e) = config::save_theme(theme) {
+            warn!("can't save the theme: {e:#}");
+        }
+    });
+}
+
 /// 换更新通道 / 打开、关掉自动检查更新（托盘菜单、控制台），马上生效，记进 config.toml
 fn set_update_prefs(app: &AppHandle, channel: Option<update::Channel>, auto_check: Option<bool>) {
     let state = app.state::<AppState>();
@@ -1473,7 +1492,8 @@ fn set_theme(app: AppHandle, theme: theme::Theme) {
 
 /// 界面里已经换过了（`client/src/lib/theme.ts`），这里让窗口本身（系统画的标题栏、窗口底色）跟着换
 fn apply_theme(app: &AppHandle, theme: theme::Theme) {
-    *app.state::<AppState>().theme.lock().unwrap() = theme;
+    let state = app.state::<AppState>();
+    *state.theme.lock().unwrap() = theme;
     if let Some(w) = app.get_webview_window(CONSOLE) {
         let _ = w.set_theme(theme.native());
         // 窗口底色跟着外观换。macOS 的窗口是透明的，底层铺的是系统材质，不能铺底色；
@@ -1486,9 +1506,7 @@ fn apply_theme(app: &AppHandle, theme: theme::Theme) {
             let _ = w.set_background_color(dark.map(|d| theme::background(d)));
         }
     }
-    if let Err(e) = config::save_theme(theme) {
-        warn!("can't save the theme: {e:#}");
-    }
+    save_theme_pref(&state, theme);
 }
 
 #[tauri::command]

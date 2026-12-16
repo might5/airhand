@@ -843,7 +843,7 @@ fn last() -> MutexGuard<'static, Option<String>> {
 }
 
 /// 按模板（默认配置）生成配置文件的内容。`before` 是文件被删掉之前的内容：只能手动改的设置（`privacy_mode`）回到默认，
-/// 界面里改的设置和状态接着用——服务器地址和指纹、开机自动启动（Windows）、选过的界面语言、结束远程后锁屏、不自动睡眠、
+/// 界面里改的设置和状态接着用——服务器地址和指纹、开机自动启动（Windows）、选过的界面语言和外观、结束远程后锁屏、不自动睡眠、
 /// 远程控制时暂停隔空投送、本机的控制码、我的设备。只搬值，模板里的说明和顺序不动
 fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     let mut doc: DocumentMut = template().parse()?;
@@ -874,6 +874,13 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
         .and_then(Lang::from_code)
     {
         put_language(&mut doc, lang);
+    }
+    if let Some(theme) = old
+        .get("theme")
+        .and_then(Item::as_str)
+        .and_then(crate::theme::Theme::from_code)
+    {
+        put_theme(&mut doc, theme);
     }
     if let Some(on) = old.get("lock_on_end").and_then(Item::as_bool) {
         put_lock_on_end(&mut doc, on);

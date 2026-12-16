@@ -98,6 +98,10 @@ pub enum ToAgent {
     SetLanguage {
         lang: crate::i18n::Lang,
     },
+    /// 托盘菜单、主窗口设置里选的界面外观：写进 config.toml。被控端没有窗口，只是替托盘把它记下来
+    SetTheme {
+        theme: crate::theme::Theme,
+    },
     /// 托盘菜单里的"结束远程后锁屏"（见 `crate::host::ending`）：写进 config.toml，马上生效
     SetLockOnEnd {
         on: bool,
@@ -337,6 +341,14 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
                 Ok(Ok(())) => info!(?lang, "UI language saved"),
                 Ok(Err(e)) => warn!("can't save the UI language: {e:#}"),
                 Err(e) => warn!("can't save the UI language: {e}"),
+            }
+        }
+        ToAgent::SetTheme { theme } => {
+            let r = tokio::task::spawn_blocking(move || crate::config::save_theme(theme)).await;
+            match r {
+                Ok(Ok(())) => info!(?theme, "theme saved"),
+                Ok(Err(e)) => warn!("can't save the theme: {e:#}"),
+                Err(e) => warn!("can't save the theme: {e}"),
             }
         }
         ToAgent::SetLockOnEnd { on } => {

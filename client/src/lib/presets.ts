@@ -9,10 +9,12 @@ export interface Preset {
 }
 
 /**
- * 帧率不再由画质面板定：客户端只提一个上限，实际帧率由被控端显示器自己跑的那一档决定
- * （虚拟屏的刷新率在被控端 系统设置 → 显示器 里挑）。取最高档，屏幕降低了刷新率
- * 采集自然按屏的节拍投帧，不会把画面卡在更低的档上。
+ * 帧率档位：只有 60 / 90 / 120 三档，和虚拟显示器的刷新率一一对应（见「连接默认」里的帧率行）。
+ * 控制端提的这个值同时决定被控端采集的节拍与虚拟屏的刷新率 —— 三处必须是同一套档位。
  */
+export const FPS_LEVELS = [60, 90, 120] as const;
+
+/** 默认帧率：取最高档，屏幕带不动时由被控端吸附到它能跑的那一档 */
 export const FPS = 120;
 
 /** 预设：从省流到原画。码率是上限，画面静止时几乎不占带宽。名称与说明见 i18n.ts 的 preset.* */
@@ -30,12 +32,18 @@ export const presetName = (id: PresetId) => t(`preset.${id}`);
 export const presetDesc = (id: PresetId) => t(`preset.${id}.desc`);
 export const codecHint = (c: Codec) => t(`codec.hint.${c}`);
 
-export function presetSettings(id: PresetId, codec: Codec): QualitySettings {
+/**
+ * 按预设 + 编码格式 + 帧率拼一份完整设置。
+ *
+ * 帧率是可选的第三参：不传就按默认档（FPS = 120）。调用方务必把用户选的那一档传进来，
+ * 否则切一次预设就把帧率打回默认了（见 QualityPanel / ConnGroup）。
+ */
+export function presetSettings(id: PresetId, codec: Codec, fps: number = FPS): QualitySettings {
   const p = PRESETS.find((p) => p.id === id) ?? PRESETS[1];
-  return { ...p.settings, fps: FPS, codec };
+  return { ...p.settings, fps, codec };
 }
 
-/** 判断当前设置是否与某个预设一致（帧率跟着被控端的显示器走，不参与判断） */
+/** 判断当前设置是否与某个预设一致（帧率是独立维度，不参与判断） */
 export function matchPreset(s: QualitySettings): PresetId | null {
   const p = PRESETS.find(
     (p) => p.settings.bitrateKbps === s.bitrateKbps && p.settings.maxShort === s.maxShort,

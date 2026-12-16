@@ -307,8 +307,8 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            // 一帧占在途字节上限的 2/5：发了两帧之后就放不下了
-            let big = vec![0; airhand_link::flow::FlowState::default().window_bytes() * 2 / 5];
+            // 一帧占在途字节上限的 48%：两帧就几乎占满，第三帧放不下
+            let big = vec![0; airhand_link::flow::FlowState::default().window_bytes() * 48 / 100];
             for i in 0..3 {
                 sh.video.push(
                     &big,

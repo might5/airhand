@@ -212,7 +212,9 @@ pub(super) fn facts(enabled: bool) -> Result<Facts> {
     Ok(f)
 }
 
-/// 本机的主显示器现在的分辨率和刷新率（不在桌面上时为 `None`）：虚拟显示器用一样的，控制端看到的画面大小不变
+/// 本机的主显示器现在的分辨率和刷新率（不在桌面上时为 `None`）：虚拟显示器用一样的，控制端看到的画面大小不变。
+/// 刷新率吸附到 60 / 90 / 120 三档再交给虚拟屏：虚拟屏只注册这三档，本机是 144/165 的时候
+/// 直接把原值传下去，驱动里会变成一档不存在的刷新率
 pub(super) fn primary_mode() -> Option<Mode> {
     let cfg = query(QDC_ONLY_ACTIVE_PATHS).ok()?;
     let mut adapters = Adapters::default();
@@ -226,7 +228,7 @@ pub(super) fn primary_mode() -> Option<Mode> {
         }
         let r = p.targetInfo.refreshRate;
         let hz = if r.Denominator > 0 {
-            (r.Numerator as f64 / r.Denominator as f64).round() as u32
+            super::device::snap_hz((r.Numerator as f64 / r.Denominator as f64).round() as u32)
         } else {
             60
         };

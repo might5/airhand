@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 import type { Codec, QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { CODEC_PRIORITY, codecUsable } from "../lib/codec";
@@ -9,23 +9,10 @@ import { store, useSession, useStore } from "../lib/store";
 import { IconFit, IconInfo } from "./Icons";
 import { Popover } from "./Popover";
 
-/** 没有 label 的是"原始分辨率"（文字随界面语言） */
-const RES: { v: number; label?: string }[] = [
-  { v: 720, label: "720p" },
-  { v: 1080, label: "1080p" },
-  { v: 1440, label: "1440p" },
-  { v: 2160, label: "4K" },
-  { v: 0 },
-];
-
-// 码率滑块使用对数刻度：0.5 ~ 100 Mbps（与协议里 QualitySettings 的上限 100_000 kbps 一致）
-const MIN_KBPS = 500;
-const MAX_KBPS = 100000;
-const toSlider = (kbps: number) => (Math.log(kbps / MIN_KBPS) / Math.log(MAX_KBPS / MIN_KBPS)) * 100;
-const fromSlider = (v: number) => {
-  const k = MIN_KBPS * Math.pow(MAX_KBPS / MIN_KBPS, v / 100);
-  return k >= 10000 ? Math.round(k / 1000) * 1000 : Math.round(k / 100) * 100;
-};
+/**
+ * 分辨率上限与码率都由预设决定（见 lib/presets.ts）：面板上不再单独给分档与滑块，
+ * 免得和上面那排预设互相打架（选了「高清」还留着一条自己能拖的码率，谁说了算说不清）。
+ */
 export const fmtKbps = (k: number) =>
   k >= 1000 ? `${(k / 1000).toFixed(k >= 10000 ? 0 : 1)} Mbps` : `${Math.round(k)} kbps`;
 
@@ -61,9 +48,6 @@ export function QualityPanel({
   useSession(s);
   const decoders = useStore((st) => st.decoders);
   const enhance = useStore((st) => st.enhance);
-  const [draftKbps, setDraftKbps] = useState(s.settings.bitrateKbps);
-  const timer = useRef<number | undefined>(undefined);
-  const adaptiveId = useId();
   const adaptiveResId = useId();
   const hidpiId = useId();
   const adaptiveMode = useStore((st) => st.adaptiveMode);
@@ -74,8 +58,6 @@ export function QualityPanel({
   const adaptiveHint = canAdaptive ? t("quality.adaptiveResHint") : t("quality.adaptiveResUnsupported");
   const cur = s.settings;
   const preset = matchPreset(cur);
-
-  useEffect(() => setDraftKbps(cur.bitrateKbps), [cur.bitrateKbps]);
 
   const apply = (patch: Partial<QualitySettings>) => s.updateSettings({ ...s.settings, ...patch });
   const codecOk = (c: Codec) => codecUsable(c, decoders, s.hostCodecs);
@@ -98,17 +80,18 @@ export function QualityPanel({
             其余收在按钮的悬停提示里 —— 和 iOS 那颗「声音与画质」面板同一套形态 */}
         <div className="qp-preset">
           <div className="segmented" role="group" aria-label={t("quality.preset")}>
+            {/* 帧率是独立维度（在「连接默认」里选），切预设必须把当前值带上，否则会被打回默认档 */}
             {PRESETS.map((p) => (
               <button
                 key={p.id}
                 className={preset === p.id ? "active" : ""}
                 title={presetDesc(p.id)} aria-label={presetDesc(p.id)}
-                onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
+                onClick={() => s.updateSettings(presetSettings(p.id, cur.codec, cur.fps))}
               >
                 {presetName(p.id)}
               </button>
             ))}
-            {/* 「自定义」不是第六档：手动拖过码率、改过分辨率之后才对不上任何预设，这时才显示 */}
+            {/* 「自定义」不是第六档：码率/分辨率在别处被改过（旧会话、连接默认）而对不上任何预设时，这时才显示 */}
             {preset === null && (
               <button className="active" disabled>
                 {t("quality.custom")}
@@ -119,37 +102,20 @@ export function QualityPanel({
         </div>
 
         <div className="qp-grid">
-          <Label text={t("quality.resolution")} />
-          <div className="segmented">
-            {RES.map((r) => (
-              <button key={r.v} className={cur.maxShort === r.v ? "active" : ""} onClick={() => apply({ maxShort: r.v })}>
-                {r.label ?? t("quality.native")}
-              </button>
-            ))}
-          </div>
-
           {/* 控制端的选择（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建。
-              自动：窗口一变就重排；手动：点右边这个按钮才重排。
-              对端不是 macOS 时整行置灰（见 `adaptiveHost`）：对面不会按它重建屏 */}
+              开 = 窗口一变就重排（自动）；关 = 手动，点下面那颗按钮才重排。
+              对端不是 macOS 时置灰（见 `adaptiveHost`）：对面不会按它重建屏 */}
           <Label text={t("quality.adaptiveRes")} hint={adaptiveHint} htmlFor={adaptiveResId} />
-          <div className="segmented" id={adaptiveResId} role="group" aria-label={t("quality.adaptiveRes")}>
-            <button
-              className={adaptiveMode === "auto" ? "active" : ""}
-              title={adaptiveHint} aria-label={adaptiveHint}
-              disabled={!canAdaptive}
-              onClick={() => store.setAdaptiveMode("auto")}
-            >
-              {t("quality.adaptiveAuto")}
-            </button>
-            <button
-              className={adaptiveMode === "manual" ? "active" : ""}
-              title={adaptiveHint} aria-label={adaptiveHint}
-              disabled={!canAdaptive}
-              onClick={() => store.setAdaptiveMode("manual")}
-            >
-              {t("quality.adaptiveManual")}
-            </button>
-          </div>
+          <input
+            id={adaptiveResId}
+            type="checkbox"
+            className="switch"
+            title={adaptiveHint}
+            aria-label={t("quality.adaptiveRes")}
+            checked={adaptiveMode === "auto"}
+            disabled={!canAdaptive}
+            onChange={(e) => store.setAdaptiveMode(e.target.checked ? "auto" : "manual")}
+          />
 
           {/* 手动模式专用的那一行：点一下才按当前窗口重排对方的虚拟屏。
               过场进行中也不锁死（以前 `s.resizing` 时会禁用）：点了没反应反而让人以为按钮坏了，
@@ -178,34 +144,6 @@ export function QualityPanel({
             className="switch"
             checked={hidpiRes}
             onChange={(e) => store.setHidpiRes(e.target.checked)}
-          />
-
-          <Label text={t("quality.bitrate")} hint={`0.5 ~ 100 Mbps · ${t("quality.idleHint")}`} />
-          <div className="qp-bitrate">
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={0.5}
-              value={toSlider(draftKbps)}
-              aria-label={t("quality.bitrate")}
-              onChange={(e) => {
-                const k = fromSlider(Number(e.target.value));
-                setDraftKbps(k);
-                clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => apply({ bitrateKbps: k }), 250);
-              }}
-            />
-            <span className="qp-value">{fmtKbps(draftKbps)}</span>
-          </div>
-
-          <Label text={t("quality.adaptive")} hint={t("quality.adaptiveHint")} htmlFor={adaptiveId} />
-          <input
-            id={adaptiveId}
-            type="checkbox"
-            className="switch"
-            checked={cur.adaptive}
-            onChange={(e) => apply({ adaptive: e.target.checked })}
           />
 
           <Label text={t("quality.codec")} />

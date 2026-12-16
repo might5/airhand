@@ -899,22 +899,24 @@ export function SessionView({ s }: { s: RemoteSession }) {
                       onChange={(e) => s.setAvSync(e.target.checked)}
                     />
                   </label>
-                  {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢） */}
-                  <div className={`dd-item dd-col ${s.audioEnabled && s.avSync ? "" : "disabled"}`}>
-                    <Hint text={t("session.avBuffer")} hint={t("session.avBufferHint")} />
-                    <div className="segmented">
-                      {BUFFER_LEVELS.map((ms) => (
-                        <button
-                          key={ms}
-                          className={s.avBufferMs === ms ? "active" : ""}
-                          disabled={!s.audioEnabled || !s.avSync}
-                          onClick={() => s.setAvBufferMs(ms)}
-                        >
-                          {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
-                        </button>
-                      ))}
+                  {/* 同步时的缓冲档位：声音多缓冲一点吸收网络抖动，画面跟着推迟同样多（对齐不变，只是操作反馈变慢）。
+                      只有开着同步（且真的在放声音）时才出现 —— 关着的时候这个值是被忽略的，摆一行灰的只会让人猜它为什么不能点 */}
+                  {s.audioEnabled && s.avSync && (
+                    <div className="dd-item dd-col">
+                      <Hint text={t("session.avBuffer")} hint={t("session.avBufferHint")} />
+                      <div className="segmented">
+                        {BUFFER_LEVELS.map((ms) => (
+                          <button
+                            key={ms}
+                            className={s.avBufferMs === ms ? "active" : ""}
+                            onClick={() => s.setAvBufferMs(ms)}
+                          >
+                            {ms === 0 ? t("session.avBufferOff") : t("session.avBufferLevel", { ms })}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <div className="dd-sep" />
                   <QualityPanel s={s} embed onClose={closeMenu} />
                 </Dropdown>

@@ -615,9 +615,9 @@ pub fn set_ready(on: bool) {
     w.poke();
 }
 
-/// 改补屏那块虚拟显示器的刷新率（macOS）。控制端已经不再调用：刷新率由被控端 系统设置 → 显示器 决定，
-/// 采集与编码按屏上实际帧率走（见 pipeline 的 `CAPTURE_FPS`）。留着给测试用
-#[allow(dead_code)]
+/// 改补屏那块虚拟显示器的刷新率（macOS）：控制端选的帧率就是这块屏的刷新率（只有 60 / 90 / 120 三档）。
+/// 调用点在 `host/pipeline.rs`：管线起来时先报一次（屏还没建的话建屏就按这一档），之后设置变化时再报；
+/// `fps` 没变时什么都不做（用户在 系统设置 → 显示器 里自己挑的那一档不被覆盖）
 pub fn set_quality(fps: u8) {
     #[cfg(target_os = "macos")]
     mac::set_quality(fps);
