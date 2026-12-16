@@ -33,13 +33,6 @@ if (isTauri()) {
     // alpha 0 拨到 1，露出来必须是最终画面，不能再盖着一层要淡出的底
     document.getElementById("boot")?.remove();
     void invoke("console_ready").catch(() => {});
-    // 托盘菜单的「设置…」：窗口是点它才打开的，那一刻界面还没挂上监听，事件发过来会丢，
-    // 后端先把这件事记下，这里取一次（取完就清，见 src-tauri/src/lib.rs 的 take_pending_settings）
-    void invoke<boolean>("take_pending_settings")
-      .then((pending) => {
-        if (pending) store.askSettings();
-      })
-      .catch(() => {});
   };
   const withFonts = () => {
     const fonts = document.fonts;
@@ -50,6 +43,19 @@ if (isTauri()) {
       new Promise((r) => setTimeout(r, 500)),
     ]).then(show);
   };
-  requestAnimationFrame(() => requestAnimationFrame(withFonts));
-  setTimeout(withFonts, 300);
+  // 托盘菜单的「设置…」：窗口是点它才打开的，那一刻界面还没挂上监听，事件发过来会丢，
+  // 后端先把这件事记下，这里取一次（取完就清，见 src-tauri/src/lib.rs 的 take_pending_settings）。
+  // "settings-only" = 这一次的窗口只是用来改设置的（不画标签栏和连接页，关掉面板就关窗）。
+  // 要赶在 show() 之前取：窗口是在 console_ready 那一帧才露出来的，晚一步就会先闪一下完整控制台
+  void invoke<"console" | "settings-only" | null>("take_pending_settings")
+    .then((pending) => {
+      if (!pending) return;
+      if (pending === "settings-only") store.setSettingsOnly(true);
+      store.askSettings();
+    })
+    .catch(() => {})
+    .then(() => {
+      requestAnimationFrame(() => requestAnimationFrame(withFonts));
+      setTimeout(withFonts, 300);
+    });
 }

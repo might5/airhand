@@ -588,6 +588,10 @@ class WebConsole extends ConsoleLink implements Backend {
   onMenu() {
     return () => {};
   }
+  // 也没有「只改设置」的小窗口
+  onSettingsOnlyChanged() {
+    return () => {};
+  }
   async setWindowFullscreen() {}
   onWindowFullscreenExit() {
     return () => {};

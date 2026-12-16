@@ -8,6 +8,7 @@
 //    所以在这里打开就等于停下了远程输入；关掉之后再 focusActive() 把键盘还给远程画面。
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { api } from "../lib/api";
 import { SETTINGS_MENU, settingsOpen, useMenu } from "../lib/menu";
 import { useSettingsSync } from "../lib/settings";
 import { store, useStore } from "../lib/store";
@@ -19,6 +20,9 @@ const CLOSE_MS = 90;
 export function SettingsHost() {
   const open = useStore(settingsOpen);
   const { close } = useMenu(SETTINGS_MENU);
+  // 这只是托盘「设置…」开出来改设置的小窗口：面板就是窗口的全部内容，关掉面板就等于关掉窗口
+  //（见 src-tauri/src/lib.rs 的 open_settings）
+  const settingsOnly = useStore((s) => s.settingsOnly);
   /** 面板是不是还挂在 DOM 里（关闭动画播完才摘） */
   const [mounted, setMounted] = useState(open);
 
@@ -47,5 +51,13 @@ export function SettingsHost() {
   }, [open, mounted]);
 
   if (!mounted) return null;
-  return createPortal(<SettingsPanel closing={!open} onClose={close} />, document.body);
+  // 「只改设置」的窗口里关掉面板 = 这次想干的活干完了：直接关窗，别留一只空壳等用户再点一次关闭
+  const onClose = () => {
+    close();
+    if (settingsOnly) void api.frame?.destroy();
+  };
+  return createPortal(
+    <SettingsPanel closing={!open} onClose={onClose} inWindow={settingsOnly} />,
+    document.body,
+  );
 }

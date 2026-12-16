@@ -179,6 +179,11 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return unlistenLater(listen<string>("menu", (e) => cb(e.payload)));
   }
 
+  // 托盘「设置…」开的小窗口被换成整只控制台（见 src-tauri/src/lib.rs 的 open_console）
+  onSettingsOnlyChanged(cb: (only: boolean) => void) {
+    return unlistenLater(listen<boolean>("settings-only-changed", (e) => cb(e.payload)));
+  }
+
   // 不直接用 setFullscreen：无边框窗口全屏时还要停用拖动边缘改大小（见 src-tauri/src/fullscreen.rs）
   setWindowFullscreen(on: boolean) {
     return invoke<void>("set_fullscreen", { on });

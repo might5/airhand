@@ -69,6 +69,15 @@ use status::{HostStatus, Mode, StatusHub};
 
 const CONSOLE: &str = "main";
 
+/// 控制台窗口的大小
+const CONSOLE_W: f64 = 1360.0;
+const CONSOLE_H: f64 = 860.0;
+/// 托盘「设置…」单独开出来的小窗口：正好放得下一块设置面板（见 [`open_settings`]）
+const SETTINGS_W: f64 = 1000.0;
+const SETTINGS_H: f64 = 740.0;
+/// 这只窗口从「只改设置」换回了整只控制台（见 [`open_console`]），界面据此收起设置面板
+const SETTINGS_ONLY_CHANGED: &str = "settings-only-changed";
+
 /// 正在退出（或卸载）：关掉控制台时不再切回被控端（见 [`on_console_destroyed`]）
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -80,6 +89,9 @@ pub struct AppState {
     console_opening: AtomicBool,
     /// 托盘菜单点了「设置…」，而控制台是这一次才打开的：界面挂上之后自己来取（见 [`take_pending_settings`]）
     open_settings: AtomicBool,
+    /// 这次建的窗口只是为了改设置（托盘「设置…」而当时没有控制台）：
+    /// 窗口小一些，界面只画设置面板、不画标签栏和连接页，关掉面板就等于关掉这个窗口
+    settings_only: AtomicBool,
     webview_dirs: Mutex<Vec<PathBuf>>,
     /// Windows 安装版：被控端在系统服务里运行（托盘只负责显示和操作），切换模式不影响它
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -299,6 +311,16 @@ fn open_console(app: &AppHandle) {
         return;
     }
     let app = app.clone();
+    // 托盘「设置…」开的小窗口（见 open_settings）：尺寸按设置面板来，min 也宽松一点
+    let settings_only = app
+        .state::<AppState>()
+        .settings_only
+        .load(Ordering::Acquire);
+    let (size, min_size) = if settings_only {
+        ((SETTINGS_W, SETTINGS_H), (720.0, 560.0))
+    } else {
+        ((CONSOLE_W, CONSOLE_H), (820.0, 560.0))
+    };
     // Windows 上在主线程同步创建 WebView2 可能死锁，放到异步任务中创建
     tauri::async_runtime::spawn(async move {
         let handle = app.clone();
@@ -327,8 +349,8 @@ fn open_console(app: &AppHandle) {
                 i18n::current().code(),
                 theme.code()
             ))
-            .inner_size(1360.0, 860.0)
-            .min_inner_size(820.0, 560.0)
+            .inner_size(size.0, size.1)
+            .min_inner_size(min_size.0, min_size.1)
             .center()
             .incognito(true)
             .disable_drag_drop_handler()
@@ -463,10 +485,14 @@ fn open_console(app: &AppHandle) {
     });
 }
 
-/// 托盘菜单「设置…」：把控制台叫到前面，并直接打开设置面板（和原生菜单的 Cmd+, 是同一个面板）。
+/// 托盘菜单「设置…」：只是想改设置，不要顺带把控制台摆到用户面前。
 ///
-/// 被控端模式下没有控制台窗口，这一次是新建的：界面还没挂上监听，事件这会儿发过去会丢，
-/// 所以先把「要打开设置」记下来，界面挂好之后自己来取（见 [`take_pending_settings`]）。
+/// * 控制台已经开着：把它叫到前面并直接展开设置面板（和原生菜单的 Cmd+, 是同一个面板）；
+/// * 没有控制台：单独建一个「只改设置」的窗口（见 [`AppState::settings_only`]）——只画设置面板、
+///   不画标签栏和连接页，关掉面板就把这个窗口关掉，不会退回到一个空控制台。
+///
+/// 后者界面还没挂上监听，事件这会儿发过去会丢，所以先把「要打开设置」记下来，
+/// 界面挂好之后自己来取（见 [`take_pending_settings`]）。
 fn open_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(CONSOLE) {
         open_console(app);
@@ -474,17 +500,44 @@ fn open_settings(app: &AppHandle) {
         let _ = w.emit("menu", "settings");
         return;
     }
-    app.state::<AppState>()
-        .open_settings
-        .store(true, Ordering::Release);
+    let state = app.state::<AppState>();
+    state.open_settings.store(true, Ordering::Release);
+    state.settings_only.store(true, Ordering::Release);
     set_mode(app, Mode::Controller);
 }
 
+/// 眼下这只是托盘「设置…」开的小窗口（见 [`open_settings`]）：用户点的却是「打开控制台」，
+/// 把界面换回完整控制台，窗口也放回控制台的尺寸
+fn promote_settings_window(app: &AppHandle) {
+    if !app
+        .state::<AppState>()
+        .settings_only
+        .swap(false, Ordering::AcqRel)
+    {
+        return;
+    }
+    if let Some(w) = app.get_webview_window(CONSOLE) {
+        let _ = w.set_size(tauri::LogicalSize::new(CONSOLE_W, CONSOLE_H));
+        let _ = w.center();
+        let _ = w.emit(SETTINGS_ONLY_CHANGED, false);
+    }
+}
+
 /// 托盘菜单点了「设置…」、而控制台是这一次才打开的：把这件事交给刚挂上来的界面。
-/// 取一次就清掉（React 严格模式下界面会调用两次，第二次拿到 false，不会重复打开）
+/// 取一次就清掉（React 严格模式下界面会调用两次，第二次拿到 None，不会重复打开）。
+///
+/// 返回 `"settings-only"` 表示这一次的窗口只是为了改设置（见 [`open_settings`]），
+/// `"console"` 是以前的行为：打开一整只控制台并展开设置面板。
 #[tauri::command]
-fn take_pending_settings(state: tauri::State<AppState>) -> bool {
-    state.open_settings.swap(false, Ordering::AcqRel)
+fn take_pending_settings(state: tauri::State<AppState>) -> Option<&'static str> {
+    if !state.open_settings.swap(false, Ordering::AcqRel) {
+        return None;
+    }
+    Some(if state.settings_only.swap(false, Ordering::AcqRel) {
+        "settings-only"
+    } else {
+        "console"
+    })
 }
 
 fn console_title() -> String {
@@ -759,6 +812,10 @@ fn on_console_destroyed(app: &AppHandle) {
     if !EXITING.load(Ordering::Acquire) {
         switch_services(app, Mode::Host);
     }
+    // 托盘「设置…」开的小窗口关掉了：下一次打开控制台又是完整的那只（见 open_settings）
+    app.state::<AppState>()
+        .settings_only
+        .store(false, Ordering::Release);
     // 弹出窗口里的画面是控制台画的，控制台没了它们也就没用了
     popout::close_all(app);
     #[cfg(target_os = "macos")]
@@ -846,7 +903,11 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
         "open_home" => open_home(),
 
         // Windows 安装版从被控端模式打开控制台时，也要启动控制端服务，不能只创建窗口。
-        "to_controller" | "console" => set_mode(app, Mode::Controller),
+        // 眼下如果这只是托盘「设置…」开的小窗口，先把它换回整只控制台（见 open_settings）
+        "to_controller" | "console" => {
+            promote_settings_window(app);
+            set_mode(app, Mode::Controller);
+        }
         // 托盘菜单「设置…」：和原生菜单的「设置…」（Cmd+,）打开的是同一个面板
         "open_settings" => open_settings(app),
         "to_host" => set_mode(app, Mode::Host),
@@ -1615,6 +1676,7 @@ pub fn run() {
             host_code: HostCode::default(),
             console_opening: AtomicBool::new(false),
             open_settings: AtomicBool::new(false),
+            settings_only: AtomicBool::new(false),
             webview_dirs: Mutex::default(),
             service_mode,
             console: Default::default(),

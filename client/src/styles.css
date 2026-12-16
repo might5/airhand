@@ -4538,6 +4538,35 @@ html.os-linux .win-btn {
 .settings-panel.closing {
   animation: settings-out 90ms ease-out forwards;
 }
+/* 托盘「设置…」单独开的那只小窗口（见 src-tauri/src/lib.rs 的 open_settings）：面板就是窗口的全部内容，
+ * 所以不压遮罩、不居中、不缩放，直接铺满；顶上留一条空白当窗口的拖动区（无边框窗口没有标题栏）。
+ * 关掉面板 = 关掉这只窗口，所以也不需要「浮出一块面板」的动画。 */
+.settings-layer.in-window {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  background: var(--bg);
+}
+.settings-grip {
+  flex: none;
+  /* macOS 的红绿灯按钮叠在窗口左上角（见 src-tauri/src/lib.rs 的 TitleBarStyle::Overlay），
+   * 这条空白留够高度，让它们落在空处，不压住下面的「设置」标题 */
+  height: 40px;
+  cursor: default;
+}
+.settings-layer.in-window .settings-panel {
+  flex: 1 1 auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0 12px 12px;
+  border-radius: 12px;
+  box-shadow: none;
+  animation: none;
+}
+.settings-layer.in-window .settings-panel.closing {
+  animation: settings-out 90ms ease-out forwards;
+}
 @keyframes settings-in {
   from {
     opacity: 0;

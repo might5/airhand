@@ -674,6 +674,11 @@ export interface Backend {
    * 参数是菜单项的 id（"new_connection"、"close_tab"、"overview"……）；网页版没有菜单，返回空函数
    */
   onMenu(cb: (id: string) => void): () => void;
+  /**
+   * 这只窗口从「只改设置」的那只换成了整只控制台（托盘「打开控制台」，
+   * 见 src-tauri/src/lib.rs 的 open_console）。网页版没有这种窗口，返回空函数
+   */
+  onSettingsOnlyChanged(cb: (only: boolean) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */
   setWindowFullscreen(on: boolean): Promise<void>;
   /** 窗口退出了全屏（例如按了系统快捷键） */

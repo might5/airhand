@@ -48,7 +48,19 @@ const SHARED: SectionDef[] = [
 
 const ALL = [...LOCAL, ...SHARED];
 
-export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose: () => void }) {
+export function SettingsPanel({
+  closing,
+  onClose,
+  inWindow = false,
+}: {
+  closing: boolean;
+  onClose: () => void;
+  /**
+   * 面板就是整只窗口（托盘「设置…」开的那只，见 src-tauri/src/lib.rs 的 open_settings）：
+   * 不压遮罩、不居中浮出，直接铺满窗口，顶上留一条能拖动窗口的空白
+   */
+  inWindow?: boolean;
+}) {
   const t = useT();
   const settings = useSettings();
   const [active, setActive] = useState(ALL[0].id);
@@ -73,9 +85,15 @@ export function SettingsPanel({ closing, onClose }: { closing: boolean; onClose:
   const hasUpdate = useStore((s) => s.update?.state === "available");
 
   return (
-    <div className="settings-layer" role="presentation">
-      {/* 遮罩：只把画面压暗、吞掉点击，不响应关闭（习惯性点外面的人有 Esc 和 × 这两条明路） */}
-      <div className="settings-veil" aria-hidden onPointerDown={(e) => e.stopPropagation()} />
+    <div className={`settings-layer ${inWindow ? "in-window" : ""}`} role="presentation">
+      {/* 遮罩：只把画面压暗、吞掉点击，不响应关闭（习惯性点外面的人有 Esc 和 × 这两条明路）。
+          「只改设置」的窗口里没有别的东西要压暗，也不该让人误以为点外面能退出 */}
+      {inWindow ? (
+        // 顶上这条空白是窗口的拖动区（无边框窗口，和标题栏一样靠 data-tauri-drag-region 拖动）
+        <div className="settings-grip" data-tauri-drag-region />
+      ) : (
+        <div className="settings-veil" aria-hidden onPointerDown={(e) => e.stopPropagation()} />
+      )}
       <div
         className={`settings-panel ${closing ? "closing" : ""}`}
         role="dialog"

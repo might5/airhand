@@ -92,6 +92,11 @@ interface State {
   /** 原生菜单 / Command+, 要求打开设置面板：每次加一，设置按钮看到变了就展开 */
   settingsSignal: number;
   /**
+   * 这只窗口只是托盘「设置…」开出来改设置的那只（见 src-tauri/src/lib.rs 的 open_settings）：
+   * 只画设置面板，不画标签栏和连接页；关掉面板就等于关掉这只窗口
+   */
+  settingsOnly: boolean;
+  /**
    * 当前展开的是哪个弹出层（工具栏菜单、标题栏的服务器详情 / 设置面板），null 是没有。
    * 全应用共用这一个值：弹出层之间必须互斥，点另一个按钮时先前那个先收回；
    * 各按钮不能各存一份开关状态，否则几块面板会同时浮在画面上
@@ -256,6 +261,7 @@ let state: State = {
   chrome: loadChrome(),
   barShown: loadBarShown(),
   settingsSignal: 0,
+  settingsOnly: false,
   openMenu: null,
   enhance: loadEnhance(),
   adaptiveRes: loadAdaptiveRes(),
@@ -354,6 +360,14 @@ export const store = {
   },
   /** 要求打开设置面板（原生菜单的「设置…」、Command+,）：设置按钮自己听着 */
   askSettings: () => set({ settingsSignal: state.settingsSignal + 1 }),
+  /**
+   * 这只窗口是不是「只改设置」的那只（见 State 的 settingsOnly）。
+   * 换成整只控制台时（托盘「打开控制台」）Rust 会发事件回来，这里跟着改
+   */
+  setSettingsOnly: (settingsOnly: boolean) => {
+    if (settingsOnly === state.settingsOnly) return;
+    set({ settingsOnly });
+  },
   /**
    * 谁家的弹出层当前展开着（见 State 的 openMenu）。
    * key 传 null 表示收起；传别的 key 就是「先收回原来那个、再展开这个」，一步到位，不会两块面板同时在

@@ -106,6 +106,8 @@ function Console() {
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
   const chrome = useStore((s) => s.chrome);
+  // 这只是托盘「设置…」开出来改设置的小窗口（见 src-tauri/src/lib.rs 的 open_settings）
+  const settingsOnly = useStore((s) => s.settingsOnly);
 
   useEffect(() => {
     const unLang = api.onLangChanged(setLang);
@@ -123,6 +125,11 @@ function Console() {
     const unOnline = api.onHostOnline(store.hostOnline);
     // 原生菜单栏点了哪一项（见 src-tauri/src/menu.rs）
     const unMenu = api.onMenu(menuAction);
+    // 托盘「打开控制台」把这只「只改设置」的小窗口换成了整只控制台：收起设置面板，露出标签栏和连接页
+    const unSettingsOnly = api.onSettingsOnlyChanged((only) => {
+      store.setSettingsOnly(only);
+      if (!only) store.setOpenMenu(null);
+    });
     // Esc / 返回键的唯一入口：只关最上面那一层（见 lib/dismiss.ts）
     const unDismiss = installDismissKey();
     // 关闭窗口（标题栏的关闭按钮、任务栏、Alt+F4、macOS 的红灯）：有会话时先确认
@@ -158,6 +165,7 @@ function Console() {
       unStatus();
       unOnline();
       unMenu();
+      unSettingsOnly();
       unDismiss();
       unLang();
       unUpdate?.();
@@ -182,18 +190,28 @@ function Console() {
   const compact = chrome === "compact" && !!active;
 
   return (
-    <div className={`app ${immersive ? "immersive" : ""} ${compact ? "compact" : ""}`}>
-      {!immersive && !compact && <TitleBar />}
-      <main className="main">
-        {view === "grid" && sessions.length > 0 ? (
-          <GridView />
-        ) : active ? (
-          <SessionView key={active.id} s={active} />
-        ) : (
-          <ConnectView />
-        )}
-      </main>
-      <ConfirmDialog />
+    <div
+      className={`app ${immersive ? "immersive" : ""} ${compact ? "compact" : ""} ${
+        settingsOnly ? "settings-only" : ""
+      }`}
+    >
+      {/* 只改设置的小窗口（见 src-tauri/src/lib.rs 的 open_settings）：只画一块设置面板，
+          连标签栏和连接页都不要——用户点的是「设置…」，不该被一整只控制台挡在前面 */}
+      {settingsOnly ? null : (
+        <>
+          {!immersive && !compact && <TitleBar />}
+          <main className="main">
+            {view === "grid" && sessions.length > 0 ? (
+              <GridView />
+            ) : active ? (
+              <SessionView key={active.id} s={active} />
+            ) : (
+              <ConnectView />
+            )}
+          </main>
+          <ConfirmDialog />
+        </>
+      )}
       {/* 设置面板：常驻挂在这里（而不是挂在齿轮按钮下面），全屏 / 专注模式下标题栏不渲染，
           按 Cmd+, 或原生菜单里的「设置…」也能打开；面板自己用 portal 贴到 body 上、居中浮出 */}
       <SettingsHost />
