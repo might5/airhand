@@ -2342,6 +2342,17 @@ kbd {
 .addr.has-switch .addr-mirror {
   position: fixed;
 }
+/* 同一颗雷的另一半：状态条上那颗「直连 / 中转」点开是诊断面板，弹层挂在统计项的 .menu-anchor 里，
+   而统计区 .addr-stats 为了兜底也设了 overflow: hidden（胶囊本身同样）—— 面板被裁得一点不剩，
+   点按钮看着就是「点不开」。打开时把统计区与胶囊这两层裁剪一起放开，关掉弹层后自动收回。
+   镜像同样要改固定定位，否则恢复可见的它会画到窗口左外侧、撑出横向滚动条（理由见上一条）。 */
+.addr:has(.route-anchor [aria-expanded="true"]),
+.addr-stats:has(.route-anchor [aria-expanded="true"]) {
+  overflow: visible;
+}
+.addr:has(.route-anchor [aria-expanded="true"]) .addr-mirror {
+  position: fixed;
+}
 /* 窄屏上「藏哪几项」不再按固定阈值切档，而是由 useStatFit（SessionView.tsx）实测每项固有宽度、
   按 .addr-stats 真实可用宽度逐项塞：塞不下的项打上 .stat-off，其余照旧显示。
    以前 >560 全显 / <560 藏分辨率 / <460 只留 fps 与延迟，阈值是拍出来的 —— 手机竖屏必然落进最窄档，
