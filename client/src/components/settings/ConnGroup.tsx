@@ -7,16 +7,21 @@
 // 和外观、语言一样，跟着这台电脑走。
 import { useState } from "react";
 import { BUFFER_LEVELS } from "../../lib/avsync";
+import { CODEC_PRIORITY, codecUsable } from "../../lib/codec";
 import { loadConnDefaults, saveConnDefaults, type ConnDefaults } from "../../lib/conn-defaults";
 import { RoutePreference } from "../Route";
 import { api } from "../../lib/api";
 import { useT } from "../../lib/i18n";
-import { PRESETS, presetDesc, presetName } from "../../lib/presets";
+import { CODEC_LABEL, PRESETS, codecHint, presetDesc, presetName } from "../../lib/presets";
+import { useStore } from "../../lib/store";
 import { Group, GroupHint, Row, Toggle } from "./Section";
 
 export function ConnGroup() {
   const t = useT();
   const [conn, setConn] = useState<ConnDefaults>(() => loadConnDefaults());
+  // 本机探测到的可解码格式（App.tsx 里 supportedDecoders() 探完写进 store）。
+  // 还没探完时只有 h264：那几个格式先灰着，探完自然会亮（见 lib/codec.ts）。
+  const decoders = useStore((s) => s.decoders);
   // 改一项就存一项：这一组没有「保存」按钮，勾上就算数（和本机那几个开关一致）
   const set = (patch: Partial<ConnDefaults>) => setConn(saveConnDefaults(patch));
 
@@ -85,6 +90,42 @@ export function ConnGroup() {
         </div>
       </Row>
       <div className="am-hint">{t("settings.conn.qualityHint")}</div>
+
+      {/* 编码：自动就按本机解码能力挑压缩率最高的（和以前一样），也可以钉死一种。
+          本机解不动的格式置灰——连上了也只会黑屏，不如不让人选；「自动」永远可选。 */}
+      <Row
+        label={t("settings.conn.codec")}
+        hint={conn.codec === "auto" ? t("settings.conn.codecAutoHint") : codecHint(conn.codec)}
+      >
+        <div className="segmented wrap" role="group" aria-label={t("settings.conn.codec")}>
+          <button
+            className={conn.codec === "auto" ? "active" : ""}
+            aria-pressed={conn.codec === "auto"}
+            title={t("settings.conn.codecAutoHint")}
+            onClick={() => set({ codec: "auto" })}
+          >
+            {t("settings.conn.codecAuto")}
+          </button>
+          {CODEC_PRIORITY.map((c) => {
+            const ok = codecUsable(c, decoders);
+            const why = t("quality.noDecoder");
+            return (
+              <button
+                key={c}
+                className={conn.codec === c ? "active" : ""}
+                aria-pressed={conn.codec === c}
+                disabled={!ok}
+                title={ok ? codecHint(c) : why}
+                aria-label={ok ? codecHint(c) : why}
+                onClick={() => set({ codec: c })}
+              >
+                {CODEC_LABEL[c]}
+              </button>
+            );
+          })}
+        </div>
+      </Row>
+      <div className="am-hint">{t("settings.conn.codecHint")}</div>
 
       {/* 选路：自动 / 优先直连 / 仅中转。改的是下次连接和重连怎么选路，不打断当前会话 */}
       <RoutePreference value={conn.route} onChange={(route) => set({ route })} />

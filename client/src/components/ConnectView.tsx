@@ -46,8 +46,10 @@ export function ConnectView() {
 
   if (!draft) return null;
   const { digits, pairing } = draft;
-  // 还不知道对方支持什么：先按本机能解码的选，连上后会按双方都支持的重新选（见 RemoteSession.fitCodec）
+  // 还不知道对方支持什么：先按本机能解码的选，连上后会按双方都支持的重新选（见 RemoteSession.fitCodec）；
+  // 设置里手选了格式的就在 defaultQuality 里用那一种（decoders 传进去判断还解不解得动）
   const codec = bestCodec(decoders);
+  const quality = defaultQuality(codec, decoders);
   const code = digits.join("");
   const ready = /^\d{6}$/.test(code) && code[0] !== "0";
   const online = server.state === "connected";
@@ -80,11 +82,11 @@ export function ConnectView() {
 
   const connect = () => {
     if (!ready || busy || !online) return;
-    void openSession(code, defaultQuality(codec), { pairing: pairingReady ? pairing : null });
+    void openSession(code, quality, { pairing: pairingReady ? pairing : null });
   };
 
   /** 我的设备：画质按设置里的「连接默认」走（连着的时候在悬浮条里临时调，只对那一次有效） */
-  const openDevice = (d: SavedDevice) => void openSession(d.code, defaultQuality(codec));
+  const openDevice = (d: SavedDevice) => void openSession(d.code, quality);
 
   return (
     <div className="newtab">
