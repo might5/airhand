@@ -3,6 +3,13 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.10-rc.12 — 2026-12-16
+
+### 修复
+
+- **打开「我的设备」就弹钥匙串授权框**：设置面板那段 effect 为了在密码框旁标出「已存密码」，逐台设备调 `loadPassword()` 去取明文，而取明文要走 `kSecReturnData`，钥匙串按 ACL 当场询问授权，设备多就连着弹几次框。现在后端新增 `unlock_has` 命令，macOS 侧用 `ItemSearchOptions` 只取属性（`load_attributes(true)`、`load_data(false)`、`load_refs(false)`、`limit(1)`），`SecItemCopyMatching` 返回 -25300 就当作没存过，全程不碰密码内容、不触发授权提示；Windows / Linux 侧复用 `load()` 判断有无。前端 `unlock.ts` 多出 `passwordStored()`，设置面板改用它——只看存没存过，不再顺带取明文。
+- **点了「始终允许」下次出新包还是弹**：条目本身没问题，是分区列表认不出新包。A1 自签证书没有 TeamIdentifier，partition list 只能按 cdhash 记人，历史 6 条 cdhash 全对应旧包，本次的包一换 cdhash 就失配，旧授权对新包无效，于是照问不误。这一版从源头不再去要明文，弹窗自然不再出现；后续若要彻底消掉 cdhash 失配，得换带 TeamIdentifier 的签名。
+
 ## v0.4.10-rc.11 — 2026-12-16
 
 ### 新增
