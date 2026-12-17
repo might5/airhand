@@ -263,18 +263,31 @@ impl Shots<'_> {
 /// [`bind`] 的结果：交给 quinn 的 socket、打洞用的句柄、quinn 的运行时
 pub(crate) type Bound = (Arc<dyn AsyncUdpSocket>, Punch, Arc<dyn Runtime>);
 
-/// 绑定一个给 quinn 用、也能打洞的 UDP socket：双栈的；开不了双栈时按 `peer`（要连的服务器）的地址族开
-pub(crate) fn bind(peer: SocketAddr) -> io::Result<Bound> {
+/// 绑定一个给 quinn 用、也能打洞的 UDP socket：双栈的；开不了双栈时按 `peer`（要连的服务器）的地址族开。
+///
+/// `port`：要绑的本地端口，`0` 表示由系统挑一个（每次都不一样）。被控端把它固定成 `[direct].port`：
+/// 被控端这个 socket 同时也是接受手动地址直连的端口，端口固定了路由器上的映射才不用每次改；
+/// 固定的端口被占用（别的程序、同一台机器上的另一个 Airhand）或者没有权限时，退回系统挑一个，不让连不上。
+pub(crate) fn bind(peer: SocketAddr, port: u16) -> io::Result<Bound> {
     let runtime =
         quinn::default_runtime().ok_or_else(|| io::Error::other("no async runtime found"))?;
-    let socket = crate::udp::bind((Ipv6Addr::UNSPECIFIED, 0).into(), true).or_else(|_| {
-        let any: SocketAddr = if peer.is_ipv6() {
-            (Ipv6Addr::UNSPECIFIED, 0).into()
+    let any = |port: u16| -> SocketAddr {
+        if peer.is_ipv6() {
+            (Ipv6Addr::UNSPECIFIED, port).into()
         } else {
-            (Ipv4Addr::UNSPECIFIED, 0).into()
-        };
-        crate::udp::bind(any, false)
-    })?;
+            (Ipv4Addr::UNSPECIFIED, port).into()
+        }
+    };
+    let socket = crate::udp::bind((Ipv6Addr::UNSPECIFIED, port).into(), true)
+        .or_else(|_| crate::udp::bind(any(port), false))
+        // 固定端口用不了（被占用 / 没权限）：退回系统挑一个，不然这台机器就完全连不上了
+        .or_else(|e| {
+            if port != 0 {
+                tracing::warn!(port, %e, "can't bind the fixed direct port, using a temporary one");
+            }
+            crate::udp::bind((Ipv6Addr::UNSPECIFIED, 0).into(), true)
+                .or_else(|_| crate::udp::bind(any(0), false))
+        })?;
     let socket = Arc::new(PunchSocket {
         inner: runtime.wrap_udp_socket(socket)?,
         listeners: Mutex::default(),
@@ -292,7 +305,7 @@ mod tests {
     #[tokio::test]
     async fn only_this_rounds_tag_and_offered_ips_can_add_bounded_candidates() {
         let addr = |port| SocketAddr::from(([192, 0, 2, 1], port));
-        let (_, punch, _) = bind(addr(5000)).unwrap();
+        let (_, punch, _) = bind(addr(5000), 0).unwrap();
         let expired = punch.listen(&[addr(5000)]).token;
         assert!(punch.0.listeners.lock().unwrap().is_empty());
         let mut round = punch.listen(&[addr(5000)]);

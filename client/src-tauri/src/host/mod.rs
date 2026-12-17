@@ -361,8 +361,9 @@ async fn run(
                     }
                 },
                 rx,
-                // 手动地址直连：默认关，用户在 config.toml 的 [direct].accept 里开（见 config::direct_accept）
-                config::direct_accept(),
+                // 手动地址直连：默认关，用户在设置或 config.toml 的 [direct].accept 里开。
+                // 传的是一个 watch：开着的时候改了马上生效，不用重启被控端（见 airhand-link 的 DirectHub::set_manual）
+                config::watch_direct(),
             );
             tokio::pin!(host);
             loop {

@@ -125,6 +125,13 @@ pub enum ToAgent {
         server: String,
         fingerprint: String,
     },
+    /// 设置面板里的"允许按地址直连"和直连端口（`[direct]`）：写进 config.toml，**并且马上生效**——
+    /// 不用重启服务、不用重启被控端（见 `crate::config::apply_direct`）。
+    /// 只传改了的那一项：`accept` 改完立刻开始（或不再）接受手动地址直连；`port` 改了被控端会重连一次
+    SetDirect {
+        accept: Option<bool>,
+        port: Option<u16>,
+    },
 }
 
 async fn send_line<W: AsyncWrite + Unpin>(w: &mut W, msg: &impl Serialize) -> Result<()> {
@@ -384,6 +391,25 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => warn!("can't change the relay server: {e:#}"),
                 Err(e) => warn!("can't change the relay server: {e}"),
+            }
+        }
+        ToAgent::SetDirect { accept, port } => {
+            let r = tokio::task::spawn_blocking(move || -> crate::Result<()> {
+                if let Some(on) = accept {
+                    crate::config::save_one("direct_accept", &serde_json::json!(on))?;
+                }
+                if let Some(port) = port {
+                    crate::config::save_one("direct_port", &serde_json::json!(port))?;
+                }
+                // 写完了再用上：开关立刻生效，端口变了被控端重连一次
+                crate::config::apply_direct();
+                Ok(())
+            })
+            .await;
+            match r {
+                Ok(Ok(())) => info!(?accept, ?port, "manual direct connection settings applied"),
+                Ok(Err(e)) => warn!("can't apply the manual direct connection settings: {e:#}"),
+                Err(e) => warn!("can't apply the manual direct connection settings: {e}"),
             }
         }
         ToAgent::SetAutostart { on } => {

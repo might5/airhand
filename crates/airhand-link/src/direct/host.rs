@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -69,8 +70,8 @@ pub struct DirectHub {
 /// 关着时和没有手动直连之前完全一样：一个入站连接都不接。开着时同一时间只接一条——没有服务器在中间
 /// 撮合，来的是谁也不知道，接两条也不会有两个会话在等它们。
 pub struct ManualAccept {
-    /// 接不接
-    enabled: bool,
+    /// 接不接：开关改了马上生效（`[direct].accept`，见 [`DirectHub::set_manual`]），不用重启被控端
+    enabled: Arc<AtomicBool>,
     /// 名额：手动直连的会话结束才放（挂在 [`manual::Arrival`] 上，跟着会话走）
     permits: Arc<Semaphore>,
     /// 接到了（握手的第一条消息读出来了）交给谁：`host` 的主循环，由它起会话
@@ -80,26 +81,40 @@ pub struct ManualAccept {
 }
 
 impl ManualAccept {
-    /// 收手动直连
-    pub fn new(arrivals: mpsc::Sender<manual::Arrival>, gate: Arc<manual::ManualGate>) -> Self {
+    /// 收手动直连（`on` 是配置里现在的值，之后用 [`ManualAccept::set_enabled`] 改）
+    pub fn new(
+        arrivals: mpsc::Sender<manual::Arrival>,
+        gate: Arc<manual::ManualGate>,
+        on: bool,
+    ) -> Self {
         Self {
-            enabled: true,
+            enabled: Arc::new(AtomicBool::new(on)),
             permits: Arc::new(Semaphore::new(1)),
             arrivals,
             gate,
         }
     }
 
-    /// 不收（`[direct].accept` 关着）
+    /// 不收（`[direct].accept` 关着，而且这个平台上没有这一项：Android 走中转）
     pub fn off() -> Self {
         // 收端已经丢掉：真有人发也只会失败（关着时一个连接都不会走到那一步）
         let (arrivals, _) = mpsc::channel(1);
         Self {
-            enabled: false,
+            enabled: Arc::new(AtomicBool::new(false)),
             permits: Arc::new(Semaphore::new(0)),
             arrivals,
             gate: Arc::new(manual::ManualGate::new()),
         }
+    }
+
+    /// 接不接手动直连：设置面板里一改就调这里，已经在监听的端口马上开始接（不用重启被控端）
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    /// 现在接不接
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
     }
 }
 
@@ -158,13 +173,24 @@ impl DirectHub {
     /// 端口每次启动都可能不同（endpoint 是临时的），所以只能从 `local_addr` 现取；
     /// 关着 `[direct].accept` 时给空：开着端口也没人接，界面上不写出来免得让人白填
     pub fn manual_addrs(&self) -> Vec<SocketAddr> {
-        if !self.manual.enabled {
+        if !self.manual.enabled() {
             return Vec::new();
         }
         let Ok(local) = self.endpoint.local_addr() else {
             return Vec::new();
         };
         super::interfaces::manual(local.port())
+    }
+
+    /// 改「允许按地址直连」（`[direct].accept`）：已经在监听的端口马上开始（或不再）接受没人在等的连接，
+    /// 不用重启被控端、也不用断线重连；正在进行的会话不受影响
+    pub fn set_manual(&self, on: bool) {
+        self.manual.set_enabled(on);
+    }
+
+    /// 现在接不接手动地址直连
+    pub fn manual_enabled(&self) -> bool {
+        self.manual.enabled()
     }
 
     fn offering(self: &Arc<Self>) -> Offering {
@@ -185,12 +211,12 @@ impl DirectHub {
             let wanted = self.state.lock().unwrap().offering > 0;
             // 手动地址直连来的连接：没有会话在等它，`[direct].accept` 开着才接，同一时间只接一条
             // （关着的时候连名额都不占：不然这里会把没人等的连接当成手动直连接进来）
-            let manual = if self.manual.enabled {
+            let manual = if self.manual.enabled() {
                 self.manual.permits.clone().try_acquire_owned().ok()
             } else {
                 None
             };
-            let busy = self.manual.enabled && manual.is_none();
+            let busy = self.manual.enabled() && manual.is_none();
             let is_manual = manual.is_some();
             let permit = arriving.clone().try_acquire_owned();
             let (true, Ok(permit)) = (wanted || is_manual, permit) else {

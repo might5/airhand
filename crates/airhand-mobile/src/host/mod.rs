@@ -33,7 +33,7 @@ use airhand_proto::signal::Reclaim;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::ctl::LinkSettings;
@@ -309,8 +309,8 @@ impl Host {
                 }
             },
             rx,
-            // Android 先不开手动地址直连（见 airhand-link 的 direct::manual）
-            false,
+            // Android 先不开手动地址直连（见 airhand-link 的 direct::manual）：开关也不会变，给一个静态的
+            watch::channel(false).1,
         ));
         Ok(Arc::new(Host { shared, cmd, task }))
     }

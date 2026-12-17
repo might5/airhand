@@ -300,6 +300,14 @@ function DirectAcceptRow() {
   const [asking, setAsking] = useState(false);
   const on = s?.direct_accept ?? false;
   const addrs = codes?.directAddrs ?? [];
+  /** 端口输入框里正在用的值（还没保存的那份） */
+  const port = s?.direct_port ?? 0;
+  const [portText, setPortText] = useState(String(port));
+  useEffect(() => {
+    setPortText(String(port));
+  }, [port]);
+  const portNum = Number(portText.trim());
+  const portBad = !Number.isInteger(portNum) || portNum < 1024 || portNum > 65535;
   return (
     <>
       <Toggle
@@ -355,6 +363,33 @@ function DirectAcceptRow() {
           <div className="am-hint">{t("settings.directRestart")}</div>
         </div>
       )}
+      <div className="am-row am-stack">
+        <div className="am-row-line">
+          <span className="am-label">{t("settings.directPort")}</span>
+          <span className="am-code-actions">
+            <input
+              className={`sp-input mono${portBad ? " invalid" : ""}`}
+              style={{ width: 92, textAlign: "center" }}
+              inputMode="numeric"
+              value={portText}
+              disabled={!s}
+              onChange={(e) => setPortText(e.target.value.replace(/[^0-9]/g, ""))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !portBad && portNum !== port)
+                  void changeSetting("direct_port", portNum);
+              }}
+            />
+            <button
+              className="chip-btn"
+              disabled={!s || portBad || portNum === port}
+              onClick={() => void changeSetting("direct_port", portNum)}
+            >
+              {t("settings.directPortSave")}
+            </button>
+          </span>
+        </div>
+        <div className="am-hint">{portBad ? t("settings.directPortBad") : t("settings.directPortHint")}</div>
+      </div>
     </>
   );
 }

@@ -56,6 +56,11 @@ pub struct LinkConfig {
     pub name: String,
     /// 本机操作系统，仅用于展示
     pub os: String,
+    /// 连服务器时绑定的本地 UDP 端口，`0` 表示由系统挑（每次都不一样）。
+    ///
+    /// 被控端把它固定成 `[direct].port`：这个 socket 同时也是接受手动地址直连的端口（见 [`Signal::endpoint`]），
+    /// 固定了路由器上的端口映射才不用每次启动都改。控制端一直用 `0`（同一台机器上不用和它抢端口）
+    pub direct_port: u16,
 }
 
 impl std::fmt::Debug for LinkConfig {
@@ -128,6 +133,7 @@ impl LinkConfig {
             trust,
             name: name.into(),
             os: os.into(),
+            direct_port: 0,
         })
     }
 
@@ -136,6 +142,12 @@ impl LinkConfig {
         if let Trust::FirstUse(_) = self.trust {
             self.trust = Trust::FirstUse(store);
         }
+        self
+    }
+
+    /// 连服务器时绑固定的本地端口（被控端的手动地址直连端口，见 [`LinkConfig::direct_port`]）
+    pub fn with_direct_port(mut self, port: u16) -> Self {
+        self.direct_port = port;
         self
     }
 
@@ -313,10 +325,11 @@ async fn attempt(
     sni: Arc<str>,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
+    port: u16,
 ) -> Result<Attempt> {
     let seen = Arc::new(Seen::default());
     let (socket, punch, runtime) =
-        crate::direct::bind(addr).context("can't create a UDP socket")?;
+        crate::direct::bind(addr, port).context("can't create a UDP socket")?;
     let mut endpoint =
         Endpoint::new_with_abstract_socket(EndpointConfig::default(), None, socket, runtime)
             .context("can't create a QUIC endpoint")?;
@@ -342,10 +355,11 @@ pub(crate) async fn connect_any(
     sni: String,
     expected: Option<[u8; 32]>,
     mismatch: Arc<AtomicBool>,
+    port: u16,
 ) -> Result<Attempt> {
     let sni: Arc<str> = sni.into();
     race(server, addrs, move |addr| {
-        attempt(addr, sni.clone(), expected, mismatch.clone())
+        attempt(addr, sni.clone(), expected, mismatch.clone(), port)
     })
     .await
 }
@@ -365,7 +379,7 @@ pub(crate) async fn connect_any_direct(
         let (sni, config) = (sni.clone(), config.clone());
         async move {
             let (socket, punch, runtime) =
-                crate::direct::bind(addr).context("can't create a UDP socket")?;
+                crate::direct::bind(addr, 0).context("can't create a UDP socket")?;
             let mut endpoint = Endpoint::new_with_abstract_socket(
                 EndpointConfig::default(),
                 None,
@@ -468,8 +482,16 @@ async fn handshake(
 ) -> Result<Signal> {
     let (addrs, sni) = resolve(&cfg.server).await?;
     let expected = cfg.expected();
+    // 只有被控端要把这个 endpoint 让出去当手动地址直连的入口（[`LinkConfig::direct_port`]），
+    // 所以只有它绑固定端口。控制台也跑在同一个进程里，也绑同一个端口的话两边抢同一个 UDP 端口，
+    // 谁后绑谁失败、退回系统分配——被控端的直连端口就变成「有时候是定的，有时候不是」
+    let port = if role == Role::Host {
+        cfg.direct_port
+    } else {
+        0
+    };
     let (endpoint, punch, conn, fp) =
-        connect_any(&cfg.server, addrs.clone(), sni.clone(), expected, mismatch).await?;
+        connect_any(&cfg.server, addrs.clone(), sni.clone(), expected, mismatch, port).await?;
     let (mut send, mut recv) = conn.open_bi().await?;
     let hello = ClientHello::new(role, cfg.name.clone(), cfg.os.clone());
     let mut out = framing::encode(&hello);

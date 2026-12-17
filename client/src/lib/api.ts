@@ -299,8 +299,10 @@ export interface SettingsSnapshot {
   pause_awdl: boolean;
   /** 允许控制端打开防窥模式 */
   privacy_mode: boolean;
-  /** 允许别人按地址直连本机（A 档直连，不经中转撮合）。改了要重启被控端才生效 */
+  /** 允许别人按地址直连本机（A 档直连，不经中转撮合）。开关立刻生效 */
   direct_accept: boolean;
+  /** 直连用的固定端口（`[direct].port`，默认 4433）。路由器上只需给这个端口做一次映射；`0` 表示每次由系统分配 */
+  direct_port: number;
   /** 登录时自动启动 */
   autostart: boolean;
   update_channel: UpdateChannel;

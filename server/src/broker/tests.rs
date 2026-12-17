@@ -1138,7 +1138,7 @@ async fn host_service_rekeys_on_kick_all() {
         Arc::new(Events(tx)),
         |_inc| async {},
         cmd_rx,
-        false,
+        watch::channel(false).1,
     ));
     let next_saved = async |saved: &mut mpsc::UnboundedReceiver<(Reclaim, bool)>| {
         timeout(Duration::from_secs(5), saved.recv())
@@ -1190,7 +1190,7 @@ async fn host_service_retries_an_unanswered_rekey() {
         Arc::new(Events),
         |_inc| async {},
         cmd_rx,
-        false,
+        watch::channel(false).1,
     ));
     let mut buf = Vec::new();
     // 接受被控端的一条连接，握手，返回它的注册请求
