@@ -248,6 +248,7 @@ export default {
   "connect.waitServer": "等待服务器连接…",
   "connect.go": "连接",
   "connect.code": "控制码",
+  "connect.codeOptional": "对方屏幕上显示的 6 位控制码。对方已经记着本机时可以空着",
   "connect.quality": "画质",
   "connect.clear": "清空",
   "connect.pairing": "配对码",

@@ -88,7 +88,8 @@ export function ConnectView() {
 
   if (!draft) return null;
   const { pairing } = draft;
-  // 按地址直连时 store 里的控制码是空的（见 actions.openSession）：补回六格，切回控制码时还能接着输
+  // 两种连接方式都可能带着控制码（按地址直连时不填也行，见 direct/manual.rs 的 ManualCreds::resolve）：
+  // store 里没满六格时补回空格，免得少画几格
   const digits = draft.digits.length === 6 ? draft.digits : ["", "", "", "", "", ""];
   // 还不知道对方支持什么：先按本机能解码的选，连上后会按双方都支持的重新选（见 RemoteSession.fitCodec）；
   // 设置里手选了格式的就在 defaultQuality 里用那一种（decoders 传进去判断还解不解得动）
@@ -135,7 +136,8 @@ export function ConnectView() {
     if (directMode) {
       // 地址留着下次用（写错了也留：改一个字符比重填一遍省事）。连不上的原因由后端给
       save(ADDRESS_KEY, direct);
-      void openSession("", quality, { pairing: pair, direct });
+      // 直连也带上控制码：对方记着本机时可以留空，不记得就得靠它认证（见 direct/manual.rs 的 ManualCreds::resolve）
+      void openSession(code, quality, { pairing: pair, direct });
       return;
     }
     void openSession(code, quality, { pairing: pair });
@@ -154,6 +156,61 @@ export function ConnectView() {
    * 没有控制码的是按地址直连过的：照它的地址连（见 lib/devices.keyOf） */
   const openDevice = (d: SavedDevice) =>
     void openSession(d.code, quality, d.code ? {} : { direct: (d.address ?? "").trim() });
+
+  /** 控制码那六格：两种连接方式都要有，抽出来共用，免得粘贴、退格、方向键那套处理两边各写一份日后跑偏。
+   * 按地址直连时控制码是可选的（对方记着本机就不用码，见 direct/manual.rs 的 ManualCreds::resolve），多一句说明 */
+  const codeField = (
+    <div className="nt-field">
+      <div
+        className={`code-inputs ${error ? "invalid" : ""}`}
+        onPaste={(e) => (e.preventDefault(), setFrom(0, e.clipboardData.getData("text")))}
+      >
+        {digits.map((d, i) => (
+          <input
+            key={i}
+            ref={(el) => {
+              inputs.current[i] = el;
+            }}
+            className={`code-box ${d ? "filled" : ""} ${i === 3 ? "gap" : ""}`}
+            value={d}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={1}
+            disabled={busy}
+            aria-label={`${t("connect.code")} ${i + 1}`}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.length > 1) return setFrom(i, v);
+              if (/^\d$/.test(v)) setFrom(i, v);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Backspace") {
+                e.preventDefault();
+                const next = [...digits];
+                if (next[i]) next[i] = "";
+                else if (i > 0) {
+                  next[i - 1] = "";
+                  inputs.current[i - 1]?.focus();
+                }
+                store.patchDraft({ digits: next, error: null });
+              } else if (e.key === "Delete") {
+                e.preventDefault();
+                const next = [...digits];
+                next[i] = "";
+                store.patchDraft({ digits: next, error: null });
+              } else if (e.key === "ArrowLeft" && i > 0) inputs.current[i - 1]?.focus();
+              else if (e.key === "ArrowRight" && i < 5) inputs.current[i + 1]?.focus();
+              else if (e.key === "Home") inputs.current[0]?.focus();
+              else if (e.key === "End") inputs.current[5]?.focus();
+              else if (e.key === "Enter") connect();
+            }}
+          />
+        ))}
+      </div>
+      {directMode && <div className="preset-desc muted small">{t("connect.codeOptional")}</div>}
+    </div>
+  );
 
   return (
     <div className="newtab">
@@ -220,6 +277,17 @@ export function ConnectView() {
                 {addressProblem && <div className="sp-invalid">{t("connect.addressInvalid")}</div>}
                 <div className="preset-desc muted small">{t("connect.directHint")}</div>
               </div>
+
+              {/* 直连也要控制码：对方记着本机时可以空着，所以不挡「连接」按钮（见下面的 ready） */}
+              <div className="nt-label">
+                <span>{t("connect.code")}</span>
+                {code.length > 0 && !busy && (
+                  <button className="text-btn" onClick={() => (resetDraft(), inputs.current[0]?.focus())}>
+                    {t("connect.clear")}
+                  </button>
+                )}
+              </div>
+              {codeField}
             </>
           ) : (
             <>
@@ -234,55 +302,7 @@ export function ConnectView() {
                 </div>
               )}
 
-              <div className="nt-field">
-                <div
-                  className={`code-inputs ${error ? "invalid" : ""}`}
-                  onPaste={(e) => (e.preventDefault(), setFrom(0, e.clipboardData.getData("text")))}
-                >
-                  {digits.map((d, i) => (
-                    <input
-                      key={i}
-                      ref={(el) => {
-                        inputs.current[i] = el;
-                      }}
-                      className={`code-box ${d ? "filled" : ""} ${i === 3 ? "gap" : ""}`}
-                      value={d}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      maxLength={1}
-                      disabled={busy}
-                      aria-label={`${t("connect.code")} ${i + 1}`}
-                      onFocus={(e) => e.target.select()}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        if (v.length > 1) return setFrom(i, v);
-                        if (/^\d$/.test(v)) setFrom(i, v);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Backspace") {
-                          e.preventDefault();
-                          const next = [...digits];
-                          if (next[i]) next[i] = "";
-                          else if (i > 0) {
-                            next[i - 1] = "";
-                            inputs.current[i - 1]?.focus();
-                          }
-                          store.patchDraft({ digits: next, error: null });
-                        } else if (e.key === "Delete") {
-                          e.preventDefault();
-                          const next = [...digits];
-                          next[i] = "";
-                          store.patchDraft({ digits: next, error: null });
-                        } else if (e.key === "ArrowLeft" && i > 0) inputs.current[i - 1]?.focus();
-                        else if (e.key === "ArrowRight" && i < 5) inputs.current[i + 1]?.focus();
-                        else if (e.key === "Home") inputs.current[0]?.focus();
-                        else if (e.key === "End") inputs.current[5]?.focus();
-                        else if (e.key === "Enter") connect();
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
+              {codeField}
             </>
           )}
 

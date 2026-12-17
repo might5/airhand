@@ -242,6 +242,8 @@ const en: Record<MsgKey, Msg> = {
   "connect.waitServer": "Waiting for the server…",
   "connect.go": "Connect",
   "connect.code": "Control code",
+  "connect.codeOptional":
+    "The 6-digit code shown on the other computer. Leave it empty if it already remembers this computer",
   "connect.quality": "Quality",
   "connect.clear": "Clear",
   "connect.pairing": "Pairing code",
