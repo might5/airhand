@@ -1138,7 +1138,6 @@ async fn host_service_rekeys_on_kick_all() {
         Arc::new(Events(tx)),
         |_inc| async {},
         cmd_rx,
-        watch::channel(false).1,
     ));
     let next_saved = async |saved: &mut mpsc::UnboundedReceiver<(Reclaim, bool)>| {
         timeout(Duration::from_secs(5), saved.recv())
@@ -1190,7 +1189,6 @@ async fn host_service_retries_an_unanswered_rekey() {
         Arc::new(Events),
         |_inc| async {},
         cmd_rx,
-        watch::channel(false).1,
     ));
     let mut buf = Vec::new();
     // 接受被控端的一条连接，握手，返回它的注册请求
@@ -2198,7 +2196,6 @@ async fn released_codes_cannot_be_reclaimed() {
 /// 画面接着来；直连恢复之后再换回去。整个过程中画面的序号只增不减，跳过了帧的地方界面拿到的是关键帧
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
-    use airhand_link::direct::host::ManualAccept;
     use airhand_link::host::{Acks, DirectHub, HostLink};
     use airhand_proto::media::{self, VideoHeader};
     use airhand_proto::session::{Codec, HostMsg, Notice};
@@ -2245,13 +2242,7 @@ async fn video_takes_the_direct_path_and_falls_back_to_the_relay() {
     let (broker, cfg) = start().await;
     let relay: SocketAddr = cfg.server.parse().unwrap();
     let (mut host, id) = register(&cfg, None).await;
-    let (hub, _hub_task) = DirectHub::start(
-        &host.endpoint,
-        &host.punch,
-        &host.conn,
-        ManualAccept::off(),
-    )
-    .unwrap();
+    let (hub, _hub_task) = DirectHub::start(&host.endpoint, &host.punch, &host.conn).unwrap();
     let (router, _router) = Router::start(&host.conn);
     let svc = ControllerService::start(
         Arc::new(cfg.clone()),

@@ -361,9 +361,6 @@ async fn run(
                     }
                 },
                 rx,
-                // 手动地址直连：默认关，用户在设置或 config.toml 的 [direct].accept 里开。
-                // 传的是一个 watch：开着的时候改了马上生效，不用重启被控端（见 airhand-link 的 DirectHub::set_manual）
-                config::watch_direct(),
             );
             tokio::pin!(host);
             loop {
@@ -442,17 +439,6 @@ impl HostEvents for TrayStatus {
         if cmd == HostCmd::NewCode {
             self.gate.reset();
         }
-    }
-
-    /// 本机能被"按地址直连"的地址（开着「允许按地址直连」时才有）：设置面板显示出来，对方照着填。
-    /// 地址由被控端自己枚举本机网卡得出（见 `airhand_link::direct::interfaces`），托盘这边只存一份
-    fn direct_addrs(&self, addrs: Vec<std::net::SocketAddr>) {
-        let list: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
-        self.hub.send_if_modified(|st| {
-            let changed = st.host.direct_addrs != list;
-            st.host.direct_addrs = list;
-            changed
-        });
     }
 }
 

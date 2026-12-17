@@ -114,12 +114,6 @@ pub struct Settings {
     /// 见 `host::virtual_display`）。
     /// 模板里没有它：要禁止时手动写上 `privacy_mode = false`
     pub privacy_mode: bool,
-    /// 允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（`[direct].accept`，被控端）。
-    /// 默认关闭：打开后这台电脑的直连端口对能连上它的人开放。见 [`direct_accept`]
-    pub direct_accept: bool,
-    /// 直连端口（`[direct].port`，被控端）：固定下来路由器上的端口映射才不用每次启动都改，控制端要填的地址也就固定了。
-    /// `0` 表示每次启动由系统挑一个（老行为，只适合内网随用随连）
-    pub direct_port: u16,
     /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_lock_on_end`]，马上生效，不用重新启动）
     pub lock_on_end: bool,
@@ -157,8 +151,6 @@ impl Default for Settings {
             autostart: true,
             language: None,
             privacy_mode: true,
-            direct_accept: false,
-            direct_port: DEFAULT_DIRECT_PORT,
             lock_on_end: true,
             prevent_sleep: false,
             auto_unlock: false,
@@ -232,15 +224,6 @@ pub fn read_text() -> Option<String> {
     std::fs::read_to_string(path()?).ok()
 }
 
-/// 直连端口的默认值（`[direct].port`）：在注册端口段里挑的一个，写进配置文件后一直用它
-pub const DEFAULT_DIRECT_PORT: u16 = 4433;
-
-/// 直连端口（`[direct].port`，默认 [`DEFAULT_DIRECT_PORT`]）：被控端连服务器用的那个 UDP socket 也是接受直连的端口，
-/// 固定了路由器上只需要配一次端口映射。`0` 是"每次由系统挑"（见 [`Settings::direct_port`]）
-pub fn direct_port() -> u16 {
-    settings().direct_port
-}
-
 /// 控制码会不会保存下来（有配置文件）：保存的话，注册时请服务器一直为它保留（`Register::keep`）
 pub fn persistent() -> bool {
     path().is_some()
@@ -286,10 +269,6 @@ pub struct SettingsSnapshot {
     pub pause_awdl: bool,
     /// 允许控制端打开防窥模式
     pub privacy_mode: bool,
-    /// 允许按地址直连（`[direct].accept`）：开着时本机接受没经中转撮合、直接连到端口的控制端。改完马上生效
-    pub direct_accept: bool,
-    /// 直连端口（`[direct].port`）：被控端要填的地址里用的端口，固定下来才不用每次都改端口映射
-    pub direct_port: u16,
     /// 开机自动启动（macOS 上是登录时自动启动的记录）
     pub autostart: bool,
     /// 更新通道：`"stable"`（正式版）或 `"prerelease"`（预发布版）
@@ -307,8 +286,6 @@ impl SettingsSnapshot {
             auto_unlock: s.auto_unlock,
             pause_awdl: s.pause_awdl,
             privacy_mode: s.privacy_mode,
-            direct_accept: s.direct_accept,
-            direct_port: s.direct_port,
             autostart: s.autostart,
             update_channel: s.update_channel.code(),
             check_updates: s.check_updates,
@@ -346,9 +323,6 @@ pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
         "auto_unlock" if same(now.auto_unlock) => return Ok(false),
         "pause_awdl" if same(now.pause_awdl) => return Ok(false),
         "privacy_mode" if same(now.privacy_mode) => return Ok(false),
-        "direct_accept" if same(now.direct_accept) => return Ok(false),
-        // 端口不会变得"无效"：0 是"每次由系统挑"，大于 0 就是固定端口（真被占用了 bind 会退回系统分配并记日志）
-        "direct_port" if u16_of(key, value).is_ok_and(|v| v == now.direct_port) => return Ok(false),
         "autostart" if same(now.autostart) => return Ok(false),
         "check_updates" if same(now.check_updates) => return Ok(false),
         "update_channel" if value.as_str() == Some(now.update_channel) => return Ok(false),
@@ -369,8 +343,6 @@ pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
                     privacy_mode_note,
                 );
             }
-            "direct_accept" => put_direct(doc, bool_of(key, value)?),
-            "direct_port" => put_direct_port(doc, u16_of(key, value)?),
             "autostart" => put_autostart(doc, bool_of(key, value)?),
             "check_updates" => put_check_updates(doc, bool_of(key, value)?),
             "update_channel" => {
@@ -386,14 +358,6 @@ pub fn save_one(key: &str, value: &serde_json::Value) -> Result<bool> {
         Ok(())
     })?;
     Ok(true)
-}
-
-/// 端口类的设置要的是 0–65535 的整数
-fn u16_of(key: &str, value: &serde_json::Value) -> Result<u16> {
-    value
-        .as_u64()
-        .and_then(|v| u16::try_from(v).ok())
-        .ok_or_else(|| anyhow::anyhow!("{key} needs a port number (0-65535)"))
 }
 
 /// 开关类的设置要的是 `true` / `false`
@@ -419,21 +383,6 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("privacy_mode").and_then(|v| v.as_bool()) {
         s.privacy_mode = v;
-    }
-    if let Some(v) = doc
-        .get("direct")
-        .and_then(|t| t.get("accept"))
-        .and_then(|v| v.as_bool())
-    {
-        s.direct_accept = v;
-    }
-    if let Some(v) = doc
-        .get("direct")
-        .and_then(|t| t.get("port"))
-        .and_then(|v| v.as_integer())
-        .and_then(|v| u16::try_from(v).ok())
-    {
-        s.direct_port = v;
     }
     if let Some(v) = doc.get("lock_on_end").and_then(|v| v.as_bool()) {
         s.lock_on_end = v;
@@ -481,46 +430,17 @@ fn parse(text: &str) -> Result<Settings> {
     Ok(s)
 }
 
-/// 「允许按地址直连」的开关：被控端在跑时据此开关入站，改了马上生效（见 [`apply_direct`]）
-static DIRECT: LazyLock<watch::Sender<bool>> = LazyLock::new(|| {
-    watch::Sender::new(settings().direct_accept)
-});
-
-/// 开关变了的时候收到通知：被控端的 accept 循环据此开始（或不再）接受手动地址直连，不用重启、不用断线重连
-pub fn watch_direct() -> watch::Receiver<bool> {
-    DIRECT.subscribe()
-}
-
-/// 把配置文件里 `[direct]` 现在的值用起来（设置面板里改完调一次，见 `lib.rs` 的 `apply_setting`）：
-///
-/// * `accept` 马上生效：已经在监听的那个端口立刻开始接（或不再接）手动地址直连；
-/// * `port` 改了要重建 socket，所以让被控端断开重连一次（[`watch_link`] 的订阅者干这件事）——
-///   正在进行的远程控制会断开（界面上要提示这一点）。
-pub fn apply_direct() {
-    let s = snapshot();
-    DIRECT.send_replace(s.direct_accept);
-    LINK.send_if_modified(|link| {
-        if link.direct_port == s.direct_port {
-            return false;
-        }
-        info!(port = s.direct_port, "direct port changed, reconnecting");
-        let fingerprint = ServerChoice::of(link).fingerprint;
-        *link = new_link(&link.server, &fingerprint, s.direct_port);
-        true
-    });
-}
-
 /// 现在用的中转服务器设置：启动时按配置文件，之后在控制台里改了就换掉（[`set_server`]、[`apply_server`]）
 static LINK: LazyLock<watch::Sender<Arc<LinkConfig>>> = LazyLock::new(|| {
     let s = settings();
-    watch::Sender::new(new_link(&s.server, &s.server_fp, s.direct_port))
+    watch::Sender::new(new_link(&s.server, &s.server_fp))
 });
 
-fn new_link(server: &str, fp: &str, direct_port: u16) -> Arc<LinkConfig> {
+fn new_link(server: &str, fp: &str) -> Arc<LinkConfig> {
     let (name, os) = crate::sysinfo::host_identity();
     Arc::new(
         LinkConfig::new(server, fp, name.clone(), os.clone())
-            .map(|l| l.with_store(Arc::new(FileTrust::default())).with_direct_port(direct_port))
+            .map(|l| l.with_store(Arc::new(FileTrust::default())))
             .unwrap_or_else(|e| {
                 // 指纹写错了：不能因此就不校验证书。用一个不可能对得上的指纹，连接时报"证书指纹不匹配"
                 error!("config.toml: invalid server_fp ({e:#}), refusing to connect");
@@ -529,7 +449,6 @@ fn new_link(server: &str, fp: &str, direct_port: u16) -> Arc<LinkConfig> {
                     trust: Trust::Pinned([0; 32]),
                     name,
                     os,
-                    direct_port,
                 }
             }),
     )
@@ -669,7 +588,7 @@ pub fn apply_server(c: &ServerChoice) -> bool {
             pinned = !c.fingerprint.is_empty(),
             "relay server settings changed"
         );
-        *link = new_link(&c.server, &c.fingerprint, direct_port());
+        *link = new_link(&c.server, &c.fingerprint);
         true
     })
 }
@@ -822,14 +741,6 @@ autostart = true
 # secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Airhand 能解开
 [code]
 
-# 手动地址直连：允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（控制端那边手动填地址）。
-# 默认关闭。打开后，这台电脑的直连端口对能连上它的人开放（端口转发到公网时对公网也开放），
-# 谁都能来试认证；认证仍然要过端到端握手（控制码 / 配对码），但只在可信的内网里打开。
-# accept 改完马上生效（不用重启）；port 改了被控端会重新连一次服务器（正在进行的远程控制会断开）。
-# port 是直连端口：固定下来，路由器上只需配一次端口映射，控制端要填的地址也不会每次启动都变。0 = 每次启动由系统挑一个
-[direct]
-accept = false
-port = 4433
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit", then open Airhand again).
 # Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the console's "My devices"); your edits and comments are kept.
@@ -852,14 +763,6 @@ autostart = true
 # secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
 [code]
 
-# Manual direct connection: let a controller reach this computer by "LAN IP / public IP + port" without going through the relay server (the controller types the address in by hand).
-# Off by default. When it's on, this computer's direct port is reachable for anyone who can connect to it (also from the internet once the port is forwarded) and anyone can try to authenticate;
-# authentication still goes through the end-to-end handshake (control code / pairing code), but only turn it on inside a trusted network.
-# accept takes effect right away (no restart needed); changing port reconnects the host to the server once (a running remote session drops).
-# port is the direct port: pin it down and the port forward on the router only has to be set up once, and the address a controller types stays the same across restarts. 0 = pick a random one at every start
-[direct]
-accept = false
-port = 4433
 "#
     )
 }
@@ -894,14 +797,6 @@ fn template_user(server: &str, fp: &str) -> String {
 # secret 是取回这个控制码的凭据
 [code]
 
-# 手动地址直连：允许控制端用"内网 IP / 公网 IP + 端口"直接连这台电脑，不经过中转服务器（控制端那边手动填地址）。
-# 默认关闭。打开后，这台电脑的直连端口对能连上它的人开放（端口转发到公网时对公网也开放），
-# 谁都能来试认证；认证仍然要过端到端握手（控制码 / 配对码），但只在可信的内网里打开。
-# accept 改完马上生效（不用重启）；port 改了被控端会重新连一次服务器（正在进行的远程控制会断开）。
-# port 是直连端口：固定下来，路由器上只需配一次端口映射，控制端要填的地址也不会每次启动都变。0 = 每次启动由系统挑一个
-[direct]
-accept = false
-port = 4433
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
 # Airhand maintains this file (it saves the control code, the UI language and the console's "My devices"); your edits and comments are kept.
@@ -921,14 +816,6 @@ port = 4433
 # secret proves to the server that this computer owns the code
 [code]
 
-# Manual direct connection: let a controller reach this computer by "LAN IP / public IP + port" without going through the relay server (the controller types the address in by hand).
-# Off by default. When it's on, this computer's direct port is reachable for anyone who can connect to it (also from the internet once the port is forwarded) and anyone can try to authenticate;
-# authentication still goes through the end-to-end handshake (control code / pairing code), but only turn it on inside a trusted network.
-# accept takes effect right away (no restart needed); changing port reconnects the host to the server once (a running remote session drops).
-# port is the direct port: pin it down and the port forward on the router only has to be set up once, and the address a controller types stays the same across restarts. 0 = pick a random one at every start
-[direct]
-accept = false
-port = 4433
 "#
     )
 }
@@ -1020,21 +907,6 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("check_updates").and_then(Item::as_bool) {
         put_check_updates(&mut doc, on);
-    }
-    if let Some(on) = old
-        .get("direct")
-        .and_then(|t| t.get("accept"))
-        .and_then(Item::as_bool)
-    {
-        put_direct(&mut doc, on);
-    }
-    if let Some(port) = old
-        .get("direct")
-        .and_then(|t| t.get("port"))
-        .and_then(Item::as_integer)
-        .and_then(|v| u16::try_from(v).ok())
-    {
-        put_direct_port(&mut doc, port);
     }
     if let (Some(from), Some(to)) = (
         old.get("code").and_then(Item::as_table_like),
@@ -1447,35 +1319,6 @@ fn theme_note() -> String {
         "# 主窗口的外观：\"system\"（跟随系统，默认）、\"light\"（浅色）或 \"dark\"（深色）。在主窗口的设置里切换时记下\n",
         "# Look of the main window: \"system\" (follow the system, the default), \"light\" or \"dark\". Saved when you switch it in the main window's settings\n"
     )
-}
-
-/// 写入 `[direct].accept`（模板里有它：默认关。重新生成配置文件时接着用手动改成的值）
-fn put_direct(doc: &mut DocumentMut, accept: bool) {
-    match doc.get_mut("direct").and_then(Item::as_table_like_mut) {
-        Some(t) => {
-            t.insert("accept", toml_edit::value(accept));
-        }
-        // 模板里本来就有这一节：走到了这里说明是被删掉了，按整节加回去（这次的说明就没了，用户清楚它在做什么）
-        None => {
-            let mut t = toml_edit::Table::new();
-            t.insert("accept", toml_edit::value(accept));
-            doc.insert("direct", toml_edit::Item::Table(t));
-        }
-    }
-}
-
-/// 写入 `[direct].port`（模板里有它：默认 [`DEFAULT_DIRECT_PORT`]。重新生成配置文件时接着用改成的值）
-fn put_direct_port(doc: &mut DocumentMut, port: u16) {
-    match doc.get_mut("direct").and_then(Item::as_table_like_mut) {
-        Some(t) => {
-            t.insert("port", toml_edit::value(i64::from(port)));
-        }
-        None => {
-            let mut t = toml_edit::Table::new();
-            t.insert("port", toml_edit::value(i64::from(port)));
-            doc.insert("direct", toml_edit::Item::Table(t));
-        }
-    }
 }
 
 /// `update_channel` 前面的说明
@@ -1998,23 +1841,6 @@ pub(crate) mod secret {
 mod tests {
     use super::*;
 
-    /// 手动地址直连的开关：模板里写着、默认关，改成 true 就读得到；重新生成配置文件时接着用改过的值
-    #[test]
-    fn direct_accept_is_off_unless_the_file_says_otherwise() {
-        assert!(!Settings::default().direct_accept);
-        let text = template();
-        assert!(text.contains("[direct]\naccept = false"));
-        assert!(!parse(&text).unwrap().direct_accept);
-        let on = text.replace("accept = false", "accept = true");
-        assert!(parse(&on).unwrap().direct_accept);
-        let again = regenerate(Some(&on)).unwrap().to_string();
-        assert!(parse(&again).unwrap().direct_accept);
-        // 用户把整节删掉了：重新生成时按默认（关）
-        let gone = text.replace("[direct]\naccept = false\n", "");
-        assert!(!parse(&gone).unwrap().direct_accept);
-        assert!(!parse(&regenerate(Some(&gone)).unwrap().to_string()).unwrap().direct_accept);
-    }
-
     /// 第一次连上服务器时记下的指纹：跟着服务器地址走，再记只改值，文件被删掉重新生成时接着用
     #[test]
     fn server_trust_roundtrip_and_survives_regeneration() {
@@ -2238,7 +2064,6 @@ mod tests {
     fn device(code: &str) -> crate::devices::Device {
         crate::devices::Device {
             code: code.into(),
-            address: None,
             alias: None,
             name: format!("PC-{code}"),
             os: "macOS 15.3".into(),

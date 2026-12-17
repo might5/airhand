@@ -3,6 +3,20 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.4 — 2026-12-17
+
+### 变更
+
+- **删掉「按地址直连」**：填对方 IP + 端口那条路整条移除——它和经中转服务器协商后的打洞直连重复，而对方机器上要自己开好 `[direct].port`、放通防火墙、再对着系统把控制码和配对码捋一遍才可能连上，实际用不上。现在只剩一条路：经服务器交换地址，能打洞就走直连，打不通走中转。随之移除的：
+  - 后端：`crates/airhand-link/src/direct/manual.rs` 整个文件（`ManualTarget`、`ManualCreds`、`ManualGate`、指数退避与锁定），`DirectHub` 的 `set_manual` / `manual_addrs` / `arrive_manual`，`host` 里的 `manual_gate` 与 `ManualAccept`，`net.rs` 里 `manual_addrs` 与固定端口那条连接路径；`direct::bind` 不再有「固定本地端口」这个参数与回退分支，端口一律由系统分配（打洞不依赖固定端口）。
+  - 配置：`[direct]` 段整个去掉（`accept` / `port` 两项都没有了），打洞本来就是默认行为；`SettingsSnapshot`、设备列表、状态里的 `direct_addrs` 一并去掉。
+  - 设置页：控制器那边不再有「对方地址」输入与「直连」方式切换，被控端那边不再有「允许按地址直连」开关和端口行；前端 `Session`、`Recent`、`SavedDevice`、`ConnectOptions` 里的 `direct` / `address` 字段清掉，`forgetDevice` 只按控制码认设备。
+  - Windows 服务模式：`ToAgent::SetDirect` 与命名管道里的直连分支删除。
+
+### 新增
+
+- **本机偏好落盘，关掉控制台再开还在**：控制台窗口是隐私模式建的，`localStorage` 跟着窗口一起没，所以「连接默认」里的帧率 / 画质预设 / 编码格式、界面上的那几个开关、悬浮球拖到的位置，以前每次重开都回到默认。现在桌面版把这些写进 `config.toml` 旁边的 `prefs.json`（建窗时由后端注入 `window.__AIRHAND_PREFS__`，前端照旧同步读，首帧之前就有值，不用等异步 `invoke`；改一项调 `prefs_set` 整份重写），网页版没有这条通道，仍走 `localStorage`。
+
 ## v0.4.11-rc.3 — 2026-12-17
 
 ### 修复

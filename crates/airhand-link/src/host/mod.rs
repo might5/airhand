@@ -45,7 +45,6 @@ use tracing::{info, warn};
 
 use crate::ServerState;
 pub use crate::direct::{DirectHub, HostLink};
-use crate::direct::{host::ManualAccept, manual};
 pub use crate::lanes::Router;
 use crate::net::{self, LinkConfig, Reconnect, Report};
 use crate::tasks::OwnedTask;
@@ -97,10 +96,6 @@ pub trait HostEvents: Send + Sync + 'static {
     fn ended(&self, session_id: u64);
     /// 与服务器的连接断了（所有会话随之结束）
     fn offline(&self);
-    /// 「允许按地址直连」（`[direct].accept`）开着时本机的直连地址（`192.168.1.10:4433` 这样，对方照着填），
-    /// 端口每次连上服务器都可能是新的，所以在每次连上时给一遍；关着、或者直连建不起来时是空的。
-    /// 界面上「本机直连地址」就是它
-    fn direct_addrs(&self, _addrs: Vec<std::net::SocketAddr>) {}
     /// 本机用户断开了所有控制端（包括更换控制码），会话正在结束
     fn kicked(&self, _cmd: HostCmd) {}
 }
@@ -129,9 +124,6 @@ pub struct Incoming {
 ///
 /// * `keep`：让服务器一直为本机保留控制码（被控端会保存控制码，见 `airhand_proto::signal` 的"固定控制码"）；
 /// * `reclaim`：上次保存的控制码，第一次连接就取回它；
-/// * `manual`：让没人在等的手动地址直连进来（配置里的 `[direct].accept`，默认关，见 [`crate::direct::manual`]）：
-///   开着时进来的连接在这里起会话，`session_id` 是 [`crate::direct::manual::SESSION_ID`]，`direct` 是 `None`
-///   （它的中转路就是这条直连本身）；
 /// * `session`：开始一个会话（[`serve`]）。
 pub async fn run<E, S, F>(
     link: Arc<LinkConfig>,
@@ -140,7 +132,6 @@ pub async fn run<E, S, F>(
     events: Arc<E>,
     session: S,
     mut cmds: mpsc::UnboundedReceiver<HostCmd>,
-    mut direct: watch::Receiver<bool>,
 ) where
     E: HostEvents,
     S: Fn(Incoming) -> F + Send + Sync + 'static,
@@ -164,11 +155,8 @@ pub async fn run<E, S, F>(
             &*events,
             &session,
             &mut cmds,
-            &mut direct,
         )
         .await;
-        // 这条连接上的直连都跟着断了：本机直连地址也就没了（界面上不能再让人照着它填）
-        events.direct_addrs(Vec::new());
         events.offline();
         reconnect.end("host", result).await;
     }
@@ -191,7 +179,6 @@ async fn connect_once<E, S, F>(
     events: &E,
     session: &S,
     cmds: &mut mpsc::UnboundedReceiver<HostCmd>,
-    direct_on: &mut watch::Receiver<bool>,
 ) -> Result<()>
 where
     E: HostEvents,
@@ -256,17 +243,9 @@ where
     events.server(ServerState::Connected);
     // 控制端的通道和数据报按会话交给会话；控制端连过来的直连（见 crate::direct），建不了就只走中转
     let (router, _router) = Router::start(&sig.conn);
-    // 手动地址直连（`[direct].accept`）：进来的连接不按指纹找会话，而是从这里起一个新的
-    let manual_gate = Arc::new(manual::ManualGate::new());
-    let (manual_tx, mut manual_rx) = mpsc::channel::<manual::Arrival>(1);
-    // 开关是热生效的：这里用配置里现在的值起，之后改了由下面的 select 改（见 `DirectHub::set_manual`）
-    let accept = ManualAccept::new(manual_tx, manual_gate.clone(), *direct_on.borrow_and_update());
-    let direct = DirectHub::start(&sig.endpoint, &sig.punch, &sig.conn, accept)
+    let direct = DirectHub::start(&sig.endpoint, &sig.punch, &sig.conn)
         .inspect_err(|e| warn!("direct paths are unavailable: {e:#}"))
         .ok();
-    // 「允许按地址直连」开着时本机的直连地址（界面上要让人照着填）：端口是这次启动才有的，只能现在告诉外面。
-    // 关着时是空的；重连也会重报一遍（端口下次不一定一样）
-    events.direct_addrs(direct.as_ref().map(|(hub, _)| hub.manual_addrs()).unwrap_or_default());
 
     let mut sessions: JoinSet<u64> = JoinSet::new();
     // 每条会话一个发送端：本机用户断开某一个（`HostCmd::KickSession`）时只动它，
@@ -318,45 +297,6 @@ where
                     None => bail!("the server closed the control stream"),
                 },
             },
-            // 手动地址直连（`[direct].accept`）：没有服务器撮合，会话号用两端说好的那一个（见 `manual::SESSION_ID`）；
-            // 认证和经中转来的会话一样在会话里做（`init` 就是握手的第一条消息）
-            Some(a) = manual_rx.recv() => {
-                let manual::Arrival { conn, router: arriving, router_task, init, peer_ip, permit } = a;
-                let session_id = manual::SESSION_ID;
-                info!(session_id, ip = %peer_ip, "a manual direct connection wants to connect");
-                let (kick_tx, kick) = watch::channel(ByeReason::Kicked);
-                kicks.insert(session_id, kick_tx);
-                let run = session(Incoming {
-                    conn,
-                    router: arriving.clone(),
-                    session_id,
-                    init,
-                    code,
-                    peer: Peer { name: "按地址直连".into(), ip: peer_ip.ip() },
-                    kick,
-                    // 这条直连就是它自己的路：没有中转可回退，也就没有直连 hub 给它
-                    direct: None,
-                    // 经中转发文件要按服务器说的上限算（那一段走服务器的机器），这条连接上的文件
-                    // 直接从控制端传过来，不经过服务器的机器：上限不适用，按不限算
-                    file_limit: None,
-                });
-                sessions.spawn(async move {
-                    // 会话结束才放这条连接占的名额（同一时间只接一条手动直连），也才停它的分发
-                    let _keep = (arriving, router_task, permit);
-                    run.await;
-                    session_id
-                });
-            }
-            // 「允许按地址直连」改了（设置面板里拨开关）：马上生效，不用重启被控端、也不用断线重连。
-            // 地址列表跟着改：开着才有端口可填，关掉就清掉（免得让人照着填一个没人接的地址）
-            Ok(()) = direct_on.changed() => {
-                let on = *direct_on.borrow_and_update();
-                info!(on, "manual direct connections {}", if on { "enabled" } else { "disabled" });
-                if let Some((hub, _)) = direct.as_ref() {
-                    hub.set_manual(on);
-                    events.direct_addrs(hub.manual_addrs());
-                }
-            }
             Some(done) = sessions.join_next() => {
                 if let Ok(id) = done {
                     // 这条已经不在了：之后再有断开它的命令就当没人可断

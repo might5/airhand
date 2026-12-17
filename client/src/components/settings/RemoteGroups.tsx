@@ -86,7 +86,7 @@ export function DevicesGroup() {
   // 正在连着的会话（「解锁」只对连着的这一台、而且要在当前标签上才有意义：解锁弹窗画在会话视图里）
   const sessions = useStore((s) => s.sessions);
   const view = useStore((s) => s.view);
-  /** 正在编辑密码的那台（deviceKey：有控制码按控制码，按地址直连过的按地址）；null = 都收着 */
+  /** 正在编辑密码的那台（deviceKey = 控制码）；null = 都收着 */
   const [editing, setEditing] = useState<string | null>(null);
   const [pw, setPw] = useState("");
   /** 每台电脑存过密码没有（按对方公钥指纹问一次凭据库） */
@@ -151,12 +151,11 @@ export function DevicesGroup() {
       ) : (
         shown.map((d) => {
           const id = deviceKey(d);
-          // 按地址直连过的没有控制码：这一行就用地址顶上（见 lib/devices 的 keyOf / deviceTitle）
-          const sub = fmtCode(d.code) || (d.address ?? "").trim();
+          const sub = fmtCode(d.code);
           const open = editing === id;
           const has = stored[id] ?? false;
           // 这台电脑的会话允许远程解锁、而且正连着：给一颗「解锁」按钮（原来在鼠标菜单里）
-          const live = sessions.find((x) => (d.code ? x.code === d.code : x.direct === (d.address ?? "").trim()) && x.unlockable) ?? null;
+          const live = sessions.find((x) => x.code === d.code && x.unlockable) ?? null;
           const liveHere = live !== null && live.id === view;
           return (
             <Fragment key={id}>
@@ -207,7 +206,7 @@ export function DevicesGroup() {
                   >
                     {t("settings.devices.unlock")}
                   </button>
-                  <button className="chip-btn" onClick={() => forgetDevice({ code: d.code, address: d.address })}>
+                  <button className="chip-btn" onClick={() => forgetDevice(d.code)}>
                     {t("settings.devices.forget")}
                   </button>
                 </span>

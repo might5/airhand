@@ -100,10 +100,6 @@ pub struct HostStatus {
     /// （Windows、Linux）、被控端还没启动，菜单里不显示这一项
     #[serde(default)]
     pub mute_local: Option<bool>,
-    /// 本机可以被"按地址直连"的地址（`192.168.1.10:4433` 这样的内网 IP + 直连端口），设置面板显示给对方填。
-    /// 空：没开启「允许按地址直连」（见 `config::direct_accept`），或者被控端没在跑
-    #[serde(default)]
-    pub direct_addrs: Vec<String>,
 }
 
 impl Default for HostStatus {
@@ -119,7 +115,6 @@ impl Default for HostStatus {
             prevent_sleep: None,
             auto_unlock: None,
             mute_local: None,
-            direct_addrs: Vec::new(),
         }
     }
 }
@@ -161,9 +156,6 @@ pub struct HostCodes {
     pub pairing: Option<String>,
     /// 有人多次输错配对码，配对暂停了
     pub pairing_locked: bool,
-    /// 本机能被"按地址直连"的地址（`192.168.1.10:4433`）；空：没开启「允许按地址直连」或者被控端没在跑。
-    /// 设置面板把它显示出来，对方照着填
-    pub direct_addrs: Vec<String>,
 }
 
 impl HostCodes {
@@ -173,7 +165,6 @@ impl HostCodes {
             code: host.code.map(airhand_proto::format_code),
             pairing: host.pairing.as_deref().map(airhand_proto::format_pairing),
             pairing_locked: host.pairing_locked,
-            direct_addrs: host.direct_addrs.clone(),
         }
     }
 }

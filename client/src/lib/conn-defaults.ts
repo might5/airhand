@@ -2,11 +2,12 @@
 // （播放对方声音 / 发送本机麦克风 / 音画同步与缓冲 / 画质预设与编码格式 / 防窥模式）。
 //
 // 和悬浮条里的开关不是一回事：悬浮条里改的只对这一次远程有效（见 lib/session.ts），
-// 不写回这里；想改「以后每次连上都这样」就来设置里改。存在本机（localStorage），
-// 和外观、语言这些本机偏好一样，不进 config.toml。
+// 不写回这里；想改「以后每次连上都这样」就来设置里改。存在本机（桌面版 prefs.json，网页版 localStorage，
+// 见 lib/prefs.ts），和外观、语言这些本机偏好一样，不进 config.toml。
 import type { Codec, QualitySettings, RoutePolicy } from "./api";
 import { DEFAULT_BUFFER_MS, clampBufferMs } from "./avsync";
 import { CODEC_PRIORITY, bestCodec, codecUsable } from "./codec";
+import { readPref, writePref } from "./prefs";
 import { DEFAULT_PRESET, FPS, FPS_LEVELS, PRESETS, presetSettings, type PresetId } from "./presets";
 
 /** 编码格式的默认选择：自动（按本机能力挑）或者指定一种 */
@@ -61,12 +62,7 @@ const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fa
 
 /** 读「连接默认」：没存过、存坏了都按默认值来 */
 export function loadConnDefaults(): ConnDefaults {
-  let raw: string | null = null;
-  try {
-    raw = globalThis.localStorage?.getItem(KEY) ?? null;
-  } catch {
-    return { ...DEFAULT_CONN };
-  }
+  const raw = readPref(KEY);
   if (!raw) return { ...DEFAULT_CONN };
   try {
     const p = JSON.parse(raw) as Partial<ConnDefaults>;
@@ -89,11 +85,9 @@ export function loadConnDefaults(): ConnDefaults {
 /** 改一项（或几项）：存回本机，返回改完的整份 */
 export function saveConnDefaults(patch: Partial<ConnDefaults>): ConnDefaults {
   const next = { ...loadConnDefaults(), ...patch };
-  try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(next));
-  } catch {
-    // 存不了（比如浏览器禁用了存储）：只在这次有效
-  }
+  // 存本机：桌面版写 prefs.json（见 lib/prefs.ts——隐私模式下 localStorage 存不住，就是"改了 60 再开又变 120"
+  // 的原因），网页版写 localStorage。存不了就只在这次有效
+  writePref(KEY, JSON.stringify(next));
   return next;
 }
 

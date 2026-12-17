@@ -184,8 +184,6 @@ fn connect_options() -> (Value, ConnectOptions) {
             audio: true,
             view: Vec::new(),
             privacy: true,
-            // 手动地址直连：这里走中转，没有直连地址
-            direct: None,
         },
     )
 }

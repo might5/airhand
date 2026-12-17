@@ -13,7 +13,6 @@
 //!   （`HostDatagram::Probe`），控制端从同一条路弹回来（见 [`crate::controller::HostReceiver`]）；
 //! * [`host`]：被控端这边（[`DirectHub`]：一条服务器连接上接受直连；每个会话一个任务：发候选地址、打洞、换路）；
 //!   [`controller`]：控制端这边（回答候选地址、发起连接、弹回探测）；
-//! * [`manual`]：不经中转信令的手动地址直连（控制端填对方的 `host:port` 直接连过去）。
 //!
 //! 直连断了（换了网络、NAT 的映射变了）会话照常在中转上继续：控制通道中转上本来就有完整的一份，
 //! 画面由被控端改回中转、编一个关键帧。之后被控端再发一轮候选地址，通了就接着用。
@@ -21,7 +20,6 @@
 pub mod controller;
 pub mod host;
 mod interfaces;
-pub mod manual;
 pub mod select;
 mod socket;
 pub(crate) mod tls;

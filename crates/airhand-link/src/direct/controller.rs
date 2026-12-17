@@ -379,7 +379,7 @@ mod tests {
     #[tokio::test]
     async fn silent_and_punch_only_peers_are_not_the_same_failure() {
         let local = SocketAddr::from(([127, 0, 0, 1], 0));
-        let (socket, punch, runtime) = bind(local, 0).unwrap();
+        let (socket, punch, runtime) = bind(local).unwrap();
         let ep =
             Endpoint::new_with_abstract_socket(Default::default(), None, socket, runtime).unwrap();
         let cert = Cert::generate().unwrap();
@@ -438,7 +438,7 @@ mod tests {
     async fn connects_to_the_port_observed_on_the_punch() {
         let localhost = SocketAddr::from(([127, 0, 0, 1], 0));
         let endpoint = |config| {
-            let (socket, punch, runtime) = bind(localhost, 0).unwrap();
+            let (socket, punch, runtime) = bind(localhost).unwrap();
             let ep = Endpoint::new_with_abstract_socket(
                 EndpointConfig::default(),
                 config,

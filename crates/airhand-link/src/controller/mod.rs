@@ -103,35 +103,26 @@ pub use session::{NoticeView, SessionEvent, SessionUi, UiClosed};
 /// 会话里"选路"那一支的任务（没有要做的就挂一个永不结束的，见 [`ControllerService::start`]）
 type Channel = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
-/// 两种建立方式（中转、手动直连）都用得到的会话信息：中转取服务器给的，直连取用户填的
+/// 会话建立时服务器给的信息
 struct Started {
-    /// 会话号：中转是服务器分配的，手动直连是 [`crate::direct::manual::SESSION_ID`]
+    /// 会话号：服务器分配的
     session_id: u64,
-    /// 界面上显示的被控端名字（手动直连时是用户填的地址）
+    /// 界面上显示的被控端名字
     host_name: String,
-    /// 被控端的系统（手动直连时是空串：这条路上没有服务器转报它）
+    /// 被控端的系统
     host_os: String,
-    /// 服务器的重连凭证（手动直连没有，见 [`ControllerService::connect`]）
+    /// 服务器的重连凭证
     resume: ResumeToken,
     /// 这次连接用的控制码（已经解析过的 `u32`）
     code: u32,
 }
 
-/// 经中转时 [`ControllerService::start`] 还要用到的东西（手动直连时用不着）
+/// [`ControllerService::start`] 还要用到的东西
 struct Relay {
     /// 服务器看到的本机地址：直连的候选地址要报给它（见 [`crate::direct`]）
     observed: std::net::SocketAddr,
     /// 到服务器的连接：打洞、测量、报地址都在它上面做
     live: Live,
-}
-
-/// 跟着会话走、会话结束才放手的东西。
-///
-/// 手动直连时这条连接是本机自己拨的：连被控端的 endpoint 和这条连接上的分发都要活到会话结束
-/// （经中转时两者都在 [`Inner`] 里，不用管）。
-struct Hold {
-    _endpoint: Endpoint,
-    _router: OwnedTask<()>,
 }
 
 /// 桌面版检查本机剪贴板变化的间隔
@@ -383,11 +374,6 @@ pub struct ConnectOptions {
     /// 开始时要不要防窥模式（见模块说明的"防窥模式"）：重连时带上界面现在的开关
     #[serde(default)]
     pub privacy: bool,
-    /// 手动地址直连（A 档，见 [`crate::direct::manual`]）：用户在控制端填的对方地址，原样交过来
-    /// （`192.168.1.10:4433`、`[::1]:4433`，由 [`direct::manual::ManualTarget::parse`] 解析）。
-    /// `Some`：不经中转信令，直接连这个地址（`None`：照旧经中转撮合）
-    #[serde(default)]
-    pub direct: Option<String>,
 }
 
 #[derive(Clone)]
@@ -497,7 +483,6 @@ impl ControllerService {
         ui: Arc<dyn SessionUi>,
         frontend: Frontend,
     ) -> Result<SessionInfo, Problem> {
-        // 控制码先不转成 `u32`：手动地址直连时对方记着这台控制端就可以不填，由下面的分支各自决定
         let pairing = match opts.pairing.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(p) => Some(airhand_proto::parse_pairing(p).ok_or(Problem::PairingFailed)?),
@@ -518,53 +503,6 @@ impl ControllerService {
             opts.view,
             opts.privacy,
         );
-        // 手动地址直连（A 档，见 [`crate::direct::manual`]）：有地址就直接连过去，不经中转信令——
-        // 走这条路时一帧 `ClientMsg::Connect` 都不会发出去，也不需要 [`Inner::live`]（没有连服务器）
-        if let Some(text) = opts.direct.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            // 地址先在本地解析：写法不对（没写端口、端口越界、IPv6 少了方括号）就带着原因直接返回给界面，
-            // 不用等拨号超时了才说"连不上"
-            let target = direct::manual::ManualTarget::parse(text).map_err(Problem::failed)?;
-            // 对方记着这台控制端（存着它的公钥）时用不上控制码，这时可以不填（要不要由 `ManualCreds::resolve` 说）
-            let code = match code.trim() {
-                "" => None,
-                text => Some(airhand_proto::parse_code(text).ok_or(Problem::InvalidCode)?),
-            };
-            let creds = direct::manual::ManualCreds {
-                code,
-                pairing: pairing.clone(),
-            };
-            // 对方记着这台控制端（存着它的公钥）时两样都不用；否则控制码和配对码都要，缺哪个说哪个
-            let auth = creds.resolve(host_key.is_some()).map_err(Problem::failed)?;
-            let params = direct::manual::ManualParams {
-                me: &self.inner.identity,
-                host_key,
-                auth: &auth,
-                intro: &intro,
-            };
-            // 拨号、握手、开通道都在这里做完（失败时给的是能直接显示的原因，见 `ManualError`）
-            let direct::manual::Connected {
-                link,
-                endpoint,
-                router,
-            } = direct::manual::manual_connect(&target, params).await?;
-            let started = Started {
-                session_id: direct::manual::SESSION_ID,
-                // 这条路上没有服务器登记名字和系统：用用户填的地址、系统留空
-                host_name: target.to_string(),
-                host_os: String::new(),
-                // 没有服务器给的重连凭证：全 0 不会被任何服务器认作会话（重连还是按地址重连）
-                resume: [0; 16],
-                // 没填控制码时是 0（会话里不靠它，见 `SessionInfo::code`）
-                code: code.unwrap_or(0),
-            };
-            let hold = Hold {
-                _endpoint: endpoint,
-                _router: router,
-            };
-            return self
-                .spawn(link, started, None, Some(hold), opts.route, ui, frontend)
-                .await;
-        }
         // 经中转时控制码必须有：服务器按它对上被控端
         let code = airhand_proto::parse_code(code).ok_or(Problem::InvalidCode)?;
         let (initiator, init) = secure::initiate(InitiatorParams {
@@ -634,23 +572,20 @@ impl ControllerService {
             observed: grant.observed,
             live,
         };
-        self.spawn(link, started, Some(relay), None, opts.route, ui, frontend)
+        self.spawn(link, started, relay, opts.route, ui, frontend)
             .await
     }
 
     /// 会话建立好之后的共同部分：文件、剪贴板、麦克风、选路诊断都接好，起会话任务并登记进
-    /// [`Inner::sessions`]。中转和手动直连各调一次，两者只在 `relay` / `hold` 上不同。
+    /// [`Inner::sessions`]。
     ///
-    /// `relay`：经中转时的连接和服务器看到的本机地址（打洞、测量要用）；手动直连时是 `None`
-    /// （这条连接本身就是直连，没有要打的洞、也没有要报给谁的地址）。
-    /// `hold`：跟着会话走、会话结束才放手的东西（见 [`Hold`]）。
+    /// `relay`：到服务器的连接和服务器看到的本机地址（打洞、测量要用、候选地址要报给它）。
     async fn spawn(
         &self,
         link: Established,
         started: Started,
-        relay: Option<Relay>,
-        hold: Option<Hold>,
-        // 选路的策略（见 `ConnectOptions::route`）：手动直连时那条连接本来就是直连，按它显示即可
+        relay: Relay,
+        // 选路的策略（见 `ConnectOptions::route`）
         route: RoutePolicy,
         ui: Arc<dyn SessionUi>,
         frontend: Frontend,
@@ -662,8 +597,8 @@ impl ControllerService {
             resume,
             code,
         } = started;
-        // 文件的单次上限：只有经中转时才由服务器按账号协商（手动直连没有服务器，不设上限）
-        let file_limit = relay.as_ref().and_then(|r| r.live.file_limit);
+        // 文件的单次上限：由服务器按账号协商
+        let file_limit = relay.live.file_limit;
         let (peer, safety) = (link.peer, link.safety.clone());
         let (paths, feed) = (link.paths.clone(), link.feed);
         let arrivals = Arc::new(Mutex::new(session::arrivals()));
@@ -690,33 +625,27 @@ impl ControllerService {
         let feedback = Arc::new(session::Feedback::new(link.datagrams));
         // 直连：等被控端发来候选地址
         let (offers_tx, offers) = mpsc::channel(4);
-        let (diagnostics, direct): (direct::controller::Diagnostics, Channel) = match relay {
-            // 经中转：打洞、测量、报本机地址（见 `crate::direct`）
-            Some(Relay { live, observed }) => {
-                let answer = tx.clone();
-                let diagnostics = direct::controller::Diagnostics::new(route);
-                let run = direct::controller::run(direct::controller::Session {
-                    diagnostics: diagnostics.clone(),
-                    endpoint: live.endpoint,
-                    punch: live.punch,
-                    session_id,
-                    observed,
-                    paths: paths.clone(),
-                    feed,
-                    offers,
-                    answer: Box::new(move |offer| {
-                        let _ = answer.send(ControllerMsg::Direct(offer));
-                    }),
-                });
-                (diagnostics, Box::pin(run) as Channel)
-            }
-            // 手动地址直连：这条连接就是被控端，没有要打的洞、没有地址要报给它，也不测量
-            // （界面按 `RelayOnly` 显示，和一个不选直连的中转会话一样）
-            None => (
-                direct::controller::Diagnostics::new(RoutePolicy::RelayOnly),
-                Box::pin(std::future::pending::<()>()) as Channel,
-            ),
-        };
+        // 打洞、测量、报本机地址（见 `crate::direct`）
+        let Relay {
+            live: relay_live,
+            observed,
+        } = relay;
+        let answer = tx.clone();
+        let diagnostics = direct::controller::Diagnostics::new(route);
+        let run = direct::controller::run(direct::controller::Session {
+            diagnostics: diagnostics.clone(),
+            endpoint: relay_live.endpoint,
+            punch: relay_live.punch,
+            session_id,
+            observed,
+            paths: paths.clone(),
+            feed,
+            offers,
+            answer: Box::new(move |offer| {
+                let _ = answer.send(ControllerMsg::Direct(offer));
+            }),
+        });
+        let direct: Channel = Box::pin(run);
         let (mode, clipboard) = match frontend {
             Frontend::Desktop { clipboard, sync } => {
                 let enabled = Arc::new(AtomicBool::new(sync));
@@ -756,8 +685,6 @@ impl ControllerService {
         let handle = self.inner.rt.spawn(async move {
             // 会话结束或者被中止时随之注销
             let _registration = registration;
-            // 手动直连：这条连接自己的 endpoint 和分发，会话结束才放手
-            let _hold = hold;
             session::run(sid, io, tx2, rx).await;
             inner.sessions.lock().unwrap().remove(&sid);
         });
@@ -779,12 +706,7 @@ impl ControllerService {
         info!(sid, code, host = %host_name, %safety, "session established");
         Ok(SessionInfo {
             sid,
-            // 手动地址直连且对方记着本机时没有控制码（`Started::code` 是 0）：留空，界面不显示一个假的码
-            code: if code == 0 {
-                String::new()
-            } else {
-                airhand_proto::format_code(code)
-            },
+            code: airhand_proto::format_code(code),
             host_name,
             host_os,
             resume,

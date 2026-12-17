@@ -86,11 +86,13 @@ const SIZE_SETTLE: Duration = Duration::from_millis(1000);
 /// 真的热切过一次之后，这么久之内不再切：连续几次上报（用户拖完窗口又转屏、或者在两个档位间反复点）
 /// 在这一段里合并成一次。显示器配置是同步的重活，切完立刻再切一次是最容易把 WindowServer 队列堵死的用法。
 ///
-/// 十秒：稳定窗口只负责"等它停下来"，挡不住用户连着调几下；而每一次热切都是一整套显示器重配置
-/// （WindowServer 重提交、合成器和图层树全部重算），代价远大于多等这几秒。手点「适配屏幕」的那一下不受它
-/// 限制（见 [`Lease::want_size`]：手点直接改在用的尺寸，管理线程下一轮就照着切）。
+/// 一点五秒：稳定窗口只负责"等它停下来"，挡不住用户连着调几下，所以切完还得冷一小会儿；
+/// 但十秒太长——控制端第一版按默认尺寸建的屏要换成真实视口、或者用户拖完窗口再微调一次，
+/// 都得白等到冷却过期才跟手，看起来就是"尺寸卡住不动"。来回抖的那几次由 [`SIZE_SETTLE`] 的稳定窗口合并，
+/// 冷却只兜"刚切完立刻又切"。手点「适配屏幕」的那一下不受它限制（见 [`Lease::want_size`]：
+/// 手点直接改在用的尺寸，管理线程下一轮就照着切）。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const SIZE_COOLDOWN: Duration = Duration::from_secs(10);
+const SIZE_COOLDOWN: Duration = Duration::from_millis(1500);
 /// 会话刚连上、还没建屏时的等待上限：控制端连上就报视口尺寸（见 `client/src/lib/session.ts` 的
 /// `VIEWPORT_FIRST_MS`），等它到了直接按它建屏，不要先按默认 1920×1080 建一块再撤掉重来
 /// （见 [`wait_first_size`]）。超过这么久还没报（关着自适应的老控制端），照默认的建
@@ -185,6 +187,12 @@ struct Wanted {
     /// 自适应分辨率：上一次**真的**热切了虚拟显示器的时刻（见 [`SIZE_COOLDOWN`]、[`mark_size_applied`]）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     size_cool: Option<Instant>,
+    /// 自适应分辨率：在用的这块尺寸是不是照控制端报的建的（`false`：默认的 1080p、或者照本机屏那种兜底尺寸）
+    ///
+    /// 只有"已经跟着控制端走过一次"之后才受 [`SIZE_COOLDOWN`] 管：新一波会话的第一版尺寸要是被上一波留下的
+    /// 冷却挡住，用户看到的就是"刚连上不跟着窗口变，干等冷却过去才适配"
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    size_followed: bool,
     /// 这一波会话里建过屏了没有（建好后由管理线程置位，见 [`mark_built`]）：还没建的时候按控制端报的第一版尺寸
     /// 直接建，不等稳定；会话都走了再复位
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -295,9 +303,12 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
         w.size_pending = None;
         return w.size_applied;
     }
-    // 刚真的切过一次：这一段里不再切，几次上报合并成一次（见 [`SIZE_COOLDOWN`]）
-    if w.size_cool
-        .is_some_and(|t| now.duration_since(t) < SIZE_COOLDOWN)
+    // 刚真的切过一次：这一段里不再切，几次上报合并成一次（见 [`SIZE_COOLDOWN`]）。
+    // 还没跟着控制端走过（`size_followed == false`）不算：那会儿在用尺寸是兜底的，第一版真尺寸得马上认，
+    // 不然连上之后要干等冷却过去才适配
+    if w.size_followed
+        && w.size_cool
+            .is_some_and(|t| now.duration_since(t) < SIZE_COOLDOWN)
     {
         w.size_pending = None;
         return w.size_applied;
@@ -314,6 +325,7 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
             "the first build follows the controller's size"
         );
         w.size_applied = target;
+        w.size_followed = true;
         w.size_pending = None;
         return w.size_applied;
     }
@@ -328,6 +340,7 @@ pub(super) fn wanted_size(now: Instant) -> Option<Size> {
                     "the desktop follows the first controller's size"
                 );
                 w.size_applied = target;
+                w.size_followed = true;
                 w.size_pending = None;
             }
         }
@@ -450,6 +463,11 @@ pub fn join(session_id: u64) -> Lease {
         w.built = false;
         w.first_since = Some(Instant::now());
         w.size_pending = None;
+        // 上一波留下的冷却也清掉：那时切的是上一波要的尺寸，这一波的第一版尺寸跟它没关系。
+        // 留着的话（上一个控制端断开 30 秒内重连就是这个情形）新连上来的尺寸要等冷却过去才生效，
+        // 用户看到的是"刚连上一直不跟着窗口走，冷却过去了才跳一下"
+        w.size_cool = None;
+        w.size_followed = false;
     }
     w.usable = usable;
     #[cfg(target_os = "macos")]
@@ -546,6 +564,7 @@ impl Lease {
                     w.manual.insert(self.session_id);
                     w.size_pending = None;
                     w.size_applied = w.size_target();
+                    w.size_followed = w.size_applied.is_some();
                 }
             }
             None => {
@@ -592,6 +611,7 @@ impl Lease {
         // 换回默认尺寸、或者改按另一个控制端的尺寸：不用等稳定，马上按新的算
         w.size_pending = None;
         w.size_applied = w.size_target();
+        w.size_followed = w.size_applied.is_some();
         w.poke();
     }
 }
@@ -857,6 +877,33 @@ mod tests {
         assert_eq!(wanted_size(t1), Some((1600, 1000, 200)));
         clear_cool();
         drop(lease);
+    }
+
+    /// 上一个控制端断开时留下的冷却不该挡住新连上来的第一个尺寸：断开之后补屏还留着（`SESSION_LINGER`），
+    /// 30 秒内重连时这块屏还在，以前新一版尺寸会被上一波的冷却压住十秒——用户看到的就是"刚连上不跟着窗口变，
+    /// 干等十秒才跳一下适配"
+    #[test]
+    fn a_new_session_isnt_blocked_by_the_previous_cooldown() {
+        let _serial = size_tests();
+        let first = join(9105);
+        mark_built();
+        first.want_adaptive(true);
+        first.want_size(2400, 1600, Some(200), true);
+        let now = Instant::now();
+        assert_eq!(wanted_size(now), Some((2400, 1600, 200)));
+        // 管理线程真的把显示器换了一次：冷却期从这里开始
+        mark_size_applied();
+        drop(first);
+        // 马上重连：新的一波会话，报上来的尺寸就是这回要用的
+        let second = join(9106);
+        second.want_adaptive(true);
+        second.want_size(1600, 1000, Some(200), false);
+        assert_eq!(
+            wanted_size(now + Duration::from_millis(100)),
+            Some((1600, 1000, 200))
+        );
+        clear_cool();
+        drop(second);
     }
 
     /// 控制端明确关掉了自适应分辨率：它不会报尺寸，首建不为它白等（照默认的 1080p 建）

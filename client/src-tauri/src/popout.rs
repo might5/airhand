@@ -52,6 +52,9 @@ pub fn on_new_window(
         .disable_drag_drop_handler()
         .background_color(Color(5, 6, 10, 255))
         .theme(Some(tauri::Theme::Dark))
+        // 本机偏好（见 prefs.rs、前端 lib/prefs.ts）：弹出窗口是单独的一页，初始化脚本得自己带一份；
+        // 不带的话它读到的是空表，画面增强那几项会按默认值显示
+        .initialization_script(crate::prefs::boot_script())
         // 标题由界面写在网页的 <title> 里（哪台电脑的第几个显示器，跟着界面语言）
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);

@@ -1,6 +1,7 @@
 // 全局状态：标签（会话 / 新建连接 / 多屏总览）、我的设备、服务器状态等。
 // "我的设备"保存在 config.toml 里（见 actions.ts 的 saveDevices）；画面增强、本地光标是这台电脑自己显示的偏好，
-// 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
+// 和对方无关，存在本机（桌面版 prefs.json、网页版 localStorage，见 lib/prefs.ts——控制台窗口是隐私模式，
+// localStorage 在桌面版存不住）；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
 import type {
   AppInfo,
@@ -14,6 +15,7 @@ import type {
 } from "./api";
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
+import { readPref, writePref } from "./prefs";
 import type { RemoteSession } from "./session";
 
 /** "new" = 新建连接标签，"grid" = 多屏总览，其余为会话 id */
@@ -56,14 +58,12 @@ export type TouchMode = "auto" | "trackpad" | "touch";
 /** 本次关闭的会话（Ctrl+Shift+T 重新打开最近关闭的一个） */
 export interface Recent {
   code: string;
-  /** 按地址直连的地址（这时 `code` 可能是空串，见 RemoteSession.direct） */
-  direct?: string | null;
   name: string;
   settings: QualitySettings;
 }
 
-/** 认一条"最近关闭"：按地址连的看地址，否则看控制码（直连的会话没有控制码） */
-const recentKey = (r: { code: string; direct?: string | null }) => (r.direct ? `direct:${r.direct}` : r.code);
+/** 认一条"最近关闭"：看控制码 */
+const recentKey = (r: { code: string }) => r.code;
 
 /** 等用户确认的操作：关闭控制台 / 切换为被控端都会断开所有会话 */
 export type Confirm = null | { kind: "close" | "toHost"; sessions: number };
@@ -169,7 +169,7 @@ const HIDPI_RES_KEY = "airhand.hidpiRes";
 /** 上次选的界面密度（读不到就是完整界面） */
 export function loadChrome(): Chrome {
   try {
-    return globalThis.localStorage?.getItem(CHROME_KEY) === "compact" ? "compact" : "full";
+    return readPref(CHROME_KEY) === "compact" ? "compact" : "full";
   } catch {
     return "full";
   }
@@ -182,7 +182,7 @@ export function loadChrome(): Chrome {
  */
 export function loadBarShown(): boolean {
   try {
-    return globalThis.localStorage?.getItem(BAR_SHOWN_KEY) !== "0";
+    return readPref(BAR_SHOWN_KEY) !== "0";
   } catch {
     return true;
   }
@@ -191,7 +191,7 @@ export function loadBarShown(): boolean {
 /** 上次选的画面增强（读不到就是关） */
 export function loadEnhance(): EnhanceLevel {
   try {
-    const v = globalThis.localStorage?.getItem(ENHANCE_KEY);
+    const v = readPref(ENHANCE_KEY);
     return ENHANCE_LEVELS.find((l) => l === v) ?? "off";
   } catch {
     return "off";
@@ -201,7 +201,7 @@ export function loadEnhance(): EnhanceLevel {
 /** 上次选的触摸方式（读不到就是自动：电脑用触摸板，手机、平板用触屏） */
 export function loadTouchMode(): TouchMode {
   try {
-    const v = globalThis.localStorage?.getItem(TOUCH_MODE_KEY);
+    const v = readPref(TOUCH_MODE_KEY);
     return v === "trackpad" || v === "touch" ? v : "auto";
   } catch {
     return "auto";
@@ -211,7 +211,7 @@ export function loadTouchMode(): TouchMode {
 /** 本地光标的设置（读不到就是打开） */
 export function loadLocalCursor(): boolean {
   try {
-    return globalThis.localStorage?.getItem(LOCAL_CURSOR_KEY) !== "0";
+    return readPref(LOCAL_CURSOR_KEY) !== "0";
   } catch {
     return true;
   }
@@ -220,7 +220,7 @@ export function loadLocalCursor(): boolean {
 /** 自适应分辨率（读不到或没存过就是开：被控端按这里窗口的大小建虚拟显示器） */
 export function loadAdaptiveRes(): boolean {
   try {
-    return globalThis.localStorage?.getItem(ADAPTIVE_RES_KEY) !== "0";
+    return readPref(ADAPTIVE_RES_KEY) !== "0";
   } catch {
     return true;
   }
@@ -232,7 +232,7 @@ export function loadAdaptiveRes(): boolean {
  */
 export function loadAdaptiveMode(): AdaptiveMode {
   try {
-    const v = globalThis.localStorage?.getItem(ADAPTIVE_MODE_KEY);
+    const v = readPref(ADAPTIVE_MODE_KEY);
     if (v === "auto" || v === "manual") return v;
     return loadAdaptiveRes() ? "auto" : "manual";
   } catch {
@@ -243,19 +243,15 @@ export function loadAdaptiveMode(): AdaptiveMode {
 /** 补屏要不要 HiDPI（读不到或没存过就是开：被控端建成 2 倍屏，字大又清楚） */
 export function loadHidpiRes(): boolean {
   try {
-    return globalThis.localStorage?.getItem(HIDPI_RES_KEY) !== "0";
+    return readPref(HIDPI_RES_KEY) !== "0";
   } catch {
     return true;
   }
 }
 
-/** 记下这台电脑的显示偏好 */
+/** 记下这台电脑的显示偏好：桌面版写 prefs.json、网页版写 localStorage（见 lib/prefs.ts） */
 function saveLocal(key: string, value: string) {
-  try {
-    globalThis.localStorage?.setItem(key, value);
-  } catch {
-    // 存不了（例如浏览器禁用了存储）：只在这次有效
-  }
+  writePref(key, value);
 }
 
 export const emptyDraft = (): Draft => ({
@@ -506,7 +502,7 @@ export const store = {
     s.dispose();
     const sessions = state.sessions.filter((x) => x.id !== id);
     const recent = [
-      { code: s.code, direct: s.direct, name: s.hostName, settings: s.settings },
+      { code: s.code, name: s.hostName, settings: s.settings },
       ...state.recent.filter((r) => recentKey(r) !== recentKey(s)),
     ].slice(0, MAX_RECENT);
     let { view, draft } = state;

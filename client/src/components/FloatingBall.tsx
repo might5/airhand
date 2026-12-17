@@ -1,6 +1,6 @@
 // 悬浮球：专注模式下界面上唯一常驻的东西。点一下叫出工具栏，再点一下收起。
 //
-// 位置可以拖，拖过就记在本机（localStorage），下次打开还在那儿；窗口变小了会被拉回可视区。
+// 位置可以拖，拖过就记在本机（见 lib/prefs.ts），下次打开还在那儿；窗口变小了会被拉回可视区。
 // 拖动和点击靠位移区分：按下后移动超过 DRAG 才算拖，否则松手就是点击。
 //
 // 工具栏展开时球不待在自己记的位置，而是吸附到工具栏右端（同一行竖直居中）：
@@ -21,6 +21,7 @@ import {
   type RefObject,
 } from "react";
 import { OS } from "../lib/platform";
+import { readPref, writePref } from "../lib/prefs";
 import { IconClose, IconOrb } from "./Icons";
 
 const POS_KEY = "airhand.orb";
@@ -41,10 +42,11 @@ const NATIVE_ORB = GLASS_ENABLED && isTauri() && OS === "mac";
 
 type Pos = { x: number; y: number };
 
+// 存本机：桌面版 prefs.json、网页版 localStorage（见 lib/prefs.ts）
 function load(): Pos | null {
+  const raw = readPref(POS_KEY);
+  if (!raw) return null;
   try {
-    const raw = globalThis.localStorage?.getItem(POS_KEY);
-    if (!raw) return null;
     const p = JSON.parse(raw) as Partial<Pos>;
     return typeof p?.x === "number" && typeof p?.y === "number" ? { x: p.x, y: p.y } : null;
   } catch {
@@ -53,11 +55,7 @@ function load(): Pos | null {
 }
 
 function save(p: Pos) {
-  try {
-    globalThis.localStorage?.setItem(POS_KEY, JSON.stringify(p));
-  } catch {
-    // 存不了就只在这次有效
-  }
+  writePref(POS_KEY, JSON.stringify(p));
 }
 
 /** 别让它跑到窗口外面去（也不压住边缘） */

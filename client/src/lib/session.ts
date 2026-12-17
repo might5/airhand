@@ -202,10 +202,8 @@ let nextId = 1;
 
 export class RemoteSession {
   readonly id = `s${nextId++}`;
-  /** 控制码；按地址直连时可以是空串（对方记着这台控制端，不用控制码） */
+  /** 控制码 */
   readonly code: string;
-  /** 按地址直连的对方地址（`192.168.1.10:4433`）；null 表示经中转信令连（照旧） */
-  readonly direct: string | null;
   /** 画面：包着每一路画面的 canvas（只看一个显示器时只有一个）。键盘焦点、鼠标事件、锁定指针都在它上面 */
   readonly screen: HTMLDivElement;
 
@@ -454,11 +452,8 @@ export class RemoteSession {
     settings: QualitySettings,
     saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey" | "mouse" | "swapCtrlCommand">,
     pairing?: string | null,
-    direct?: string | null,
   ) {
     this.code = code;
-    // 按地址直连（A 档）：走这条路时不发任何 `ClientMsg::Connect`，也不需要控制码
-    this.direct = (direct ?? "").trim() || null;
     this.codeNum = Number(code.replace(/\D/g, ""));
     this.settings = settings;
     if (saved) {
@@ -629,8 +624,7 @@ export class RemoteSession {
       info = await api.connect(
         this.code,
         {
-          // 直连那条路没有服务器发重连凭证，带了也没用（见 ConnectOptions.direct）
-          resume: this.direct ? null : this.resume,
+          resume: this.resume,
           hostKey: this.hostKey,
           pairing: this.pairing,
           settings: sent,
@@ -638,7 +632,6 @@ export class RemoteSession {
           audio,
           view,
           privacy: this.privacyWanted,
-          direct: this.direct,
         },
         this.view,
         onEvent,
@@ -656,8 +649,7 @@ export class RemoteSession {
       this.command({ cmd: "disconnect", sid: info.sid });
       return;
     }
-    // 直连没拿到凭证（给的是全 0），记下来只会在「我的设备」里留个假凭证
-    this.resume = this.direct ? null : info.resume;
+    this.resume = info.resume;
     // 第一次连上（或者用户信任了新的身份）：记下对方的公钥，之后只认它；配对码用过了
     this.hostKey = info.hostKey;
     this.safety = info.safety;
@@ -795,8 +787,7 @@ export class RemoteSession {
 
   /** 服务器通知：控制码为 `code` 的被控端重新上线了 */
   hostOnline(code: number) {
-    // 直连不经过服务器，收不到这种通知（控制码也可能是空的）
-    if (this.direct !== null || code !== this.codeNum || this.disposed) return;
+    if (code !== this.codeNum || this.disposed) return;
     this.onlineAt = performance.now();
     if (this.state === "waiting") this.retryNow();
   }

@@ -102,26 +102,6 @@ pub(crate) fn client_config(cert: &Cert, host: [u8; 32]) -> Result<ClientConfig>
     Ok(cfg)
 }
 
-/// 控制端：手动地址直连（[`crate::direct::manual`]）用的 QUIC 配置。
-///
-/// 和中转撮合的直连不一样：这种连接之前没有交换过指纹的加密通道，TLS 这一层没法拿指纹对照谁是谁，
-/// 身份全交给下面的端到端握手（对方记着本机就只认它的公钥，不认识就靠控制码和配对码，见
-/// [`crate::secure::initiate`]）。所以这里的服务器证书谁都接受，但照样校验 TLS 1.3 的握手签名：
-/// 中间人截得住包也冒充不了两端。控制端照样出示自己的证书（被控端握手之后按它的指纹认人）。
-pub(crate) fn client_config_tofu(cert: &Cert) -> Result<ClientConfig> {
-    let provider = provider();
-    let mut tls = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(AnyServer(provider.clone())))
-        .with_client_auth_cert(vec![cert.der.clone()], cert.key.clone_key().into())
-        .context("bad direct path certificate")?;
-    tls.alpn_protocols = vec![DIRECT_ALPN.to_vec()];
-    let mut cfg = ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
-    cfg.transport_config(Arc::new(transport()));
-    Ok(cfg)
-}
-
 /// 直连另一头的证书指纹（握手完成之后才有）
 pub(crate) fn peer_fingerprint(conn: &Connection) -> Option<[u8; 32]> {
     let certs = conn
@@ -192,45 +172,6 @@ impl ServerCertVerifier for Pinned {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
-    }
-}
-
-/// 任何服务器证书都接受（照样校验握手签名）：手动地址直连没有可对照的指纹，见 [`client_config_tofu`]
-#[derive(Debug)]
-struct AnyServer(Arc<CryptoProvider>);
-
-impl ServerCertVerifier for AnyServer {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _: &[u8],
-        _: &CertificateDer<'_>,
-        _: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.2 isn't used".into()))
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        tls13_signature(&self.0, message, cert, dss)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 

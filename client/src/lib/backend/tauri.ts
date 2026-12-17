@@ -17,6 +17,7 @@ import type {
   SavedDevice,
   ServerConfig,
   ServerSettings,
+  Prefs,
   Settings,
   SettingsSnapshot,
   UpdateStatus,
@@ -89,6 +90,16 @@ const settings: Settings = {
 };
 
 /**
+ * 控制台自己的本机偏好（见 src-tauri/src/prefs.rs）：桌面版存在 config.toml 旁边的 prefs.json。
+ *
+ * 必须走这条路：控制台窗口是隐私模式（见 src-tauri/src/lib.rs 的 `.incognito(true)`），localStorage 存不住，
+ * 「连接默认」里的帧率改了 60、下次开又是一回事。读的那一头在 lib/prefs.ts（建窗时由 Rust 注入）
+ */
+const prefs: Prefs = {
+  set: (key, value) => invoke<void>("prefs_set", { key, value }),
+};
+
+/**
  * 「控制与配对」里的那两个码（见 src-tauri/src/lib.rs 的 host_codes）：控制码连上中转服务器才有、
  * 配对码要等被控端启动，都在 Rust 的运行状态里，变了由 Rust 发 host-codes-changed。
  *
@@ -121,6 +132,7 @@ class DesktopConsole extends ConsoleLink implements Backend {
   readonly updates = updates;
   readonly serverSettings = serverSettings;
   readonly settings = settings;
+  readonly prefs = prefs;
   readonly hostCodes = hostCodes;
   readonly hostControllers = hostControllers;
 

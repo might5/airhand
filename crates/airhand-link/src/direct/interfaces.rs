@@ -1,7 +1,7 @@
 //! 用活动网卡补全直连候选。系统访问中转或公网时选择的出口可能全在 VPN 上。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 
 use airhand_proto::session::MAX_DIRECT_ADDRS;
 use if_addrs::Interface;
@@ -17,28 +17,6 @@ pub(super) async fn add(out: &mut Vec<SocketAddr>, local: SocketAddr, round: u32
         Ok(interfaces) => append(out, local, round, &interfaces),
         Err(e) => debug!(%e, "couldn't enumerate network interfaces for the direct path"),
     }
-}
-
-/// 手动地址直连时对方该填的地址：本机活动网卡的 IPv4 地址加上直连端口（见 [`super::host::DirectHub::manual_addrs`]）。
-///
-/// 只给 IPv4：手输地址基本都发生在内网，IPv6 串太长、还得记得加方括号，写在界面上没法让人照着念。
-/// 按网卡名字排序，结果稳定（同样的机器每次都是一样的顺序）
-pub(super) fn manual(port: u16) -> Vec<SocketAddr> {
-    let Ok(interfaces) = if_addrs::get_if_addrs() else {
-        return Vec::new();
-    };
-    let mut by_interface: BTreeMap<&str, SocketAddr> = BTreeMap::new();
-    for iface in interfaces.iter().filter(|i| i.is_oper_up()) {
-        let IpAddr::V4(ip) = iface.ip() else { continue };
-        if ip.is_loopback() || !super::usable_ip(IpAddr::V4(ip)) {
-            continue;
-        }
-        // 一块网卡可能有好几个地址（别名）：取第一个就行，反正都是这张网卡进得去的地址
-        by_interface
-            .entry(iface.name.as_str())
-            .or_insert(SocketAddr::new(IpAddr::V4(ip), port));
-    }
-    by_interface.into_values().collect()
 }
 
 fn append(out: &mut Vec<SocketAddr>, local: SocketAddr, round: u32, interfaces: &[Interface]) {

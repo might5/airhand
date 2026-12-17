@@ -39,6 +39,7 @@ mod login_item;
 #[cfg(target_os = "macos")]
 mod menu;
 mod popout;
+mod prefs;
 mod single_instance;
 pub mod status;
 mod sysinfo;
@@ -347,11 +348,14 @@ fn open_console(app: &AppHandle) {
             // settings_only 也一并注入：界面靠它第一帧就知道自己是「只改设置」的那只窗口，
             // 直接摆出面板（见前端 lib/store.ts 的 BOOT_SETTINGS_ONLY）——若等 take_pending_settings
             // 那句异步 invoke 回来，窗口已经露出来一帧了，用户看到的就是「闪一下只剩红绿灯」
+            // prefs 一并注入：控制台窗口是隐私模式（下面 `.incognito(true)`），localStorage 存不住东西，
+            // 「连接默认」里的那些选择靠它才活得过下次启动（见 prefs.rs、前端 lib/prefs.ts）
             .initialization_script(format!(
-                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; window.__AIRHAND_SETTINGS_ONLY__ = {:?};",
+                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_THEME__ = {:?}; window.__AIRHAND_SETTINGS_ONLY__ = {:?}; {}",
                 i18n::current().code(),
                 theme.code(),
-                settings_only
+                settings_only,
+                prefs::boot_script()
             ))
             .inner_size(size.0, size.1)
             .min_inner_size(min_size.0, min_size.1)
@@ -1530,66 +1534,17 @@ fn settings_get() -> config::SettingsSnapshot {
 ///
 /// `key` 就是 `config.toml` 里的键（`lock_on_end`、`update_channel`……），`value` 是它的新值。
 /// 返回改完之后的全部设置：面板不用再连一次 [`settings_get`]
-/// 把直连的开关 / 端口交给服务里的被控端去写、去用（`Ok(true)` 表示交给了它，`Ok(false)` 表示这条路线用不上）。
-/// Windows 为所有用户安装时配置文件在程序目录里，托盘进程没有写权限，能写它的只有服务里的那个进程
-#[cfg(windows)]
-async fn direct_via_service(
-    app: &AppHandle,
-    key: &str,
-    value: &serde_json::Value,
-) -> Result<bool, ()> {
-    let state = app.state::<AppState>();
-    let msg = winsvc::ipc::ToAgent::SetDirect {
-        accept: (key == "direct_accept").then(|| value.as_bool().unwrap_or_default()),
-        port: (key == "direct_port")
-            .then(|| value.as_u64().and_then(|v| u16::try_from(v).ok()))
-            .flatten(),
-    };
-    let services = state.services.lock().unwrap();
-    match &services.host {
-        Some(Hosting::Service(link)) => {
-            link.send(msg);
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
 #[tauri::command]
 async fn settings_set(
     app: AppHandle,
     key: String,
     value: serde_json::Value,
 ) -> Result<config::SettingsSnapshot, Problem> {
-    // 直连这两项：Windows 上配置文件可能在程序目录里（为所有用户安装），托盘进程没有写权限——那就交给
-    // 服务里的被控端写，它写完自己马上就用上，不用重启服务、也不用重启被控端（见 winsvc::ipc 的 SetDirect）
-    #[cfg(windows)]
-    if matches!(key.as_str(), "direct_accept" | "direct_port") && let Ok(done) = direct_via_service(&app, &key, &value).await {
-        if done {
-            // 服务写文件、应用：给它一点时间，面板马上就照着返回值刷新
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let all = config::snapshot();
-            let _ = app.emit(SETTINGS_CHANGED, &all);
-            return Ok(all);
-        }
-    }
     // 和现在一样的值不算改（面板拖一下、点一下就调过来）：不写文件、不广播
     match config::save_one(&key, &value) {
         Ok(true) => apply_setting(&app, &key, &value),
         Ok(false) => {}
-        Err(e) => {
-            // 自己写不进去（典型就是没权限）：直连这两项还能让服务去写，别的只能把错给出去
-            #[cfg(windows)]
-            if matches!(key.as_str(), "direct_accept" | "direct_port")
-                && let Ok(true) = direct_via_service(&app, &key, &value).await
-            {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                let all = config::snapshot();
-                let _ = app.emit(SETTINGS_CHANGED, &all);
-                return Ok(all);
-            }
-            return Err(Problem::failed(format!("{e:#}")));
-        }
+        Err(e) => return Err(Problem::failed(format!("{e:#}"))),
     }
     let all = config::snapshot();
     let _ = app.emit(SETTINGS_CHANGED, &all);
@@ -1712,12 +1667,6 @@ fn apply_setting(app: &AppHandle, key: &str, value: &serde_json::Value) {
             None => warn!("unknown update channel {value}"),
         },
         "check_updates" => set_update_prefs(app, None, Some(on)),
-        // 允许按地址直连、直连端口：被控端在跑的时候马上用上（开关立刻生效；端口变了被控端重连一次），
-        // 不再需要重启（见 config::apply_direct）
-        "direct_accept" | "direct_port" => {
-            // 要重新读配置文件：不在主线程上做
-            std::thread::spawn(config::apply_direct);
-        }
         other => debug!(other, "no need to apply this setting"),
     }
 }
@@ -1892,6 +1841,7 @@ pub fn run() {
             console_url,
             console_ready,
             take_pending_settings,
+            prefs::prefs_set,
             glass::orb_sync,
             glass::glass_rect_sync,
             glass::glass_rect_hide,

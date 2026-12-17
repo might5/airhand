@@ -16,11 +16,6 @@ let pending: RemoteSession | null = null;
  */
 export interface OpenOptions {
   pairing?: string | null;
-  /**
-   * 按地址直连的对方地址（`192.168.1.10:4433`，见 airhand_link::direct::manual）：填了就不经中转信令，
-   * 直接连这个地址；这时 `code` 可以留空（对方记着这台控制端时不用控制码）
-   */
-  direct?: string | null;
 }
 
 /**
@@ -29,10 +24,8 @@ export interface OpenOptions {
  */
 export async function openSession(code: string, settings: QualitySettings, opts: OpenOptions = {}): Promise<void> {
   const st = store.get();
-  // 按地址直连（`opts.direct`）：地址去空格后为空就是照旧按控制码连
-  const direct = (opts.direct ?? "").trim() || null;
-  // 同一台电脑：按地址连的看地址，按控制码连的看控制码
-  const dup = st.sessions.find((s) => (direct ? s.direct === direct : s.direct === null && s.code === code));
+  // 同一台电脑：看控制码
+  const dup = st.sessions.find((s) => s.code === code);
   if (dup) {
     if (st.view === "new") store.closeDraft();
     store.setView(dup.id);
@@ -44,13 +37,11 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   }
   if (!st.draft) store.newTab();
   if (store.get().draft?.busy) return;
-  // 按地址直连也可能带着控制码（不填也行，见 direct/manual.rs 的 ManualCreds::resolve）：留着不清，连的时候照样显示
   store.patchDraft({ digits: code.split(""), busy: true, error: null });
   // 我的设备里有：带着上次的重连凭证连（对方不在线时等它上线，而不是报错），连上之前就显示它的名字；
   // 只认记着的对方公钥（带着配对码时认配对码，连上之后记下对方现在的公钥）
-  // 直连的设备按地址认（见 devices.deviceKey）：带了控制码也别拿它去配，否则会认成同控制码的另一台中转设备
-  const saved = devices.findDevice(st.devices, { code: direct ? "" : code, address: direct });
-  const s = new RemoteSession(code, settings, saved, opts.pairing, direct);
+  const saved = devices.findDevice(st.devices, code);
+  const s = new RemoteSession(code, settings, saved, opts.pairing);
   pending = s;
   try {
     await s.open();
@@ -92,7 +83,7 @@ export function reopenLast() {
   const r = store.get().recent[0];
   if (!r) return;
   store.newTab();
-  void openSession(r.code, r.settings, { direct: r.direct });
+  void openSession(r.code, r.settings);
 }
 
 // ── 我的设备 ──
@@ -106,7 +97,7 @@ export async function loadDevices() {
   // 读的时候控制台里可能已经记下了新连上的（很少见）：合在一起
   const now = store.get().devices;
   const merged = list
-    ? devices.sortDevices([...now, ...list.filter((d) => !now.some((x) => devices.isDevice(x, d)))])
+    ? devices.sortDevices([...now, ...list.filter((d) => !now.some((x) => devices.isDevice(x, d.code)))])
     : now;
   store.setDevices(merged.slice(0, devices.MAX_DEVICES), list !== null);
   if (list && now.length > 0) saveDevices();
@@ -139,16 +130,13 @@ function setDevices(list: SavedDevice[]) {
   saveDevices();
 }
 
-/** 这台会话在「我的设备」里怎么认：按地址连的还要带上地址（它可能没有控制码）。
- * 直连时控制码只用于这次握手（对方不记得本机才需要），不能让它变成「按控制码经中转连」，所以只记地址 */
-const sessionRef = (s: RemoteSession): devices.DeviceRef => ({ code: s.direct ? "" : s.code, address: s.direct });
+/** 这台会话在「我的设备」里怎么认：按控制码 */
+const sessionRef = (s: RemoteSession): devices.DeviceRef => s.code;
 
 /** 连上了：记下这台电脑（名字、系统、重连凭证、画质、鼠标模式、时间） */
 export function rememberSession(s: RemoteSession) {
   const seen = {
-    // 同上：直连设备的身份按地址记（见 devices.deviceKey），控制码不参与
-    code: s.direct ? "" : s.code,
-    address: s.direct,
+    code: s.code,
     name: s.hostName,
     os: s.hostOs,
     resume: s.resumeToken,

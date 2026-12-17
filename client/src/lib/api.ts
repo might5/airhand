@@ -299,10 +299,6 @@ export interface SettingsSnapshot {
   pause_awdl: boolean;
   /** 允许控制端打开防窥模式 */
   privacy_mode: boolean;
-  /** 允许别人按地址直连本机（A 档直连，不经中转撮合）。开关立刻生效 */
-  direct_accept: boolean;
-  /** 直连用的固定端口（`[direct].port`，默认 4433）。路由器上只需给这个端口做一次映射；`0` 表示每次由系统分配 */
-  direct_port: number;
   /** 登录时自动启动 */
   autostart: boolean;
   update_channel: UpdateChannel;
@@ -342,11 +338,6 @@ export interface HostCodes {
   pairing: string | null;
   /** 有人多次输错配对码，配对暂停了 */
   pairingLocked: boolean;
-  /**
-   * 本机能被「按地址直连」的地址（`192.168.1.10:4433`，每个网卡一个）。
-   * 空：没开启「允许按地址直连」，或者被控端没在跑
-   */
-  directAddrs: string[];
 }
 
 /** 本机被控端的那几个码（只有桌面版：网页版控制台所在的那台电脑不归这个页面管） */
@@ -396,10 +387,8 @@ export interface HostControllersSource {
 
 /** "我的设备"里的一台：连接过的电脑（与 Rust 端 devices::Device 对应，保存在 config.toml 的 [[device]] 里） */
 export interface SavedDevice {
-  /** 6 位控制码；按地址直连记住的设备已经配对过，这里可以是空串 */
+  /** 6 位控制码 */
   code: string;
-  /** 按地址直连的地址（`192.168.1.10:4433`、`[fe80::1]:4433`）：记住之后下次不用再输；没直连过的是 null */
-  address?: string | null;
   /** 用户起的名字，null 表示用对方的设备名 */
   alias: string | null;
   /** 对方的设备名 */
@@ -473,12 +462,6 @@ export interface ConnectOptions {
   view?: StreamView[];
   /** 开始时要不要防窥模式：重连时带上现在的开关，对方的屏幕不会在重连的间隙里露出来；不带是不要 */
   privacy?: boolean;
-  /**
-   * 按地址直连的对方地址（`192.168.1.10:4433`、`[fe80::1]:4433`，见 `airhand_link::direct::manual`）：
-   * 填了就不经中转信令，直接连过去；地址写法不对时连接前就报错，原因原样透出来。
-   * 直连时不带 `resume`（那条路没有服务器发凭证），`code` 可以留空（对方记着这台控制端时）
-   */
-  direct?: string | null;
 }
 
 /**
@@ -771,6 +754,11 @@ export interface Backend {
   readonly serverSettings?: ServerSettings;
   /** 设置面板里的那些开关（只有桌面版；托盘菜单里改的也是同一份） */
   readonly settings?: Settings;
+  /**
+   * 控制台自己的本机偏好（只有桌面版：写 config.toml 旁边的 prefs.json，见 src-tauri/src/prefs.rs）。
+   * 网页版没有这一条：浏览器里的 localStorage 本来就存得住（见 lib/prefs.ts）
+   */
+  readonly prefs?: Prefs;
   /** 设置面板「控制与配对」里的控制码、配对码（只有桌面版） */
   readonly hostCodes?: HostCodesSource;
   /** 设置面板「被控行为」第一排：正在控制本机的控制端（只有桌面版） */
@@ -779,6 +767,15 @@ export interface Backend {
   readonly logout?: () => Promise<void>;
   /** 这台服务器设了访问密码吗（只有网页版）：决定设置面板里要不要出现「退出登录」 */
   readonly needsLogin?: () => Promise<boolean>;
+}
+
+/**
+ * 控制台自己的本机偏好：桌面版存在 config.toml 旁边的小 JSON 文件里（见 src-tauri/src/prefs.rs），
+ * 因为控制台窗口是隐私模式建的、localStorage 存不住（见 lib/prefs.ts）
+ */
+export interface Prefs {
+  /** 改一项（`value` 为 `null`：删掉这一项，回到默认值）。写不进去只在这次有效 */
+  set(key: string, value: string | null): Promise<void>;
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */
