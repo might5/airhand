@@ -394,7 +394,7 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) {
             }
         }
         ToAgent::SetDirect { accept, port } => {
-            let r = tokio::task::spawn_blocking(move || {
+            let r = tokio::task::spawn_blocking(move || -> Result<()> {
                 if let Some(on) = accept {
                     crate::config::save_one("direct_accept", &serde_json::json!(on))?;
                 }
