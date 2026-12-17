@@ -1258,6 +1258,9 @@ fn run() {
             let (w, h) = shape.pixels();
             match resized {
                 Ok(()) => {
+                    // 真切过了：从现在起一段冷静期里不再切（见 `super::mark_size_applied`），
+                    // 接连几次上报合并成一次显示器重配置
+                    super::mark_size_applied();
                     // 换过尺寸之后，「屏自己在了、模式就是要的那一档」这个结论得重新验一遍：
                     // 这一段连接稳定时 watch 早就 next = None 停了查询（见 `ModeWatch::checked`），
                     // 不重置的话热切之后的模式再没人看，采集也不会因为模式变了而重开

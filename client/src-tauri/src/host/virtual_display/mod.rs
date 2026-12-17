@@ -70,9 +70,27 @@ const SESSION_LINGER: Duration = Duration::from_secs(30);
 /// 会话开始时没有显示器：最多等虚拟显示器这么久
 pub const APPEAR_WAIT: Duration = Duration::from_secs(15);
 /// 自适应分辨率：控制端报的尺寸要稳定这么久才照着建 / 重建（窗口拖动、旋转屏幕时尺寸一直在变，
-/// 每变一次就重建一遍虚拟显示器的话桌面会一直闪）
+/// 每变一次就重建一遍虚拟显示器的话桌面会一直闪）。
+///
+/// 一秒钟：控制端在两档之间来回微调（键盘弹出、状态栏伸缩、滚动条一收一放，像素级差几个点）时，
+/// 800 ms 的窗口刚好每过一次就被打回重等，实际效果是"每秒真的热切一次"——每次热切都是一整套显示器
+/// 重配置（WindowServer 要重提交、合成器和图层树全部重算，日志里一次能刷出十几条
+/// `kCGSDisplayDisplaySystemStateChanged`），一天下来上千次，WebKit 的 GPU 进程正是这样被耗死的。
+/// 稳一秒钟再动，来回抖的尺寸在这一秒里合到一起。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const SIZE_SETTLE: Duration = Duration::from_millis(800);
+const SIZE_SETTLE: Duration = Duration::from_millis(1000);
+
+/// 自适应分辨率的死区已经不要了：尺寸按像素严格比（差一个点也是真的换了桌面，按容差放过会显示不清晰）。
+/// 抑制抖动只靠 [`SIZE_SETTLE`] 的稳定窗口 + [`SIZE_COOLDOWN`] 的冷却窗，不再放宽"算不算变了"的判据。
+///
+/// 真的热切过一次之后，这么久之内不再切：连续几次上报（用户拖完窗口又转屏、或者在两个档位间反复点）
+/// 在这一段里合并成一次。显示器配置是同步的重活，切完立刻再切一次是最容易把 WindowServer 队列堵死的用法。
+///
+/// 十秒：稳定窗口只负责"等它停下来"，挡不住用户连着调几下；而每一次热切都是一整套显示器重配置
+/// （WindowServer 重提交、合成器和图层树全部重算），代价远大于多等这几秒。手点「适配屏幕」的那一下不受它
+/// 限制（见 [`Lease::want_size`]：手点直接改在用的尺寸，管理线程下一轮就照着切）。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SIZE_COOLDOWN: Duration = Duration::from_secs(10);
 /// 会话刚连上、还没建屏时的等待上限：控制端连上就报视口尺寸（见 `client/src/lib/session.ts` 的
 /// `VIEWPORT_FIRST_MS`），等它到了直接按它建屏，不要先按默认 1920×1080 建一块再撤掉重来
 /// （见 [`wait_first_size`]）。超过这么久还没报（关着自适应的老控制端），照默认的建
@@ -164,6 +182,9 @@ struct Wanted {
     /// 自适应分辨率：已经在用的尺寸（`None`：照默认的 1080p 建）
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     size_applied: Option<Size>,
+    /// 自适应分辨率：上一次**真的**热切了虚拟显示器的时刻（见 [`SIZE_COOLDOWN`]、[`mark_size_applied`]）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    size_cool: Option<Instant>,
     /// 这一波会话里建过屏了没有（建好后由管理线程置位，见 [`mark_built`]）：还没建的时候按控制端报的第一版尺寸
     /// 直接建，不等稳定；会话都走了再复位
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -269,8 +290,15 @@ fn fitted(w: u32, h: u32) -> Option<(u32, u32)> {
 pub(super) fn wanted_size(now: Instant) -> Option<Size> {
     let mut w = HUB.wants.lock().unwrap();
     let target = w.size_target();
-    // 已经是在用的那个（或者一直没人报得出）：不用等
+    // 已经是在用的那个（或者一直没人报得出）：不用等。按像素严格比，差一个点也是真的换了桌面
     if target == w.size_applied {
+        w.size_pending = None;
+        return w.size_applied;
+    }
+    // 刚真的切过一次：这一段里不再切，几次上报合并成一次（见 [`SIZE_COOLDOWN`]）
+    if w.size_cool
+        .is_some_and(|t| now.duration_since(t) < SIZE_COOLDOWN)
+    {
         w.size_pending = None;
         return w.size_applied;
     }
@@ -340,6 +368,18 @@ pub(super) fn mark_built() {
     }
     w.built = true;
     w.first_since = None;
+}
+
+/// 管理线程真的把虚拟显示器换过一次尺寸了（见 `mac.rs` 的 `set_shape`）：从现在起 [`SIZE_COOLDOWN`] 之内
+/// 不再切，接连几次上报（拖完窗口又转屏、或者来回报两个档位）合并成一次显示器重配置。
+///
+/// 只有管理线程真的切成功才调：写在"决定切"的地方会把正常的一次换尺寸也一起吞掉。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn mark_size_applied() {
+    let now = Instant::now();
+    let mut w = HUB.wants.lock().unwrap();
+    w.size_cool = Some(now);
+    w.size_pending = None;
 }
 
 /// 按现在想要的、管理线程报告的，更新发给控制端的状态
@@ -716,6 +756,22 @@ fn sessions() -> std::collections::HashMap<u64, bool> {
 mod tests {
     use super::*;
 
+    /// 尺寸那组测试都动同一份全局状态（`HUB` 里的 `size_applied` / `size_cool` / `built`）：并行跑会看见对方
+    /// 留在中间的尺寸，所以它们串着来
+    static SIZE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// 拿尺寸那组测试的锁，顺手清掉上一次留下的冷静期（那是真实时钟上的三秒，测试里等不起）
+    fn size_tests() -> std::sync::MutexGuard<'static, ()> {
+        let guard = SIZE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        HUB.wants.lock().unwrap().size_cool = None;
+        guard
+    }
+
+    /// 测完清掉冷静期，别留给下一个测试
+    fn clear_cool() {
+        HUB.wants.lock().unwrap().size_cool = None;
+    }
+
     /// 开不了防窥（Windows 没装驱动、没有权限，macOS 没有"辅助功能"权限）：开关防窥什么也不做，会话进出照常记着
     #[test]
     fn without_the_driver_nothing_happens() {
@@ -741,6 +797,7 @@ mod tests {
     /// 1920×1080 建了一块，稳定之后再撤掉重建——连接过程中多出来的那块中间屏、多出来的那次撤屏 + 建屏就是它
     #[test]
     fn the_first_build_follows_the_first_report() {
+        let _serial = size_tests();
         let lease = join(9101);
         // 答应了"按控制端的尺寸建"，并把窗口尺寸报上来
         lease.want_adaptive(true);
@@ -750,6 +807,55 @@ mod tests {
         // 屏建好之后不再有"首建"这回事：往后的尺寸变化照旧等稳定
         mark_built();
         assert!(!wait_first_size(Instant::now()));
+        clear_cool();
+        drop(lease);
+    }
+
+    /// 尺寸按像素严格比：报来的尺寸差两个像素也算换了桌面（宁可切一次，也不按容差放过、让控制端画面不清晰）。
+    /// 抑制抖动靠的是稳定窗口 + 冷却窗，不是放宽"算不算变了"的判据
+    #[test]
+    fn even_two_pixels_is_a_new_size() {
+        let _serial = size_tests();
+        let lease = join(9103);
+        // 这一波会话已经建过屏了：往后尺寸变化照旧等稳定（首建那条路见上一个测试）
+        mark_built();
+        lease.want_adaptive(true);
+        // 手点「适配屏幕」的那一下立刻生效
+        lease.want_size(2400, 1600, Some(200), true);
+        let now = Instant::now();
+        assert_eq!(wanted_size(now), Some((2400, 1600, 200)));
+        // 差两个像素：照样要换，但先等稳定（稳定之前照旧尺寸）
+        lease.want_size(2402, 1598, Some(200), false);
+        let t0 = now + Duration::from_millis(1);
+        assert_eq!(wanted_size(t0), Some((2400, 1600, 200)));
+        let t1 = t0 + SIZE_SETTLE + Duration::from_millis(1);
+        assert_eq!(wanted_size(t1), Some((2402, 1598, 200)));
+        clear_cool();
+        drop(lease);
+    }
+
+    /// 刚热切过一次：冷却期里不再切（连续几次上报合并成一次显示器重配置），冷却过了才开始等稳定
+    #[test]
+    fn a_resize_cools_down_before_the_next_one() {
+        let _serial = size_tests();
+        let lease = join(9104);
+        mark_built();
+        lease.want_adaptive(true);
+        lease.want_size(2400, 1600, Some(200), true);
+        let now = Instant::now();
+        assert_eq!(wanted_size(now), Some((2400, 1600, 200)));
+        // 管理线程真的把显示器换了一次
+        mark_size_applied();
+        // 紧接着又报一个差得远的尺寸：冷却期里不切
+        lease.want_size(1600, 1000, Some(200), false);
+        assert_eq!(wanted_size(Instant::now()), Some((2400, 1600, 200)));
+        // 冷却过了才开始等稳定
+        let t0 = Instant::now() + SIZE_COOLDOWN + Duration::from_millis(10);
+        assert_eq!(wanted_size(t0), Some((2400, 1600, 200)));
+        // 稳定够了才换
+        let t1 = t0 + SIZE_SETTLE + Duration::from_millis(1);
+        assert_eq!(wanted_size(t1), Some((1600, 1000, 200)));
+        clear_cool();
         drop(lease);
     }
 
