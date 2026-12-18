@@ -39,6 +39,17 @@ internal const val TURN_LINGER_MS = 1600L
 /** 兜底：等这么久还没好也把画面放出来（宁可看见旧画面，也不能一直糊着不放） */
 internal const val TURN_GIVE_UP_MS = 8000L
 
+/**
+ * 连接放弃的时限：从连上（握手完成）算起，等这么久还没等到第一帧就**停掉这次连接**，
+ * 只提示一次并给重试入口（见 `SessionStatus` 的 timedOut）。
+ *
+ * 三端同一档（iOS 见 `AppModel.connectTimeout`、桌面端见 `CONNECT_GIVE_UP_MS`）。
+ * 以前用的是 [TURN_GIVE_UP_MS] 那一档 8 秒，且只是"把盖着的那层撤掉"：撤掉之后底下是黑屏，
+ * 既不说明也不停连接，用户只能干等。20 秒比被控端建屏、唤醒显示器、解锁后恢复采集这些
+ * 最慢的正常路径都长，不会在"其实快好了"的时候误判
+ */
+internal const val CONNECT_GIVE_UP_MS = 20_000L
+
 /** 画面糊到什么程度 */
 internal val TURN_BLUR = 26.dp
 

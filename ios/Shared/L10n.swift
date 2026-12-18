@@ -102,11 +102,13 @@ enum L {
         "preset_native": "原画", "preset_native_desc": "原始分辨率 · 120 fps · 30 Mbps",
         "encoder_info": "%@ %d×%d（%@，%@）",
         // 远程画面
-        "session_connecting": "正在连接 %@…", "session_waiting_video": "正在等待画面…", "session_reconnecting": "连接中断，正在重连…",
-        "session_waiting_video_detail": "画面一直没来：被控端可能已锁屏、退出，或者采集被系统挡了。可以重连试试，也可以先在被控端看一眼它是否还在运行。",
-        "turn_fitting": "正在调整屏幕", "turn_waiting": "还在调整，稍等…",
-        "rebuild_fitting": "正在重建画面", "rebuild_waiting": "还在重建，稍等…",
-        "turn_connecting": "正在连接", "turn_connecting_waiting": "还在连，稍等…",
+        "session_connecting": "正在连接 %@…", "session_reconnecting": "连接中断，正在重连…",
+        // 连接超时：整条连接流程里唯一会主动放弃的那一下，只说一次
+        "connect_timeout": "一直没等到对方画面，这次连接已经停下",
+        // 过场里只有这一句：不再"等久了换一句还在…"，那是同一件事换个说法又说一遍
+        "turn_fitting": "正在调整屏幕",
+        "rebuild_fitting": "正在重建画面",
+        "turn_connecting": "正在连接",
         "unlock_not_locked": "对方屏幕没锁，不用解锁",
         "unlock_unsupported": "对方的版本不支持远程解锁",
         "unlock_denied": "对方没接住这次解锁（密码可能不对）",
@@ -320,11 +322,13 @@ enum L {
         "preset_hd": "HD", "preset_hd_desc": "1440p · 120 fps · 16 Mbps",
         "preset_native": "Native", "preset_native_desc": "Native resolution · 120 fps · 30 Mbps",
         "encoder_info": "%@ %d×%d (%@, %@)",
-        "session_connecting": "Connecting to %@…", "session_waiting_video": "Waiting for the picture…", "session_reconnecting": "Connection lost, reconnecting…",
-        "session_waiting_video_detail": "The picture never arrived: the host may be locked, quit, or its capture may be blocked by the system. Try reconnecting, or check the host is still running.",
-        "turn_fitting": "Adjusting screen", "turn_waiting": "Still adjusting…",
-        "rebuild_fitting": "Rebuilding screen", "rebuild_waiting": "Still rebuilding…",
-        "turn_connecting": "Connecting", "turn_connecting_waiting": "Still connecting…",
+        "session_connecting": "Connecting to %@…", "session_reconnecting": "Connection lost, reconnecting…",
+        // Connection timeout: the only place the whole flow gives up by itself, said exactly once
+        "connect_timeout": "No picture came through, so this connection was stopped",
+        // One line per turn, always: no "still …" variant when it takes long
+        "turn_fitting": "Adjusting screen",
+        "rebuild_fitting": "Rebuilding screen",
+        "turn_connecting": "Connecting",
         "unlock_not_locked": "The host screen is not locked",
         "unlock_unsupported": "The host version does not support remote unlock",
         "unlock_denied": "The host did not take the unlock (wrong password?)",

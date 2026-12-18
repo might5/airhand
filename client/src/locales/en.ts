@@ -309,9 +309,7 @@ const en: Record<MsgKey, Msg> = {
   "session.resizingHint": "The other side is re-laying out the picture at the new size",
   "session.turnFirstFrame": "Waiting for picture…",
   "session.turnFitting": "Adjusting screen",
-  "session.turnWaiting": "Still adjusting…",
   "session.rebuildFitting": "Rebuilding screen",
-  "session.rebuildWaiting": "Still rebuilding…",
   "quality.encoder": "Encoder: {name} ({kind}) · {size}",
   "quality.hardware": "hardware",
   "quality.software": "software",
@@ -659,6 +657,8 @@ const en: Record<MsgKey, Msg> = {
   "problem.rateLimited": "Too many attempts, please try again later",
   "problem.hostBusy": "The remote computer has reached its session limit",
   "problem.serverTimeout": "The server didn't respond in time",
+  // Connection timeout: the only place the whole flow gives up by itself, said exactly once (same line on all three platforms)
+  "problem.connectTimeout": "No picture came through, so this connection was stopped",
   "problem.hostOffline": "The remote computer is offline",
   "problem.hostKeyChanged":
     "The remote device's identity differs from the last connection: it may have reinstalled Airhand, or someone may be impersonating it. Once you've confirmed it was reinstalled, enter its current pairing code to pair again",

@@ -214,8 +214,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         static let outCurve = (CGPoint(x: 0.16, y: 1), CGPoint(x: 0.30, y: 1))
         /// 画面在过场里缩这么一点：模糊 + 微缩，比单纯压暗高级
         static let scale: CGFloat = 0.988
-        /// 等得太久（对方迟迟没把新画面送来）换成「还在适配」文案的时刻
-        static let lingerAfter: TimeInterval = 1.6
         /// 兜底：对方一直不换（自适应分辨率关着、机器卡住）时也不能一直盖着
         static let giveUpAfter: TimeInterval = 8
     }
@@ -358,7 +356,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         view.addSubview(bannerHost.view)
         bannerHost.didMove(toParent: self)
 
-        overlayHost = UIHostingController(rootView: SessionOverlay(session: session, ui: ui, close: { [weak self] in self?.disconnect(confirm: false) }))
+        overlayHost = UIHostingController(rootView: SessionOverlay(session: session, close: { [weak self] in self?.disconnect(confirm: false) }))
         overlayHost.view.backgroundColor = .clear
         addChild(overlayHost)
         view.addSubview(overlayHost.view)
@@ -579,12 +577,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
                 return
             }
             if !ui.hasVideo, turnUI.connecting { connectTurnCovered = true }
-            // 连上了却一直不出帧（对方显示器离线、编码器起不来）：别把过场永远盖着，
-            // 到点撤掉，让底下的空画面自己说话
-            guard turnUI.connecting, turnUI.visible, turnWork == nil else { return }
-            let work = DispatchWorkItem { [weak self] in self?.finishTurn() }
-            turnWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + TurnMotion.giveUpAfter, execute: work)
+            // 连上了却一直不出帧（对方显示器离线、编码器起不来）时，这里不再自己到点把过场撤掉：
+            // 撤掉之后底下只剩一块黑屏，谁也说不清是"还在连"还是"早就不行了"。
+            // 现在一律转到真有第一帧，或者由连接看门狗（`AppModel.connectTimeout`）判定超时、
+            // 断开并给一次提示 —— 中间不往球上抛任何失败结论
         case .failed, .ended, .closed:
             if turnUI.connecting, turnUI.visible { finishTurn() }
         default:
@@ -600,10 +596,22 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func updateOverlay() {
         let live = session.phase == .live
+        // 连接中 / 连上了但还没有第一帧：这段时间屏幕上只留过场那一颗球和它下面那一句状态，
+        // 叠加层（转圈 + 「正在等待画面…」+ 长文案）和提示条（被控端问题、解锁失败、没显示器）
+        // 一律不露面 —— 否则就是同一件事被说三遍，还让人以为连接已经失败。
+        // 这些提示条本身是持久的，等画面真的上屏之后照旧一条不少地显示
+        let waitingPicture: Bool
+        switch session.phase {
+        case .connecting, .reconnecting: waitingPicture = true
+        case .live: waitingPicture = !ui.hasVideo
+        default: waitingPicture = false
+        }
         // 首次连接的过场盖着的时候，底下那个转圈没有意义（过场里自己会说话），一起藏掉
         let turning = turnUI.visible && turnUI.connecting
-        let hide = (live && ui.hasVideo) || turning
+        let hide = (live && ui.hasVideo) || waitingPicture || turning
         overlayHost.view.isHidden = hide
+        // 提示条同理：还没画面时它只会压在球上抢话
+        bannerHost.view.isHidden = waitingPicture || turning
         // 等画面时（live 但一帧都没来）这层只剩一个转圈，却在球的上面，会把悬浮球整块吃掉：
         // 表现为点球没反应、也开不出菜单取消连接。这层没有可点的东西，直接让触摸穿透。
         overlayHost.view.isUserInteractionEnabled = !live
@@ -829,7 +837,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 转屏 / 重建画面的过场不走"正在连接"那套文案（首次连接会在返回后自己置上）
         turnUI.connecting = false
         turnUI.size = size
-        turnUI.lingering = false
         turnUI.visible = true
         // 先拦触摸：从这一刻起手指落下的是旧画面坐标，放过去就是点错地方
         turnHost.view.isUserInteractionEnabled = true
@@ -878,7 +885,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 首次连接：没有尺寸可比，也没有"切换"这回事 —— 连接成功、第一帧画上屏、尺寸稳住就散。
         // 门槛只有进动画那一档（模糊得先铺满，否则会"糊一下又清楚"），不额外等一个展示时长
         if turnUI.connecting {
-            if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
             let shown = session.decoder.framesShown
             if shown != turnLastFrames {
                 turnLastFrames = shown
@@ -908,8 +914,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         // 用「没有新帧」而不是「一直在来新帧」判断：画面完全静止时编码器本来就不发帧，
         // 那时候屏幕上那幅画就是稳的
         let settled = now - max(videoSizeChangedAt, turnLastFrameAt) >= TurnMotion.settle
-        // 等太久：文案换成「还在适配」，别让人对着球以为卡死
-        if elapsed > TurnMotion.lingerAfter, !turnUI.lingering { turnUI.lingering = true }
         // 唯一的门槛是进动画走完（模糊还没铺满时不许开始清晰化，否则会"糊一下又清楚"）。
         // 除此之外不看时长：新尺寸的画面真的上屏且静下来才散 —— 快就快散，慢就一直等到画面稳
         if elapsed >= TurnMotion.inDuration, sizeMoved, frames, settled { finishTurn() }
@@ -922,7 +926,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         turnTicker = nil
         guard turnUI.visible else { return }
         turnUI.visible = false
-        turnUI.lingering = false
         turnUI.rebuild = false
         turnUI.connecting = false
         // 放行就在这一帧：过场结束立刻能点

@@ -526,10 +526,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   const st = s.stats;
   const live = s.state === "live";
-  /** 过场还在等画面（连接中，或者刚连上但第一帧还没画上屏）：球里不摆方向和尺寸 */
-  const connecting = !live || !s.painted;
-  // 过场是不是"还在等画面"：首帧没到，或者首帧刚上来还没稳住（建屏期间画面区域还会变几回，
-  // 见 RemoteSession.firstStable）。这两种都不写尺寸、不摆横竖屏图标，文案就是"等待画面…"
+  // 过场是不是"还在等画面"：连接中、首帧没到，或者首帧刚上来还没稳住（建屏期间画面区域还会变几回，
+  // 见 RemoteSession.firstStable）。这几种都不写尺寸、不摆横竖屏图标，文案只留球里那一句
   const waitingFrame = !live || !s.painted || !s.firstStable;
   const MouseIcon = MOUSE_ICONS[s.mouseMode];
   // 同时看着好几个显示器（多屏）
@@ -1243,18 +1241,13 @@ export function SessionView({ s }: { s: RemoteSession }) {
                 : waitingFrame
                   ? t("session.turnFirstFrame")
                   : s.rebuilding
-                    ? (s.resizingSlow ? t("session.rebuildWaiting") : t("session.rebuildFitting"))
-                    : (s.resizingSlow ? t("session.turnWaiting") : t("session.turnFitting"))}
+                    ? t("session.rebuildFitting")
+                    : t("session.turnFitting")}
             </div>
           </div>
-          {/* 连接中把原先那张浮层卡片里的两条小字（上次断开的原因、第几次重试）挪到球下面：
-              放在球**外面**，球本身固定正方形，字多字少都不改它的长宽 */}
-          {connecting && (s.closedReason || s.retries > 0) && (
-            <div className="turn-notes">
-              {s.closedReason && <div className="turn-note">{problemText(s.closedReason)}</div>}
-              {s.retries > 0 && <div className="turn-note">{t("session.attempt", { n: s.retries })}</div>}
-            </div>
-          )}
+          {/* 球下面原来还挂过两条小字（上次断开的原因、第几次重试）：等待期间把失败结论和
+              重试计数挤到动画上，和球里那句"正在连接/等待画面"说的是同一件事，还会越叠越多。
+              现在连接中只留球里那一句；原因只在真放弃时由下面的卡片说一次（见 connectTimeout） */}
         </div>
 
         {/* 连接中（connecting / reconnecting）不摆这张卡片：交给上面的过场层，一直盖到第一帧上屏 */}
@@ -1312,20 +1305,25 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </div>
         )}
 
-        {/* 画面顶部那一列提示：解锁摆在最上面（要用户动手的那两种带按钮），其余通知排在下面 */}
-        <div className="top-stack">
-          <UnlockStatus
-            s={s}
-            onAsk={(reason) => s.askUnlock(reason)}
-            onRetry={(reason) => void s.retryUnlock(reason)}
-          />
-          {s.notice && (
-            <div className="notice" onClick={() => s.dismissNotice()}>
-              <IconWarn size={16} />
-              <span>{noticeText(s.notice)}</span>
-            </div>
-          )}
-        </div>
+        {/* 画面顶部那一列提示：解锁摆在最上面（要用户动手的那两种带按钮），其余通知排在下面。
+            画面还没出来（过场球还盖着）时整列都不摆：解锁失败、被控端采集的牢骚会直接压到
+            球和那句"正在连接"上，同一件事被说三遍。等第一帧上屏、过场散了再摆，
+            这时候的提示才是用户能动手处理的 */}
+        {!waitingFrame && (
+          <div className="top-stack">
+            <UnlockStatus
+              s={s}
+              onAsk={(reason) => s.askUnlock(reason)}
+              onRetry={(reason) => void s.retryUnlock(reason)}
+            />
+            {s.notice && (
+              <div className="notice" onClick={() => s.dismissNotice()}>
+                <IconWarn size={16} />
+                <span>{noticeText(s.notice)}</span>
+              </div>
+            )}
+          </div>
+        )}
         {live && s.gamePaused && <div className="lock-hint">{t("session.clickToLock")}</div>}
         {s.remoteFiles && (
           <div className="files-bar">

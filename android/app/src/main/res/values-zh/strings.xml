@@ -261,12 +261,12 @@
 
     <!-- 远程画面 -->
     <string name="session_connecting">正在连接 %1$s…</string>
-    <string name="session_waiting_video">正在等待画面…</string>
-    <string name="session_connecting_video">正在连接画面…</string>
     <string name="session_reconnecting">连接中断，正在重连…</string>
     <string name="session_waiting_host">%1$s 已离线</string>
     <string name="session_waiting_host_detail">对方重新上线后会自动连接</string>
     <string name="session_ended">连接已结束</string>
+    <!-- 连接超时：整条连接流程里唯一会主动放弃的那一下，只说一次（三端同一句） -->
+    <string name="connect_timeout">一直没等到对方画面，这次连接已经停下</string>
     <string name="session_active">正在连接 · 点按回到远程画面</string>
     <string name="disconnect_title">断开连接？</string>
     <string name="disconnect_text">断开与“%1$s”的连接。</string>
@@ -356,7 +356,6 @@
     <string name="unlock_retry">重试</string>
     <string name="turn_fitting">正在调整屏幕</string>
     <string name="turn_connecting">正在连接…</string>
-    <string name="turn_waiting">还在适配，稍等…</string>
 
     <!-- 游戏按键：控制电脑时叠在画面上的按钮和摇杆 -->
     <string name="game_show">在画面上显示</string>

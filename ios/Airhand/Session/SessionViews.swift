@@ -1,67 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// 画面还没来、断线重连、对方离线、会话结束时盖在画面上的那一层
+/// 对方离线、会话失败 / 结束时盖在画面上的那一层
+///
+/// 连接中、以及「连上了但还没有第一帧」这段时间**不归它管**：那段时间屏幕上只有过场那一颗球
+/// 加它下面那一句状态（见 `SessionController.trackConnectTurn`），这里再挂一个转圈、一句
+/// 「正在等待画面…」和一段长文案，就是同一件事被同时说了三遍。真正的连接超时由 AppModel
+/// 的连接看门狗判定，到点断开并给一次提示，不靠这一层提前把失败原因怼在动画上
 struct SessionOverlay: View {
     let session: RemoteSession
-    let ui: SessionUIState
     let close: () -> Void
 
-    /// 等画面超过十来秒还是黑的：把可能的原因说出来，别让人对着一个转圈干等
-    @State private var waitedTooLong = false
+    /// 这一层要不要说话：只有「对方离线」「失败」「结束」这三种明确状态才轮到它
+    private var speaking: Bool {
+        switch session.phase {
+        case .waitingHost, .failed, .ended: return true
+        case .connecting, .reconnecting, .live, .closed: return false
+        }
+    }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(session.phase == .live ? 0.35 : 0.8).ignoresSafeArea()
-            VStack(spacing: 18) {
-                switch session.phase {
-                case .connecting:
-                    spinner(L.t("session_connecting", session.hostName))
-                    button(L.t("cancel"), close)
-                case .live:
-                    spinner(L.t("session_waiting_video"))
-                    if waitedTooLong {
-                        Text(L.t("session_waiting_video_detail"))
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.sub)
-                            .multilineTextAlignment(.center)
+            if speaking {
+                Color.black.opacity(0.8).ignoresSafeArea()
+                VStack(spacing: 18) {
+                    switch session.phase {
+                    case .waitingHost:
+                        DeviceIcon(os: session.os, size: 64).opacity(0.7)
+                        Text(L.t("session_waiting_host", session.hostName)).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                        Text(L.t("session_waiting_host_detail")).font(.subheadline).foregroundStyle(Theme.sub)
+                        HStack(spacing: 12) {
+                            button(L.t("retry")) { session.retryNow() }
+                            button(L.t("disconnect"), close)
+                        }
+                    case .ended(let p), .failed(let p):
+                        Image(systemName: "bolt.horizontal.circle").font(.system(size: 48)).foregroundStyle(Theme.sub)
+                        Text(L.t("session_ended")).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                        Text(Messages.problem(p)).font(.subheadline).foregroundStyle(Theme.sub).multilineTextAlignment(.center)
+                        button(L.t("close"), close)
+                    default:
+                        EmptyView()
                     }
-                case .reconnecting:
-                    spinner(L.t("session_reconnecting"))
-                    button(L.t("disconnect"), close)
-                case .waitingHost:
-                    DeviceIcon(os: session.os, size: 64).opacity(0.7)
-                    Text(L.t("session_waiting_host", session.hostName)).font(.title3.weight(.semibold)).foregroundStyle(.white)
-                    Text(L.t("session_waiting_host_detail")).font(.subheadline).foregroundStyle(Theme.sub)
-                    HStack(spacing: 12) {
-                        button(L.t("retry")) { session.retryNow() }
-                        button(L.t("disconnect"), close)
-                    }
-                case .ended(let p), .failed(let p):
-                    Image(systemName: "bolt.horizontal.circle").font(.system(size: 48)).foregroundStyle(Theme.sub)
-                    Text(L.t("session_ended")).font(.title3.weight(.semibold)).foregroundStyle(.white)
-                    Text(Messages.problem(p)).font(.subheadline).foregroundStyle(Theme.sub).multilineTextAlignment(.center)
-                    button(L.t("close"), close)
-                case .closed:
-                    EmptyView()
                 }
+                .padding(32)
+                .frame(maxWidth: 460)
             }
-            .padding(32)
-            .frame(maxWidth: 460)
-        }
-        .task {
-            waitedTooLong = false
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            if session.phase == .live && !ui.hasVideo { waitedTooLong = true }
         }
         .preferredColorScheme(.dark)
-    }
-
-    private func spinner(_ text: String) -> some View {
-        VStack(spacing: 14) {
-            ProgressView().controlSize(.large).tint(.white)
-            Text(text).font(.headline).foregroundStyle(.white).multilineTextAlignment(.center)
-        }
     }
 
     private func button(_ t: String, _ f: @escaping () -> Void) -> some View {
@@ -346,7 +331,6 @@ final class TurnState: ObservableObject {
     /// （猜出来的数字会让人以为画面真是那个大小）。没有值就整行不显示
     @Published var size: CGSize?
     /// 等得太久（对方迟迟没把新画面送过来）：文案换个说法，别让人以为卡死
-    @Published var lingering = false
     /// 这次盖的是「重建画面」而不是转屏：尺寸不变、不显示数字，文案也换成重建
     @Published var rebuild = false
     /// 首次连接（含重连）的过场：这时还没有画面，也没有尺寸可说，球从开始连一直转到第一帧上屏
@@ -372,7 +356,7 @@ struct TurnOverlay: View {
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture {}
-                TurnOrb(landscape: state.landscape, size: state.size, lingering: state.lingering,
+                TurnOrb(landscape: state.landscape, size: state.size,
                         rebuild: state.rebuild, connecting: state.connecting)
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
@@ -387,7 +371,6 @@ struct TurnOverlay: View {
 struct TurnOrb: View {
     let landscape: Bool
     var size: CGSize? = nil
-    var lingering = false
     /// 重建画面：尺寸没变，不显示数字；文案换成「正在重建画面」
     var rebuild = false
     /// 首次连接的过场：画面还没来，没有尺寸可写，文案换成「正在连接」
@@ -435,9 +418,12 @@ struct TurnOrb: View {
                         .foregroundStyle(Theme.text)
                         .contentTransition(.numericText())
                 }
-                Text(L.t(connecting ? (lingering ? "turn_connecting_waiting" : "turn_connecting")
-                                    : rebuild ? (lingering ? "rebuild_waiting" : "rebuild_fitting")
-                                    : (lingering ? "turn_waiting" : "turn_fitting")))
+                // 过场里始终只有这一句：不再"等久了就换一句还在…" —— 那是把同一件事
+                // 换个说法又说一遍（正是这次要拆掉的那种叠加）。真等不到由 AppModel 的连接
+                // 看门狗到点停掉并说一次，不在这里提前改口
+                Text(L.t(connecting ? "turn_connecting"
+                                    : rebuild ? "rebuild_fitting"
+                                    : "turn_fitting"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.sub)
                     .lineLimit(1)

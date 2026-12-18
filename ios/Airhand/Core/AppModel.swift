@@ -57,6 +57,17 @@ final class AppModel {
     @ObservationIgnored var toastAction: (() -> Void)?
     @ObservationIgnored private var phaseWatch: Timer?
 
+    /// 连接看门狗：从开始连，到第一帧画面真正上屏，最多等这么久（秒）。
+    /// 三端同一口径（Android 见 `SessionActivity` 的 `SESSION_TIMEOUT_MS`，桌面端见 `session.ts` 的
+    /// `CONNECT_TIMEOUT_MS`）。原来这段时间是「等 12 秒就把一堆可能的原因贴到转圈上」、
+    /// 「过场自己 8 秒撤掉」—— 人还没放弃，界面先宣判失败。现在一律不提前说话，到点才收手：
+    /// 20 秒留出弱网握手 + 被控端唤醒 + 首帧编码的余量，超过它就不是"慢"，是"没了"
+    static let connectTimeout: TimeInterval = 20
+    @ObservationIgnored private var connectWatchdog: Timer?
+    @ObservationIgnored private var connectStartedAt: Date?
+    /// 超时之后点「重试」要用同一组参数再连一次
+    @ObservationIgnored private var connectArgs: (code: String, pairing: String?, forgetKey: Bool)?
+
     private init() {
         settings = AppSettings.load()
         controller = ControllerClient(settings: { AppModel.shared.settings }, learnTrust: { server, fp in
@@ -114,6 +125,57 @@ final class AppModel {
             self.onPhase(s, phase)
         }
         s.start()
+        armConnectWatchdog((code, pairing, forgetKey))
+    }
+
+    /// 开始数秒：连上、看到第一帧、或者进入明确的失败 / 离线等待，都会把它撤掉
+    private func armConnectWatchdog(_ args: (code: String, pairing: String?, forgetKey: Bool)) {
+        connectWatchdog?.invalidate()
+        connectArgs = args
+        connectStartedAt = Date()
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.connectWatchdogTick() }
+        RunLoop.main.add(t, forMode: .common)
+        connectWatchdog = t
+    }
+
+    private func stopConnectWatchdog() {
+        connectWatchdog?.invalidate()
+        connectWatchdog = nil
+        connectStartedAt = nil
+    }
+
+    private func connectWatchdogTick() {
+        guard let s = session, let started = connectStartedAt else { stopConnectWatchdog(); return }
+        // 第一帧上屏就算连上了：后面掉线归重连那套逻辑管，不再算"连接超时"。
+        // decoder 要等握手成功才建（`RemoteSession.decoder` 是隐式解包），连接阶段得先判空
+        if let d = s.decoder, d.framesShown > 0 { stopConnectWatchdog(); return }
+        switch s.phase {
+        case .waitingHost, .failed, .ended, .closed:
+            // 对方离线有它自己那层提示和「重试」，失败 / 结束也已经说清楚了：都不再叠加超时
+            stopConnectWatchdog()
+            return
+        default:
+            break
+        }
+        guard Date().timeIntervalSince(started) >= Self.connectTimeout else { return }
+        connectTimedOut(s)
+    }
+
+    /// 到点还是一次画面都没等到：停下动画、断开连接，给一次提示 + 重试入口。
+    /// 这是整条连接流程里唯一会主动放弃的地方 —— 前面不再有任何"提前宣判"
+    private func connectTimedOut(_ s: RemoteSession) {
+        stopConnectWatchdog()
+        guard session === s else { return }
+        let args = connectArgs
+        s.close()
+        session = nil
+        showingSession = false
+        connectingCode = nil
+        connectError = nil
+        show(L.t("connect_timeout"), action: L.t("retry")) { [weak self] in
+            guard let self, let a = args else { return }
+            self.connect(code: a.code, pairing: a.pairing, forgetKey: a.forgetKey)
+        }
     }
 
     private func onPhase(_ s: RemoteSession, _ phase: RemoteSession.Phase) {

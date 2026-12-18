@@ -750,7 +750,7 @@ test("首次连接的过场一直盖到第一帧画上屏、并且画面稳住�
   assert.equal(s.turning, false);
 });
 
-test("重建画面的过场不看固定时长：只挂「慢」和「放弃」两档兜底，散场等首帧上屏", () => {
+test("重建画面的过场不看固定时长：只挂一档「放弃」兜底，中间不换说法，散场等首帧上屏", () => {
   const h = sessionHarness();
   const s = h.session;
   const got: string[] = [];
@@ -761,7 +761,7 @@ test("重建画面的过场不看固定时长：只挂「慢」和「放弃」�
   });
   const before = h.timers.length;
   s.rebuildCaptureHint();
-  assert.equal(h.timers.length - before, 2, "只剩「慢」和「放弃」：以前还有一档最短展示");
+  assert.equal(h.timers.length - before, 1, "只剩「放弃」那一档：等久了不再换一句「还在适配」叠到球里");
   assert.equal(s.rebuilding, true);
   // 首帧画上屏：尺寸没变也算重建成功，等它稳住就散（定时器由测试手动触发）
   s.onPainted(16, 9);

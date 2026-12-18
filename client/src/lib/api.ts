@@ -94,6 +94,11 @@ export type Problem =
   | { kind: "rateLimited" }
   | { kind: "hostBusy" }
   | { kind: "serverTimeout" }
+  /**
+   * 连上了（握手完成）但一直没等到第一帧画面，超时后主动停掉这次连接（见 CONNECT_GIVE_UP_MS）。
+   * 只在控制端本地产生：三端同一条，"还在等"的阶段不该出现，只有真放弃时出现一次
+   */
+  | { kind: "connectTimeout" }
   /** 重连时对方不在线（服务器确认过是之前连上的那台）：对方重新上线时会收到 onHostOnline */
   | { kind: "hostOffline" }
   // 端到端加密（见 Rust 的 airhand_proto::handshake）

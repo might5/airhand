@@ -133,9 +133,9 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
         setContent {
             AirhandTheme(dark = true) {
                 if (tv) {
-                    TvSession(s, view, onExit = ::exit)
+                    TvSession(s, view, onExit = ::exit, onRetry = ::retry)
                 } else {
-                    PhoneSession(s, view, keyboard, keyboardOpen, landscape.value, onRotate = ::rotate, onExit = ::exit)
+                    PhoneSession(s, view, keyboard, keyboardOpen, landscape.value, onRotate = ::rotate, onExit = ::exit, onRetry = ::retry)
                 }
             }
         }
@@ -179,6 +179,13 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
     }
 
     /** 结束会话并离开 */
+    /** 一直没等到画面、这次连接已经被停掉之后，在原地再连一次：换一条新会话，页面重建 */
+    private fun retry() {
+        val old = session ?: return
+        session = app.startSession(old.code, old.viewOnly)
+        recreate()
+    }
+
     fun exit() {
         session?.let { app.endSession(it) }
         // 回设备列表前说一声：列表露头时把自己掰回竖屏，不带着远程画面的横屏回去（见 PortraitRestore）
@@ -243,52 +250,69 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
 }
 
 /**
- * 会话不在正常显示时盖在画面上的说明：正在连接、断线重连、等对方上线、已结束。
+ * 会话不在正常显示时盖在画面上的说明：断线重连、等对方上线、已结束、连接超时。
  * 返回 true 表示盖住了（画面不可操作）。
+ *
+ * 连接中、以及「连上了但还没有第一帧」这段时间**不归它管**：那段时间屏幕上只有过场那颗球
+ * 加它下面那一句状态（见 `PhoneSession` 的 connecting / `TvSession` 同样的过场），再挂一个转圈
+ * 加一句「正在等待画面…」，就是同一件事被同时说了两遍。真正的连接超时由 [CONNECT_GIVE_UP_MS]
+ * 判定，到点断开并给一次提示，不提前把失败原因怼在动画上
  */
 @Composable
-fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boolean {
+fun SessionStatus(
+    session: RemoteSession,
+    big: Boolean,
+    onExit: () -> Unit,
+    onRetry: (() -> Unit)? = null,
+): Boolean {
     val ctx = LocalContext.current
     val phase by session.phase.collectAsState()
-    val video by session.videoSize.collectAsState()
-    // 第一帧真的画上屏了没有：Live 只说明会话建好了，那一刻到第一帧出来之间画面还是空的，
-    // 这层"正在接画面"得一直盖到这会儿才撤（桌面端 / iOS 的 `painted` 同一个意思）
+    // 第一帧真的画上屏了没有：Live 只说明会话建好了，那一刻到第一帧出来之间画面还是空的
     val painted by session.painted.collectAsState()
-    // 兜底：Live 之后过了给过场的那个时限还没等到第一帧（对方画面完全静止、关键帧又没回来），
-    // 别一直盖着——和转屏过场同一档放弃时间（见 TurnTransition）
-    var paintGaveUp by remember { mutableStateOf(false) }
-    LaunchedEffect(phase) {
-        paintGaveUp = false
-        if (phase is RemoteSession.Phase.Live) {
-            delay(TURN_GIVE_UP_MS)
-            paintGaveUp = true
+    // 等到时限还没画面：把这次连接真的停掉（不是只把盖层撤掉留一块黑屏），下面给一次提示。
+    // 用 remember 而不是跟着 phase 重置 —— 关掉之后 phase 会变 Closed，重置了这张卡片就闪不出来
+    var timedOut by remember { mutableStateOf(false) }
+    // 从进这个页面开始算一次，跟着 phase 重启会让「连接中 20 秒」和「连上没画面 20 秒」各算一遍，
+    // 加起来能等四十秒。iOS 的看门狗（`AppModel.armConnectWatchdog`）也是从开始连起算一次
+    LaunchedEffect(Unit) {
+        delay(CONNECT_GIVE_UP_MS)
+        val p = session.phase.value
+        val waitingPicture = p is RemoteSession.Phase.Connecting || p is RemoteSession.Phase.Live
+        if (waitingPicture && !session.painted.value) {
+            timedOut = true
+            session.close()
         }
     }
-    val paintedNow = painted || paintGaveUp
     val name by session.hostName.collectAsState()
     val who = name.ifBlank { Code.format(session.code) }
-    LaunchedEffect(phase) { if (phase is RemoteSession.Phase.Closed) onExit() }
+    LaunchedEffect(phase) { if (phase is RemoteSession.Phase.Closed && !timedOut) onExit() }
 
     data class St(val busy: Boolean, val title: String, val detail: String?, val icon: Boolean, val ended: Boolean, val scrim: Boolean)
 
     val st: St? = when (val p = phase) {
-        RemoteSession.Phase.Connecting -> St(true, ctx.getString(R.string.session_connecting, who), null, false, false, true)
-        // 会话建好了但第一帧还没上屏：接着盖"正在接画面"，别让人对着黑屏不知道在等什么
-        RemoteSession.Phase.Live -> if (video != null && paintedNow) {
-            null
+        // 手机：连接中交给过场那颗球和它下面那一句，别再单独盖一层转圈说同一件事
+        // （Live 同理：首次连接 / 重连的玻璃一直盖到第一帧，见 PhoneSession 的 connecting）
+        // 电视上没有过场球（换屏过场只在切显示器时出现），这里得给一句，否则就是对着黑屏不知道在等什么
+        RemoteSession.Phase.Connecting -> if (big) {
+            St(true, ctx.getString(R.string.session_connecting, who), null, false, false, true)
         } else {
-            St(
-                true,
-                ctx.getString(if (video == null) R.string.session_waiting_video else R.string.session_connecting_video),
-                // 画面还没出来就按"盖着"算：这会儿点屏幕是点在空气上（远端照样收到），别让人误操作
-                null, false, false, true,
-            )
+            null
+        }
+        RemoteSession.Phase.Live -> if (big && !painted) {
+            St(true, ctx.getString(R.string.session_connecting, who), null, false, false, true)
+        } else {
+            null
         }
         is RemoteSession.Phase.Reconnecting -> St(true, ctx.getString(R.string.session_reconnecting), Messages.problem(ctx, p.reason), false, false, true)
         is RemoteSession.Phase.WaitingHost -> St(true, ctx.getString(R.string.session_waiting_host, who), ctx.getString(R.string.session_waiting_host_detail), true, false, true)
         is RemoteSession.Phase.Ended -> St(false, ctx.getString(R.string.session_ended), Messages.problem(ctx, p.reason), true, true, true)
         is RemoteSession.Phase.Failed -> St(false, ctx.getString(R.string.session_ended), Messages.problem(ctx, p.reason), true, true, true)
-        RemoteSession.Phase.Closed -> null
+        // 一直没等到画面，这次连接已经停了：只说这一次，重试就是回列表再连一次
+        RemoteSession.Phase.Closed -> if (timedOut) {
+            St(false, ctx.getString(R.string.session_ended), ctx.getString(R.string.connect_timeout), true, true, true)
+        } else {
+            null
+        }
     }
     AnimatedVisibility(st != null, enter = fadeIn(), exit = fadeOut()) {
         val s = st ?: return@AnimatedVisibility
@@ -330,8 +354,18 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
                 }
                 Spacer(Modifier.height(24.dp))
                 if (s.ended) {
-                    Button(onClick = onExit, modifier = Modifier.focusRequester(focus), shape = RoundedCornerShape(24.dp)) {
-                        Text(stringResource(R.string.back))
+                    // 一直没等到画面的那种结束：就在原地再连一次，不用退回设备列表再找一遍
+                    val retry = onRetry
+                    if (timedOut && retry != null) {
+                        Button(onClick = retry, modifier = Modifier.focusRequester(focus), shape = RoundedCornerShape(24.dp)) {
+                            Text(stringResource(R.string.retry))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onExit) { Text(stringResource(R.string.back), color = Color.White) }
+                    } else {
+                        Button(onClick = onExit, modifier = Modifier.focusRequester(focus), shape = RoundedCornerShape(24.dp)) {
+                            Text(stringResource(R.string.back))
+                        }
                     }
                 } else if (s.scrim) {
                     if (phase is RemoteSession.Phase.WaitingHost) {

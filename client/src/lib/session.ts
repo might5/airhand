@@ -138,17 +138,26 @@ const VIEWPORT_FIRST_MS = 150;
 const VIEWPORT_SETTLE_MS = 1200;
 /**
  * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
- * * 等超过 [RESIZE_SLOW_MS] 还没轮到新画面，提示换成"还在适配"，别让人以为卡死了；
+ * * 球里始终只有一句（"正在调整屏幕"/"正在重建画面"），等久了不换说法——换一句"还在…"
+ *   是把同一件事换个说法又说一遍（iOS、Android 同步去掉），真等不到有 [RESIZE_GIVE_UP_MS] 兜底；
  * * 新尺寸的第一帧真的画上屏（见 `painted`）之后再等 [RESIZE_SETTLE_MS] 尺寸没再变，才开始散开模糊——
  *   被控端跟着窗口拖动时会连着换好几回，稳住了才算切换完成；
  * * [RESIZE_GIVE_UP_MS] 是兜底（对方关了自适应分辨率、根本没打算换）：不按固定时长收场，但也不能一直盖着。
  */
-const RESIZE_SLOW_MS = 1600;
 // 新尺寸的第一帧上屏之后还要再静这么久才散开过场。以前是 250ms，被控端报"新补屏第一帧出来了"和
 // 显示链路真的把它合成上屏之间还有一小截，250ms 经常不够——过场散开时屏幕上还是调整前那张旧画面，
 // 要再等一会儿新画面才顶上来。这里放到 450ms，并且只有同一尺寸稳住这段时间才散（见 onPainted）。
 const RESIZE_SETTLE_MS = 450;
 const RESIZE_GIVE_UP_MS = 8000;
+/**
+ * 连接放弃的时限（三端统一 20 秒，iOS 见 `AppModel.connectTimeout`、Android 见 `CONNECT_GIVE_UP_MS`）。
+ *
+ * 以前这里是 8 秒，并且只是"把过场撤掉"——画面一片黑，既不说明也不停连接，用户只能干等。
+ * 现在从握手完成（收到 hello）算起，超过这么久还没等到第一帧画面就直接停掉这次连接，
+ * 只提示一次并给出重连入口（见 scheduleRetry 的 connectTimeout）。取值比被控端建屏、
+ * 唤醒显示器、解锁后恢复采集这些最慢的正常路径都长，不会在"其实快好了"的时候误判。
+ */
+const CONNECT_GIVE_UP_MS = 20_000;
 /**
  * 自适应分辨率关着时，对方根本不会按本机窗口重建那块屏：没有"新尺寸的画面"可等，
  * 进场动画走完（和 `--turn-in` 同样的 260ms）就把画面放出来，别糊着空等 8 秒
@@ -375,8 +384,6 @@ export class RemoteSession {
   resizing = false;
   /** 这一次换尺寸是往横屏还是竖屏走：过场球中心那张图标按它指方向（和 iOS / Android 的转屏过场一致） */
   resizingLandscape = false;
-  /** 等太久还没轮到新画面时的第二句文案（和 iOS 的 `turn_waiting`、Android 的 `turn_waiting` 一致） */
-  resizingSlow = false;
   /** 过场球里那行尺寸：目标尺寸，新尺寸的第一帧画上来之后换成真值 */
   resizeSize = "";
   /** 这次过场是「重建画面」而不是换尺寸（见 rebuildCaptureHint）：尺寸没变、不写数字，文案也换成重建 */
@@ -402,7 +409,6 @@ export class RemoteSession {
    * 只有同一个尺寸稳了 [RESIZE_SETTLE_MS] 才散开过场——散开时屏幕上那帧才是调整后的画面
    */
   private resizeSettledKey = "";
-  private resizeSlowTimer: number | undefined;
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
   private resizeLocalTimer: number | undefined;
@@ -677,17 +683,16 @@ export class RemoteSession {
     // 顺序照 `pushSettings`：尺寸先到（对方先记下）、开关后到（这时它按记下的尺寸建，不用等稳定那 800ms）。
     // 所以不能当场发——首报的尺寸还要等一帧级的安静期（见 `scheduleViewport`），当场发就成开关先到了
     this.adaptiveAfterViewport = true;
-    // 兜底：对方一直不出画面（显示器离线、编码器起不来）时别把过场永远盖在画面区域上，
-    // 到点放出来，空画面自己会说"没有画面"（见 turning）
+    // 兜底：对方一直不出画面（显示器离线、编码器起不来、被系统挡了采集）时不再无限等下去。
+    // 到点就**停掉这次连接**，而不是把过场撤了留一片黑：什么时候放弃只由这一处决定，
+    // 放弃时只说一句（见 scheduleRetry 的 connectTimeout 分支），等待期间不往动画上叠失败文案
     clearTimeout(this.firstFrameTimer);
     this.firstFrameTimer = window.setTimeout(() => {
       if (this.painted || this.disposed) return;
-      this.painted = true;
-      // 一直没画面就别干等了：过场放出来，空画面自己会说"没有画面"
-      this.firstStable = true;
-      this.emit();
-      this.settleDeferredViewport();
-    }, RESIZE_GIVE_UP_MS);
+      // 先真的把这条会话断掉（scheduleRetry 第一件事就是把 sid 清掉，那里再断就晚了）
+      if (this.sid !== null) this.command({ cmd: "disconnect", sid: this.sid });
+      this.scheduleRetry({ kind: "connectTimeout" });
+    }, CONNECT_GIVE_UP_MS);
     // 看哪几个显示器：对方按握手里的开始（空的是主显示器）。Hello 先到了的话，现在想看的可能已经不一样了
     if (view.length) this.sentView = view;
     this.updateView(true);
@@ -751,6 +756,14 @@ export class RemoteSession {
     this.closedReason = reason;
     clearTimeout(this.retryTimer);
     const kind = reason?.kind;
+    // 连上了但一直没画面：这次连接真的停掉，不自动重连（重连入口在断开的卡片上，用户自己决定）。
+    // 只在超时这一处产生，等待期间不会有任何"失败原因"挤到过场动画下面
+    if (kind === "connectTimeout") {
+      this.retries = 0;
+      this.state = "closed";
+      this.emit();
+      return;
+    }
     let delay: number;
     if (kind === "hostOffline") {
       this.state = "waiting";
@@ -2134,16 +2147,9 @@ export class RemoteSession {
     this.rebuilding = false;
     this.resizingLandscape = target.w > target.h;
     this.resizeSize = `${target.w} × ${target.h}`;
-    this.resizingSlow = false;
     this.resizeFrom = this.frameSize(0);
-    clearTimeout(this.resizeSlowTimer);
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
-    this.resizeSlowTimer = window.setTimeout(() => {
-      if (!this.resizing) return;
-      this.resizingSlow = true;
-      this.emit();
-    }, RESIZE_SLOW_MS);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
     clearTimeout(this.resizeLocalTimer);
     if (!store.get().adaptiveRes || !this.adaptiveHost) {
@@ -2167,19 +2173,12 @@ export class RemoteSession {
     this.rebuilding = true;
     this.resizingLandscape = this.lastFrameLandscape();
     this.resizeSize = "";
-    this.resizingSlow = false;
     // 尺寸压根不换，没有"新尺寸"可以认：任何一帧重新画上屏都算重建成功
     this.resizeFrom = null;
     this.resizeSettledKey = "";
-    clearTimeout(this.resizeSlowTimer);
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     clearTimeout(this.resizeLocalTimer);
-    this.resizeSlowTimer = window.setTimeout(() => {
-      if (!this.resizing) return;
-      this.resizingSlow = true;
-      this.emit();
-    }, RESIZE_SLOW_MS);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
     // 重建的是对方的采集链：顺手把当前窗口尺寸 + HiDPI 状态再报一次，
     // 让重建出来的补屏直接是按现在这个窗口建的（手动模式下用户点"重建画面"同样该按现在的窗口来，
@@ -2263,13 +2262,11 @@ export class RemoteSession {
   }
 
   private endResizeHint() {
-    clearTimeout(this.resizeSlowTimer);
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     clearTimeout(this.resizeLocalTimer);
     if (!this.resizing) return;
     this.resizing = false;
-    this.resizingSlow = false;
     this.rebuilding = false;
     this.resizeFrom = null;
     this.resizeSettledKey = "";

@@ -269,12 +269,12 @@
 
     <!-- Session -->
     <string name="session_connecting">Connecting to %1$s…</string>
-    <string name="session_waiting_video">Waiting for the picture…</string>
-    <string name="session_connecting_video">Bringing up the picture…</string>
     <string name="session_reconnecting">Connection lost, reconnecting…</string>
     <string name="session_waiting_host">%1$s is offline</string>
     <string name="session_waiting_host_detail">It connects again automatically when the device is back online</string>
     <string name="session_ended">The connection ended</string>
+    <!-- 连接超时：整条连接流程里唯一会主动放弃的那一下，只说一次（三端同一句） -->
+    <string name="connect_timeout">No picture came through, so this connection was stopped</string>
     <string name="session_active">Connected · tap to return to the remote screen</string>
     <string name="disconnect_title">Disconnect?</string>
     <string name="disconnect_text">Disconnect from “%1$s”.</string>
@@ -364,7 +364,6 @@
     <string name="unlock_retry">Retry</string>
     <string name="turn_fitting">Adjusting screen</string>
     <string name="turn_connecting">Connecting…</string>
-    <string name="turn_waiting">Still adjusting…</string>
 
     <!-- Game keys: buttons and a joystick over the picture when controlling a computer -->
     <string name="game_show">Show on the screen</string>

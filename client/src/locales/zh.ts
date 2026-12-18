@@ -319,9 +319,7 @@ export default {
   "session.resizingHint": "对方正在按新尺寸重排画面，稍等一下",
   "session.turnFirstFrame": "等待画面…",
   "session.turnFitting": "正在调整屏幕",
-  "session.turnWaiting": "还在适配，稍等…",
   "session.rebuildFitting": "正在重建画面",
-  "session.rebuildWaiting": "还在重建，稍等…",
   "quality.encoder": "当前编码器：{name}（{kind}） · {size}",
   "quality.hardware": "硬件",
   "quality.software": "软件",
@@ -660,6 +658,8 @@ export default {
   "problem.rateLimited": "尝试过于频繁，请稍后再试",
   "problem.hostBusy": "对方当前会话数已满",
   "problem.serverTimeout": "服务器响应超时",
+  // 连接超时：整条连接流程里唯一会主动放弃的那一下，只说一次（三端同一句）
+  "problem.connectTimeout": "一直没等到对方画面，这次连接已经停下",
   "problem.hostOffline": "对方已离线",
   // 端到端加密（见 Rust 的 airhand_proto::handshake）
   "problem.hostKeyChanged":

@@ -105,7 +105,13 @@ import kotlin.math.roundToInt
  * * 返回：关菜单；没开菜单时确认断开
  */
 @Composable
-fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
+fun TvSession(
+    session: RemoteSession,
+    view: RemoteView,
+    onExit: () -> Unit,
+    /** 连接超时后原地再来一次（见 SessionStatus 的 timedOut） */
+    onRetry: (() -> Unit)? = null,
+) {
     val ctx = LocalContext.current
     val video by session.videoSize.collectAsState()
     val phase by session.phase.collectAsState()
@@ -113,6 +119,8 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
     val current by session.currentDisplay.collectAsState()
     val name by session.hostName.collectAsState()
     val notices by session.notices.collectAsState()
+    // 第一帧真的画上屏了没有（换屏过场和首连都用它判断"画面上已经有东西了"）
+    val painted by session.painted.collectAsState()
     val hello by session.hello.collectAsState()
     val os = OsKind.of(hello?.os)
     val settings by AirhandApp.instance.settings.flow.collectAsState()
@@ -126,7 +134,6 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
 
     // 换对方那块屏的过场：和手机转屏同一套——先把画面糊掉，等新那块屏按新尺寸出的第一帧显示了再清晰
     var turning by remember { mutableStateOf(false) }
-    var turnSlow by remember { mutableStateOf(false) }
     var turnSeq by remember { mutableStateOf(0) }
     var turnStartSize by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var turnStartFrames by remember { mutableStateOf(0L) }
@@ -149,7 +156,7 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
         label = "turnDim",
     )
 
-    // 收场不看时间：新尺寸的帧到了、且尺寸稳住了才放手；等太久就亮出「还在适配」，再久点兜底放行
+    // 收场不看时间：新尺寸的帧到了、且尺寸稳住了才放手；等太久才兜底放行（中间不换说法）
     LaunchedEffect(turnSeq) {
         if (turnSeq == 0) return@LaunchedEffect
         val startFrames = turnStartFrames
@@ -170,15 +177,6 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
         }
         turning = false
     }
-    LaunchedEffect(turning) {
-        if (!turning) {
-            turnSlow = false
-            return@LaunchedEffect
-        }
-        delay(TURN_LINGER_MS)
-        if (turning) turnSlow = true
-    }
-
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
     LaunchedEffect(settings.tvScale) { view.scaleMode = settings.tvScale }
     LaunchedEffect(phase, video) {
@@ -202,7 +200,6 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
         // 先糊住再发命令：从这一刻到对面那块屏的第一帧出来，中间不许露出原来的画面
         turnStartSize = session.videoSize.value
         turnStartFrames = session.framesShown.get()
-        turnSlow = false
         turning = true
         turnSeq++
         session.selectDisplay(displays[i].index)
@@ -277,25 +274,28 @@ fun TvSession(session: RemoteSession, view: RemoteView, onExit: () -> Unit) {
             TurnOrb(
                 icon = Icons.Outlined.Monitor,
                 size = video?.let { "${it.first} × ${it.second}" },
-                slow = turnSlow,
             )
         }
 
-        SessionStatus(session, big = true, onExit = onExit)
+        SessionStatus(session, big = true, onExit = onExit, onRetry = onRetry)
 
-        // 被控端的提示（电视只看不操作：不能操作的提示不显示）
-        Column(Modifier.align(Alignment.TopCenter).padding(top = 24.dp)) {
-            notices.values.mapNotNull { Messages.forViewer(it) }.forEach { n ->
-                Text(
-                    Messages.notice(ctx, n, os),
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    modifier = Modifier
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xE6261E10))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+        // 被控端的提示（电视只看不操作：不能操作的提示不显示）。画面还没出来时不摆：
+        // 这时候屏幕上已经有一句「正在连接」，再叠一条"没有可采集的显示器"之类的诊断，
+        // 就是同一件事说了两遍（和手机那列提示同一处理）
+        if (painted) {
+            Column(Modifier.align(Alignment.TopCenter).padding(top = 24.dp)) {
+                notices.values.mapNotNull { Messages.forViewer(it) }.forEach { n ->
+                    Text(
+                        Messages.notice(ctx, n, os),
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xE6261E10))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
 

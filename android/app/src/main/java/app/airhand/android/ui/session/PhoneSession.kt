@@ -221,6 +221,8 @@ fun PhoneSession(
     landscape: Boolean,
     onRotate: () -> Unit,
     onExit: () -> Unit,
+    /** 连接超时后原地再来一次（见 SessionStatus 的 timedOut） */
+    onRetry: (() -> Unit)? = null,
 ) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
@@ -328,7 +330,6 @@ fun PhoneSession(
     // 3. 过场期间拦触摸、结束立刻放行：拦是下面那层透明的盾，收场同一个重组里撤掉，不留悬挂计时器。
     var turning by remember { mutableStateOf(false) }
     var turnSeen by remember { mutableStateOf(false) }
-    var turnSlow by remember { mutableStateOf(false) }
     // 首次连接（断线重连也一样）：一进来就把同一层过场盖上，一直转到被控端第一帧真的上屏。
     // 会话在进这个页面之前就连上了的时候（回列表再进来、直连很快）也没有"连接中"那一帧，同样按这个来 ——
     // iOS 见 `SessionController.trackConnectTurn`、桌面端见 `.turn-veil` 的 turning，三端一个行为
@@ -337,8 +338,9 @@ fun PhoneSession(
         // 会话复用时解码器已经在出帧了：没有过场可言，别糊一下
         if (session.framesShown.get() > 0) return@LaunchedEffect
         connecting = true
-        turnSlow = false
-        val until = SystemClock.elapsedRealtime() + TURN_GIVE_UP_MS
+        // 等到第一帧，或者等满连接时限为止。等满之后这里只是把玻璃撤掉，真正"停掉这次连接、
+        // 说一句、给重试"是 SessionStatus 做的（见它的 timedOut），两头不各说一套
+        val until = SystemClock.elapsedRealtime() + CONNECT_GIVE_UP_MS
         while (SystemClock.elapsedRealtime() < until) {
             val p = session.phase.value
             if (session.framesShown.get() > 0) break
@@ -374,7 +376,6 @@ fun PhoneSession(
             return@LaunchedEffect
         }
         turning = true
-        turnSlow = false
         // 自适应分辨率关着时对方不会重建那块屏、尺寸永远不变：那种情况本机重排完就算切换完成
         val adaptive = settings.adaptiveRes
         val startSize = session.videoSize.value
@@ -406,12 +407,6 @@ fun PhoneSession(
             if (now - lastChange >= TURN_SETTLE_MS) break
         }
         turning = false
-    }
-    // 等超过 1.6 秒还没轮到新画面：文案换成「还在适配」，别让人对着球以为卡死了
-    LaunchedEffect(veil) {
-        if (!veil) return@LaunchedEffect
-        delay(TURN_LINGER_MS)
-        if (veil) turnSlow = true
     }
     // 进：26dp 模糊 + 一层深色 + 微缩，0.26s 前段陡的曲线，看着像"一下就糊了"；
     // 出：先是模糊散开、再亮起来，0.52s 收得更慢，这才叫"渐渐清晰"
@@ -507,12 +502,11 @@ fun PhoneSession(
                         "$a × $b"
                     }
                 },
-                slow = turnSlow,
                 connecting = connecting,
             )
         }
 
-        val covered = SessionStatus(session, big = false, onExit = onExit)
+        val covered = SessionStatus(session, big = false, onExit = onExit, onRetry = onRetry)
 
         // 游戏按键：连上了、没盖住、没开键盘（键盘会挡住）、没在编辑时才显示；收起、换方案都先松开按着的键
         val live = phase == RemoteSession.Phase.Live && video != null
@@ -525,7 +519,10 @@ fun PhoneSession(
                 audioError?.let { "localAudio" to ctx.getString(R.string.audio_playback_failed, it) },
                 (PRIVACY_NOTICE to ctx.getString(R.string.privacy_failed, privacyDetail ?: "—")).takeIf { privacy == PrivacyState.FAILED },
             ).filter { it.first !in dismissed }
-        if (editor == null) {
+        // 画面还没出来（过场玻璃还盖着）时这一列整列都不摆：解锁失败、采集失败这些会直接压在
+        // 球和那句"正在连接"上，同一件事被说三遍。等第一帧上屏、玻璃散了再摆，这时候的提示
+        // 才是用户能动手处理的（iOS 的 SessionBanner、桌面端的 top-stack 同一处理）
+        if (editor == null && !veil) {
             // 这一列最多占屏幕六成高、放不下就在列里滚：状态信息多排 + 长文案提示时，原来是直接
             // 一路往下顶，最后一条就给顶到屏幕外面去了（横屏尤其明显）
             val noticeMax = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
@@ -2207,13 +2204,13 @@ private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
 
 /**
  * 横竖切换时画面中央的那枚玻璃球：外圈一段品牌紫的短弧顺时针转、内圈一段青色的短弧逆时针转，
- * 中心是转去的方向图标，中间一行切换后的画面尺寸，最下面一句进度（[slow] 时换成「还在适配」）。
+ * 中心是转去的方向图标，中间一行切换后的画面尺寸，最下面只有一句进度。
  *
  * 风格和 iOS 的 `TurnOrb`、桌面端的 `.turn-orb` 对齐：深色玻璃、极细的弧、不铺满屏幕、不出白字。
- * [size] 是切换后的画面尺寸（远端还没按新方向报上来时先按宽高互换给出预期），[slow] 为真时进度那句换成「还在适配」。
+ * [size] 是切换后的画面尺寸（远端还没按新方向报上来时先按宽高互换给出预期）。
  */
 @Composable
-internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean, connecting: Boolean = false) {
+internal fun TurnOrb(icon: ImageVector, size: String?, connecting: Boolean = false) {
     val spin = rememberInfiniteTransition(label = "turn")
     val outer by spin.animateFloat(
         initialValue = 0f,
@@ -2285,7 +2282,8 @@ internal fun TurnOrb(icon: ImageVector, size: String?, slow: Boolean, connecting
                     when {
                         // 首次连接不是"在适配屏幕"，而是还在等对面第一帧
                         connecting -> R.string.turn_connecting
-                        slow -> R.string.turn_waiting
+                        // 过场里始终只留一句：原来等久了会把「正在调整屏幕」换成「还在适配，稍等…」，
+                        // 同一件事换个说法再讲一遍，反而像卡住了
                         else -> R.string.turn_fitting
                     },
                 ),
