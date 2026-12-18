@@ -1,11 +1,10 @@
 // 本机（控制台所在的电脑）是什么系统：决定窗口按钮怎么画。
 import { api } from "./api";
+import { OS } from "./os";
 
-export type Os = "mac" | "win" | "linux";
-
-const ua = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent;
-
-export const OS: Os = /Mac/.test(ua) ? "mac" : /Win/.test(ua) ? "win" : "linux";
+// 系统和平台的判断分开（见 os.ts）：backend 要用 OS，而它不能引这个文件
+export { OS };
+export type { Os } from "./os";
 
 /**
  * 桌面版 macOS：保留系统的红绿灯按钮（叠在标签栏左上角，界面留出位置）；

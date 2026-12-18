@@ -1,7 +1,7 @@
 [package]
 name = "airhand"
 description = "Airhand remote desktop client (controller and host in one program)"
-version = "0.4.11-rc.4"
+version = "0.4.11-rc.5"
 edition = "2024"
 license = "MIT"
 default-run = "airhand"
@@ -57,9 +57,13 @@ opus = "0.4"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 semver = "1"
 sha2 = "0.10"
+# 解锁密码的 AEAD 加密与密钥派生（HKDF-SHA256 + AES-256-GCM），见 src/credentials/mod.rs。
+# 不新引 aes-gcm / hkdf：ring 已经在依赖树里（quinn），只开 std 的话在 ARM64EC 下也能编
+ring = { version = "0.17", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
-# 控制端记住的"此设备的解锁密码"：交给系统凭据库（Windows 凭据管理器）
+# 只是为了把老版本存在凭据库（Windows 凭据管理器）里的解锁密码搬出来：搬完这一个版本之后
+# 就能删掉，见 src/credentials/legacy.rs
 keyring = { version = "4", default-features = false, features = [
   "v1",
   "windows-native-keyring-store",
@@ -128,7 +132,8 @@ dirs = "7"
 # 声音用 PulseAudio（PipeWire 的 pipewire-pulse 同样适用）监听默认输出设备。
 # x11rb 是纯 Rust 实现的 X11 协议，不依赖 libX11/libxcb；arboard 已经在用同一版本。
 [target.'cfg(target_os = "linux")'.dependencies]
-# 控制端记住的"此设备的解锁密码"：交给系统凭据库（Secret Service）
+# 只是为了把老版本存在凭据库（Secret Service）里的解锁密码搬出来：搬完这一个版本之后
+# 就能删掉，见 src/credentials/legacy.rs
 keyring = { version = "4", default-features = false, features = [
   "v1",
   "zbus-secret-service-keyring-store",
@@ -146,12 +151,13 @@ libpulse-binding = "2"
 # NSPasteboard 检测剪贴板变化。与 Tauri 用同一套 objc2 绑定（版本一致，不会重复编译两份）；
 # 这些框架绑定的默认 feature 会把整个 AppKit / AVFoundation 都编译进来，所以只打开用到的部分。
 [target.'cfg(target_os = "macos")'.dependencies]
-# 控制端记住的"此设备的解锁密码"：交给系统凭据库（钥匙串）
+# 只是为了把老版本存在钥匙串里的解锁密码搬出来：macOS 上这次搬家会弹最后一次授权框，
+# 搬完这一个版本之后就能删掉，见 src/credentials/legacy.rs
 keyring = { version = "4", default-features = false, features = [
   "v1",
   "apple-native-keyring-store",
 ] }
-# 只问"这一条在不在"（不取明文）：属性查询不碰钥匙串的授权，见 src/keychain.rs 的 has()。
+# 只问"这一条在不在"（不取明文）：属性查询不碰钥匙串的授权，见 src/credentials/legacy.rs 的 exists()。
 # 与 keyring 的 apple-native-keyring-store 用同一个版本，不会重复编译
 security-framework = "3"
 libc = "0.2"

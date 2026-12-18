@@ -24,6 +24,7 @@ mod clipfiles;
 mod config;
 mod confirm;
 mod console;
+mod credentials;
 mod devices;
 #[cfg(test)]
 mod e2e;
@@ -33,7 +34,6 @@ mod fullscreen;
 // 材质与退路都在 glass.rs 里，启用点是下方 `glass::init`（只在 macOS 上建视图）。
 mod glass;
 pub mod host;
-mod keychain;
 #[cfg(target_os = "macos")]
 mod login_item;
 #[cfg(target_os = "macos")]
@@ -646,6 +646,38 @@ const TRAFFIC_LIGHT_GAP: f64 = 23.0;
 #[cfg(target_os = "macos")]
 static TRAFFIC_LIGHT_SETTLING: AtomicBool = AtomicBool::new(false);
 
+/// 上一次告诉网页的全屏状态：进出全屏时窗口会连发好几次 `Resized`，只在值变了才发事件。
+#[cfg(target_os = "macos")]
+static FULLSCREEN_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// 进 / 出系统全屏时告诉网页（事件名 `window-fullscreen`，参数是"现在是不是全屏"）。
+///
+/// 点窗口的绿色按钮、菜单里的「进入全屏幕」都不经过界面，界面只有收到这条消息才知道该把自绘的
+/// 标题栏收起来 / 放回来（全屏里系统把窗口标题栏收走了，再画一条就是重复的一条）。
+/// 界面自己发起的全屏也会走到这里（值没变就不发），所以进出两种方向只用这一条通道。
+///
+/// 读的是 `styleMask` 而不是 tao 的 `is_fullscreen`：后者要回主循环问（发消息、等回答），
+/// 而这里正在窗口事件的回调里，不能反过来等主循环。
+#[cfg(target_os = "macos")]
+fn report_fullscreen(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: 主线程（窗口事件回调）上读这只窗口的样式
+    let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+        return;
+    };
+    let on = ns.styleMask().contains(NSWindowStyleMask::FullScreen);
+    if FULLSCREEN_REPORTED.swap(on, Ordering::AcqRel) == on {
+        return;
+    }
+    // 先告诉网页刘海那一条有多高，再推状态：界面收到消息就换成全屏的样子、立刻按这个高度留边
+    fullscreen::sync_notch(window, on);
+    let _ = window.emit("window-fullscreen", on);
+}
+
 /// 让 AppKit 现在就把标题栏布局一遍，不等下一帧（macOS）。
 ///
 /// 刚建好的窗口里三个按钮还停在系统默认位置，标题栏容器的首次布局是异步的；不先逼它布局一次就摆 x，
@@ -717,7 +749,7 @@ fn settle_traffic_lights(window: &tauri::WebviewWindow) {
 /// [`reapply_traffic_lights`] 的本体，必须在主线程上调（读的是 NSWindow 的视图树）。
 #[cfg(target_os = "macos")]
 fn traffic_lights_now(window: &tauri::WebviewWindow) {
-    use objc2_app_kit::{NSWindow, NSWindowButton};
+    use objc2_app_kit::{NSWindow, NSWindowButton, NSWindowStyleMask};
 
     let Ok(ptr) = window.ns_window() else {
         return;
@@ -726,6 +758,12 @@ fn traffic_lights_now(window: &tauri::WebviewWindow) {
     let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
         return;
     };
+    // 系统全屏空间里一概不管三个按钮：窗口已经交给 AppKit（全屏时它自己把标题栏和按钮收起来，
+    // 退出时自己摆回去），这里再改标题栏容器高度、改 x 只会跟它打架。这些重放是尺寸变化和窗口
+    // 聚焦触发的，进出全屏那一刻必然跑一遍，所以这道闸必须有。
+    if ns.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
     // 这只窗口是控制台还是「只改设置」的那只：两组的红绿灯高度不一样（见 TRAFFIC_LIGHT_INSET_SETTINGS）
     let settings_only = window
         .app_handle()
@@ -929,8 +967,9 @@ fn on_console_destroyed(app: &AppHandle) {
     popout::close_all(app);
     #[cfg(target_os = "macos")]
     {
-        // 全屏中被关掉时菜单栏和程序坞还藏着
-        fullscreen::reset(app);
+        // 全屏里被关掉的窗口由 AppKit 收走全屏空间，这里只把「上报过的全屏状态」清零，
+        // 免得下次打开控制台第一帧就按旧状态发一条「已经退出全屏」
+        FULLSCREEN_REPORTED.store(false, Ordering::Release);
         show_in_dock(app, false);
     }
     let dirs: Vec<PathBuf> =
@@ -1412,7 +1451,7 @@ fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), Problem>
     fullscreen::set(&window, on).map_err(Problem::failed)
 }
 
-/// 控制台窗口是不是全屏（包括 macOS 上自己铺满屏幕的全屏，见 [`fullscreen`]）
+/// 控制台窗口是不是全屏（各系统要额外处理的地方见 [`fullscreen`]）
 #[tauri::command]
 fn window_fullscreen(window: tauri::WebviewWindow) -> Result<bool, Problem> {
     fullscreen::is_on(&window).map_err(Problem::failed)
@@ -1862,10 +1901,10 @@ pub fn run() {
             devices_load,
             devices_save,
             unlock,
-            keychain::unlock_store,
-            keychain::unlock_load,
-            keychain::unlock_has,
-            keychain::unlock_forget,
+            credentials::commands::unlock_store,
+            credentials::commands::unlock_load,
+            credentials::commands::unlock_has,
+            credentials::commands::unlock_forget,
             server_config,
             set_server_config,
             update_status,
@@ -1998,6 +2037,8 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
+                        // 进出系统全屏（点绿灯、菜单、界面发起）也走这里：全屏完成时 tao 会发一次 Resized
+                        report_fullscreen(&w);
                         settle_traffic_lights(&w);
                     }
                 }

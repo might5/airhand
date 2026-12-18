@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "airhand"
-version = "0.4.11-rc.4"
+version = "0.4.11-rc.5"
 dependencies = [
  "airhand-link",
  "airhand-proto",
@@ -103,6 +103,7 @@ dependencies = [
  "png",
  "quinn",
  "rand 0.9.5",
+ "ring",
  "security-framework",
  "semver",
  "serde",

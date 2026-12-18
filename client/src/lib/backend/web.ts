@@ -593,7 +593,7 @@ class WebConsole extends ConsoleLink implements Backend {
     return () => {};
   }
   async setWindowFullscreen() {}
-  onWindowFullscreenExit() {
+  onWindowFullscreen() {
     return () => {};
   }
   // 网页版也保存"我的设备"，但存在控制台服务器上（不写浏览器的存储）：换浏览器、清站点数据都还在，

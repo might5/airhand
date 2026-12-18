@@ -26,6 +26,7 @@ import type {
 } from "../api";
 import { ConsoleLink } from "../console";
 import type { Lang } from "../i18n";
+import { OS } from "../os";
 
 /** 把异步注册的监听变成同步返回的取消函数 */
 function unlistenLater(p: Promise<UnlistenFn>): () => void {
@@ -206,11 +207,14 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<void>("set_fullscreen", { on });
   }
 
-  // 不用 isFullscreen：macOS 上的全屏是自己把窗口铺满屏幕（见 src-tauri/src/fullscreen.rs），它不知道，进全屏时窗口一变大就会被当成退出了
-  onWindowFullscreenExit(cb: () => void) {
+  // 窗口全屏了没有。macOS 走系统全屏：点绿色按钮、用菜单进出都不经过界面，所以由 Rust 在窗口事件里
+  // 推过来（见 src-tauri/src/lib.rs 的 report_fullscreen），进和出两个方向都有。
+  // Windows / Linux 的全屏是我们自己 set 的，只有界面会退出，照旧看尺寸变化 + 问一次 isFullscreen
+  onWindowFullscreen(cb: (on: boolean) => void) {
+    if (OS === "mac") return unlistenLater(listen<boolean>("window-fullscreen", (e) => cb(e.payload)));
     return unlistenLater(
       getCurrentWindow().onResized(async () => {
-        if (!(await invoke<boolean>("window_fullscreen"))) cb();
+        if (!(await invoke<boolean>("window_fullscreen"))) cb(false);
       }),
     );
   }

@@ -1710,6 +1710,10 @@ pub(crate) mod secret {
         Pairing,
         /// 控制台的身份密钥（Windows：用户的 DPAPI）
         ControllerKey,
+        /// 控制端记住的"此设备的解锁密码"（Windows：用户的 DPAPI，见 `src/credentials/`）。
+        /// macOS / Linux 上不用它（那边是自己派生密钥的 AEAD）
+        #[cfg_attr(not(windows), allow(dead_code))]
+        UnlockPassword,
     }
 
     #[cfg(windows)]
@@ -1718,6 +1722,7 @@ pub(crate) mod secret {
             Kind::HostKey => b"airhand host identity v1",
             Kind::Pairing => b"airhand pairing code v1",
             Kind::ControllerKey => b"airhand console identity v1",
+            Kind::UnlockPassword => b"airhand unlock password v1",
         }
     }
 

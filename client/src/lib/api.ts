@@ -695,8 +695,11 @@ export interface Backend {
   onSettingsOnlyChanged(cb: (only: boolean) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */
   setWindowFullscreen(on: boolean): Promise<void>;
-  /** 窗口退出了全屏（例如按了系统快捷键） */
-  onWindowFullscreenExit(cb: () => void): () => void;
+  /**
+   * 窗口进出全屏了（系统原生全屏：点绿色按钮、用菜单、界面发起都算）。
+   * 网页版没有系统全屏，返回空函数
+   */
+  onWindowFullscreen(cb: (on: boolean) => void): () => void;
   /**
    * 弹出窗口（把对方的一个显示器放到单独的窗口里，见 popout.ts）的全屏、关闭：桌面版按窗口的 label 由 Rust 处理
    * （网页全屏不会让 WebView2 的窗口变大，window.close 在 macOS、Linux 上关不掉窗口）；网页版没有，用浏览器自己的

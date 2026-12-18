@@ -3,6 +3,24 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.5 — 2026-12-18
+
+### 变更
+
+- **macOS 的全屏改用系统的全屏空间**：以前是自己撑出一个"比屏幕还大一圈"的窗口——四周外扩 24pt 躲窗口圆角、垫一层黑底挡住露出来的边、用 `NSApplicationPresentationOptions` 藏菜单栏和程序坞、手动把三个红绿灯藏起来，再给网页内缩 24pt。这套做法要跟系统一样一样对齐：圆角、刘海、标题栏容器高度、红绿灯位置、多显示器、调度中心里的窗口列表，一处没对上就是画面被切一块（这一版之前"窗口拉满、红绿灯被切掉"就是窗口顶比屏幕顶高 24pt、按钮又摆回窗口顶端 19pt 导致的）。现在控制台窗口直接进系统的全屏空间（`set_fullscreen(true)`），窗口怎么摆、菜单栏和标题栏怎么收、退出后回到哪个位置，全部交回 AppKit。
+  - `client/src-tauri/src/fullscreen.rs` 的 macOS 分支只剩两件事：切系统全屏，以及告诉网页刘海那一条有多高（`--fullscreen-top`，内容放到它下面）。`OVERSCAN`、垫底黑窗口、`allow_offscreen`（给 `TaoWindow` 加 `constrainFrameRect:toScreen:`）、`inset_webview`、`reset` 都删掉了；控制台在全屏里被关掉时由系统收走那个空间，不再需要手动恢复显示选项。
+  - 全屏状态改成由后端上报：`lib.rs` 新增 `report_fullscreen`，在窗口 `Resized` / `ScaleFactorChanged` 里读一次 `styleMask` 的 `FullScreen`，和上次不同就发 `window-fullscreen`（带上"现在是不是全屏"）。点绿色按钮、用菜单里的「进入全屏幕」都不经过界面，以前界面只监听得见"退出"，进全屏时自绘的标题栏还画着、和系统的标题栏重复一条；现在进出两个方向都走这一条通道，界面把两条栏一起收起来，同时按刘海留边。`traffic_lights_now` 也不再在系统全屏期间把红绿灯摆回窗口顶端。
+  - Windows / Linux 不变：那两个平台的无边框窗口要自己全屏（`set_fullscreen` 加暂停窗口边缘的拖动改大小），前端仍按窗口尺寸变化判断有没有退出全屏。为此判断"本机是什么系统"抽到 `client/src/lib/os.ts`——backend 一开头就要用它，放进 `platform.ts` 会和 `api.ts` 互引成环。
+  - **取舍**：系统全屏里鼠标碰到屏幕顶端，菜单栏会连同窗口标题栏滑下来盖住悬浮工具栏；碰到底端，程序坞会弹出来挡住画面底部。在全屏空间里能藏起菜单栏，但程序坞不听（macOS 27 上窗口代理回答 HideDock、直接设 App 的显示选项、再加 DisableProcessSwitching，碰到底端照样弹出）。换来的是窗口行为全部由系统负责：退出全屏回到原来的位置大小、多显示器、调度中心、切到别的程序都正常。
+
+### 修复
+
+- **macOS 上每次读「记住的解锁密码」都弹钥匙串授权框，点「始终允许」也不管用**：根因是钥匙串条目的访问控制绑在应用的代码签名身份上，而分发包用的是自签名证书（`spctl` 判 rejected、没有 TeamIdentifier），条目又是上一次签名时建的，securityd 每次解密都对不上可信应用，于是同一个进程两分半内被连问两次。现在不再用系统钥匙串：解锁密码加密存在 `config.toml` 旁边的 `credentials.json` 里——密钥由本机标识（macOS `kern.uuid`、Linux `/etc/machine-id`）经 HKDF-SHA256 派生，密码用 AES-256-GCM 加密、AAD 绑被控端公钥，Windows 那条路照旧交给 DPAPI；目录 700、文件 600，先写临时文件再改名。
+  - 新增 `client/src-tauri/src/credentials/`（`mod.rs` 库存取、`machine.rs` 机器标识、`legacy.rs` 搬家、`commands.rs` 四个命令的门面），删掉 `src/keychain.rs`；`unlock_store` / `unlock_load` / `unlock_has` / `unlock_forget` 的名字与参数不变，前端逻辑零改动，`unlock_has` 依旧不取明文。
+  - **老数据一次性搬家**：库里没有这一条时才去老凭据库读（macOS 上这一次还会弹最后一次授权框），读到了写进新库再把旧条目删掉；写失败就留着，下次接着搬。换机器、机器标识变了、文件被改过导致解不开时，当成「没记住」并清掉那一条，让用户再输一遍，界面不会一直显示「已保存」。
+  - **安全级别如实降一档**：从「钥匙串 ACL 绑定签名身份」降到「文件 600 + 加密，密钥跟着本机标识走」，与 `config.toml` 里身份私钥同档——本机同一个账户下的程序能解开，但换台机器、被拷走的备份都解不开。认得文件里的 `version`，读到新版本写的文件就报错、不覆盖。
+  - `keyring` 依赖留一个版本专供搬家（`legacy.rs`），下个版本就能删；加密复用依赖树里已有的 `ring`（HKDF + AES-256-GCM），没有新引 `aes-gcm` / `hkdf`。设置页那两句文案（中英）改成「本机加密存储」，`docs/` 里讲凭据库的四处说法同步改正。
+
 ## v0.4.11-rc.4 — 2026-12-17
 
 ### 变更

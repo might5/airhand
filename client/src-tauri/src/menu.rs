@@ -290,8 +290,9 @@ fn build(app: &AppHandle) -> tauri::Result<Handles> {
         true,
         Some("Shift+CmdOrCtrl+F"),
     )?;
-    // 系统的全屏（绿灯）——它管的是窗口，和我们的专注模式（藏起两条栏 + 全屏）是两件事，
-    // 所以分开放：菜单里的「进入全屏幕」是系统行为，「专注模式」是界面行为
+    // 系统的全屏（绿灯）：窗口挪进单独的全屏空间。界面的「专注模式」也走这条（见 src-tauri/src/fullscreen.rs），
+    // 区别只在于它还要顺手把工具栏换成悬浮的。两者分开放是因为它们归不同的地方管：
+    // 「进入全屏幕」是系统行为（勾选状态、标题都由 AppKit 维护），「专注模式」是界面行为
     let fullscreen = PredefinedMenuItem::fullscreen(app, Some(&tr!("进入全屏幕", "Enter Full Screen")))?;
     let view_menu = Submenu::with_items(
         app,

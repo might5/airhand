@@ -119,7 +119,7 @@ export function DevicesGroup() {
     const ok = await savePassword(hostKey, pw);
     setPw("");
     if (!ok) {
-      // 网页版没开启本地加密库、或者系统钥匙串拒绝了这一次写入
+      // 网页版没开启本地加密库、或者本机的加密存储拒绝了这一次写入
       setNote({
         id,
         text: t("settings.devices.unlockFailed", {
