@@ -650,13 +650,15 @@ static TRAFFIC_LIGHT_SETTLING: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "macos")]
 static FULLSCREEN_REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// 进 / 出系统全屏时告诉网页（事件名 `window-fullscreen`，参数是"现在是不是全屏"）。
+/// 进 / 出全屏时告诉网页（事件名 `window-fullscreen`，参数是"现在是不是全屏"）。
 ///
-/// 点窗口的绿色按钮、菜单里的「进入全屏幕」都不经过界面，界面只有收到这条消息才知道该把自绘的
-/// 标题栏收起来 / 放回来（全屏里系统把窗口标题栏收走了，再画一条就是重复的一条）。
-/// 界面自己发起的全屏也会走到这里（值没变就不发），所以进出两种方向只用这一条通道。
+/// 界面只有收到这条消息才知道该把自绘的标题栏收起来 / 放回来（全屏里系统把窗口标题栏收走了，
+/// 再画一条就是重复的一条）。三种进入方式都走这里：界面自己的全屏按钮（自己做的全屏，见
+/// `fullscreen::set` 里直接调本函数）、点窗口的绿色按钮、菜单里的「进入全屏幕」（后两种是系统
+/// 全屏空间，由窗口尺寸变化触发）。只在值变了才发，所以进出两个方向只用这一条通道。
 ///
-/// 读的是 `styleMask` 而不是 tao 的 `is_fullscreen`：后者要回主循环问（发消息、等回答），
+/// 判断"现在全屏吗"要看两处：自己做的全屏（`fullscreen::immersive`）不动窗口样式，而系统全屏
+/// 的样式里有 `FullScreen`。不读 tao 的 `is_fullscreen`：它要回主循环问（发消息、等回答），
 /// 而这里正在窗口事件的回调里，不能反过来等主循环。
 #[cfg(target_os = "macos")]
 fn report_fullscreen(window: &tauri::WebviewWindow) {
@@ -665,11 +667,11 @@ fn report_fullscreen(window: &tauri::WebviewWindow) {
     let Ok(ptr) = window.ns_window() else {
         return;
     };
-    // SAFETY: 主线程（窗口事件回调）上读这只窗口的样式
+    // SAFETY: 主线程（窗口事件回调、fullscreen::set 的主线程闭包）上读这只窗口的样式
     let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
         return;
     };
-    let on = ns.styleMask().contains(NSWindowStyleMask::FullScreen);
+    let on = fullscreen::immersive() || ns.styleMask().contains(NSWindowStyleMask::FullScreen);
     if FULLSCREEN_REPORTED.swap(on, Ordering::AcqRel) == on {
         return;
     }
@@ -758,10 +760,14 @@ fn traffic_lights_now(window: &tauri::WebviewWindow) {
     let Some(ns) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
         return;
     };
-    // 系统全屏空间里一概不管三个按钮：窗口已经交给 AppKit（全屏时它自己把标题栏和按钮收起来，
-    // 退出时自己摆回去），这里再改标题栏容器高度、改 x 只会跟它打架。这些重放是尺寸变化和窗口
-    // 聚焦触发的，进出全屏那一刻必然跑一遍，所以这道闸必须有。
-    if ns.styleMask().contains(NSWindowStyleMask::FullScreen) {
+    // 全屏里一概不管三个按钮，两道闸都要：
+    // * 自己做的全屏（`fullscreen::immersive`）里窗口样式没变、AppKit 不会替我们收按钮，是我们自己
+    //   藏起来的；这里要是接着按平时的坐标摆回去（还会 setHidden(false)），按钮就顶在屏幕顶上被裁掉
+    //   一条——窗口比屏幕四周各大出一圈 OVERSCAN，按钮圆心距窗口顶 26pt 正好落在屏幕顶附近；
+    // * 系统全屏空间里窗口已经交给 AppKit（全屏时它自己把标题栏和按钮收起来，退出时自己摆回去），
+    //   这里再改标题栏容器高度、改 x 只会跟它打架。
+    // 这些重放是尺寸变化和窗口聚焦触发的，进出全屏那一刻必然跑一遍，所以这道闸必须有。
+    if fullscreen::immersive() || ns.styleMask().contains(NSWindowStyleMask::FullScreen) {
         return;
     }
     // 这只窗口是控制台还是「只改设置」的那只：两组的红绿灯高度不一样（见 TRAFFIC_LIGHT_INSET_SETTINGS）
@@ -967,8 +973,10 @@ fn on_console_destroyed(app: &AppHandle) {
     popout::close_all(app);
     #[cfg(target_os = "macos")]
     {
-        // 全屏里被关掉的窗口由 AppKit 收走全屏空间，这里只把「上报过的全屏状态」清零，
-        // 免得下次打开控制台第一帧就按旧状态发一条「已经退出全屏」
+        // 全屏中被关掉时菜单栏和程序坞还藏着（自己做的全屏不会随窗口一起被系统收走）
+        fullscreen::reset(app);
+        // 窗口没了，「上报过的全屏状态」也清零，免得下次打开控制台第一帧就按旧状态发一条
+        // 「已经退出全屏」
         FULLSCREEN_REPORTED.store(false, Ordering::Release);
         show_in_dock(app, false);
     }
@@ -2037,7 +2045,8 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
-                        // 进出系统全屏（点绿灯、菜单、界面发起）也走这里：全屏完成时 tao 会发一次 Resized
+                        // 进出全屏也走这里：界面发起的那种（自己做的全屏）在 fullscreen::set 里已经
+                        // 直接推过一次（值没变就不发），点绿灯、用菜单进出的系统全屏靠这次 Resized 补上
                         report_fullscreen(&w);
                         settle_traffic_lights(&w);
                     }

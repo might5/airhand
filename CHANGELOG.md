@@ -3,6 +3,17 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.6 — 2026-12-18
+
+### 变更
+
+- **macOS 的全屏回退为自绘沉浸全屏**：rc.5 把控制台交给系统的全屏空间，换来的是「鼠标碰到屏幕顶端，菜单栏连同标题栏滑下来盖住悬浮工具栏；碰到底端，程序坞弹出来挡住画面底部」——在全屏空间里能藏起菜单栏，程序坞不听。这一版把 macOS 改回自己撑出一个比屏幕大一圈的窗口，**全屏期间菜单栏与程序坞都不出现**，鼠标碰到屏幕上下边缘也不会把它们勾出来，画面四边始终是画面本身。
+  - `client/src-tauri/src/fullscreen.rs` 的 macOS 分支按自绘方案重写：窗口比屏幕四周各大 24pt（`OVERSCAN`，躲开 macOS 27 上控制台窗口那圈约 16pt 的圆角），给 `TaoWindow` 加 `constrainFrameRect:toScreen:`（`allow_offscreen`）允许上边伸出屏幕，网页用 `inset_webview(24)` 在窗口里往里缩同样多、正好和屏幕一样大，再垫一层不接收鼠标、不进窗口菜单的黑底无边框窗口（`backstop`）挡住露出来的边；用 `NSApplicationPresentationOptions` 的 HideDock | HideMenuBar 藏系统 UI，退出时按进入前存下的原值（`SAVED`）恢复。进出全屏的入口收敛到 `set`，当前是否全屏记在 `ACTIVE` 原子变量里，由 `immersive()` 读出来给别处判断。
+  - 红绿灯（窗口左上角三个按钮）：全屏期间不摆回、也不 `setHidden(false)`，`lib.rs` 里 `traffic_lights_now` 的闸改成 `fullscreen::immersive() || 窗口 styleMask 含 FullScreen`；退出全屏时恢复原 frame 并恢复按钮，随后 `settle_traffic_lights` 按 8/8/16/32/56/80/120/160/240ms 重放一次摆回设计位置（x=19 / y=29，标题栏容器 43pt），避免和窗口还原的动作打架把按钮切掉。
+  - 全屏状态仍由后端上报：`report_fullscreen` 在窗口 `Resized` / `ScaleFactorChanged` 里先看 `fullscreen::immersive()`，判断变了就发 `window-fullscreen`；控制台在全屏里被关掉时，`on_console_destroyed` 调 `fullscreen::reset(app)` 把显示选项和窗口状态收回去，不留一个藏起来的菜单栏。
+  - `sync_notch` 继续把刘海高度写进 `--fullscreen-top`，网页内容放在它下面；`menu.rs`、`App.tsx`、`tauri.ts`、`SessionView.tsx`（`KEEP_NEAR` 的说明）以及 `docs/usage.md`、`docs/usage.zh-CN.md` 里讲全屏的那句描述与注释同步改成自绘方案。
+  - **取舍**：窗口的摆放、圆角、刘海、标题栏容器高度、红绿灯位置都要自己跟系统对齐（这一版已按 macOS 27 实测值对齐），换来全屏期间上下边缘不弹菜单栏和程序坞。Windows / Linux 的自绘全屏路径不变。
+
 ## v0.4.11-rc.5 — 2026-12-18
 
 ### 变更

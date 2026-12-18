@@ -207,8 +207,9 @@ class DesktopConsole extends ConsoleLink implements Backend {
     return invoke<void>("set_fullscreen", { on });
   }
 
-  // 窗口全屏了没有。macOS 走系统全屏：点绿色按钮、用菜单进出都不经过界面，所以由 Rust 在窗口事件里
-  // 推过来（见 src-tauri/src/lib.rs 的 report_fullscreen），进和出两个方向都有。
+  // 窗口全屏了没有。macOS 的全屏有两种：界面发起的那种是 Rust 自己把窗口铺满屏幕（见
+  // src-tauri/src/fullscreen.rs），绿色按钮、菜单进出的是系统全屏空间。两种都由 Rust 推过来
+  // （见 src-tauri/src/lib.rs 的 report_fullscreen），进和出两个方向都有。
   // Windows / Linux 的全屏是我们自己 set 的，只有界面会退出，照旧看尺寸变化 + 问一次 isFullscreen
   onWindowFullscreen(cb: (on: boolean) => void) {
     if (OS === "mac") return unlistenLater(listen<boolean>("window-fullscreen", (e) => cb(e.payload)));

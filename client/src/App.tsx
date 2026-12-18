@@ -160,11 +160,11 @@ function Console() {
       if (!document.fullscreenElement) exitImmersive();
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    // 原生全屏（系统全屏空间）进出的唯一入口：点绿色按钮、菜单里的「进入全屏幕」都不经过界面，
-    // 界面自己发起的那次也会走到这里（值没变就不推），所以进出两个方向都只认这一条
+    // 原生全屏进出的唯一入口：界面自己发起的那种由 Rust 在铺满窗口之后推过来，点绿色按钮、菜单里的
+    // 「进入全屏幕」（系统全屏空间）由窗口尺寸变化推过来，值没变就不推，所以进出两个方向都只认这一条
     const unWinFs = api.onWindowFullscreen((on) => {
-      // 进全屏：窗口已经交给系统铺满，界面跟着换成全屏的样子（藏起标签栏和标题栏、工具栏悬浮在顶端）。
-      // 退出：只把状态收回来，窗口由系统放回原来的位置大小
+      // 进全屏：界面跟着换成全屏的样子（藏起标签栏和标题栏、工具栏悬浮在顶端）。
+      // 退出：只把状态收回来，窗口由 Rust / 系统放回原来的位置大小
       if (on) {
         if (!store.get().immersive) store.setImmersive(true);
       } else {
