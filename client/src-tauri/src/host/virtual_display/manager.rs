@@ -25,6 +25,8 @@ const APPEAR: Duration = Duration::from_secs(15);
 const LOOK_TRIES: u32 = 10;
 /// 连着这么多轮都要"只留虚拟显示器"（改不成，或者改完了又被放回去），防窥就算失败
 const MAX_FAILURES: u32 = 4;
+/// 换尺寸时为了把新尺寸塞进驱动的模式表，把虚拟显示器重启几次（同一版尺寸最多这么多次：驱动不认就是真不认）
+const MAX_RELOADS: u32 = 2;
 
 pub(super) fn spawn() {
     if let Err(e) = std::thread::Builder::new()
@@ -49,10 +51,13 @@ fn run() {
     let mut failures = 0u32;
     // 连着几次查不到显示设置了
     let mut look_failures = 0u32;
-    // 最近看到的本机主显示器的分辨率：虚拟显示器用一样的
+    // 最近看到的本机主显示器的分辨率：没人报视口尺寸时虚拟显示器用一样的
     let mut mode = Mode::default();
-    // 这次启用之后已经把虚拟显示器换成了 `mode`
-    let mut mode_set = false;
+    // 虚拟显示器现在应用着的尺寸（`None`：刚启用 / 还没设过）：和想要的尺寸不一样就热切（见 `Step::Idle`）
+    let mut mode_applied: Option<Mode> = None;
+    // 为了换尺寸重启过几次虚拟显示器，那次换的是哪一版尺寸
+    let mut reloads = 0u32;
+    let mut reload_for: Option<Mode> = None;
     loop {
         let now = Instant::now();
         let (wants, stopping) = {
@@ -102,19 +107,74 @@ fn run() {
         {
             mode = m;
         }
+        // 控制端开着自适应分辨率、报上来了视口尺寸：虚拟显示器照它的尺寸建（和 macOS 的 `mac::set_shape`
+        // 同一个口径，见 `super::wanted_size`——稳定、冷却、首建都在里面判）。没人报、或者还没稳定下来
+        // （返回的是上一次在用的尺寸）就照本机主显示器来
+        let target = match super::wanted_size(now) {
+            Some((w, h, _scale)) => Mode {
+                width: w,
+                height: h,
+                hz: mode.hz,
+            },
+            None => mode,
+        };
         let step = plan.step(wants, &facts, now);
+        // 首建先等控制端把尺寸报上来（见 `super::wait_first_size`）：直接按它建，省掉"先建一块 1920×1080
+        // 再撤掉重来"那一轮。等不到（关着自适应的老控制端）就照默认的建
+        if step == Step::Enable && super::wait_first_size(now) {
+            wait(BUSY);
+            continue;
+        }
         let mut busy = true;
         match step {
             Step::Idle => {
                 busy = false;
                 failures = 0;
-                if facts.virtual_active && !mode_set {
-                    match topology::apply_mode(mode) {
-                        Ok(true) => mode_set = true,
-                        Ok(false) => {}
-                        Err(e) => {
-                            info!("{e:#}");
-                            mode_set = true;
+                if facts.virtual_active {
+                    // 这一波会话的屏建出来了：往后尺寸变化照旧等稳定（见 `super::mark_built`）
+                    super::mark_built();
+                    // 想要的尺寸和现在的不一样（控制端拖了窗口、转了屏）：虚拟显示器跟着热切，
+                    // 和 macOS 的 `mac::set_shape` 同一个口径
+                    if mode_applied != Some(target) {
+                        if reload_for != Some(target) {
+                            reload_for = Some(target);
+                            reloads = 0;
+                        }
+                        // 先按现在这块屏直接切：设置文件里本来就列着这个尺寸的话一步到位
+                        match topology::apply_mode(target) {
+                            Ok(true) => {
+                                mode_applied = Some(target);
+                                // 真换过一次尺寸：冷却期从现在算（见 `super::mark_size_applied`）
+                                super::mark_size_applied();
+                            }
+                            // 虚拟显示器不在桌面上：下一轮再说
+                            Ok(false) => {}
+                            Err(e) if reloads >= MAX_RELOADS => {
+                                // 重启过几次驱动还是给不出这个尺寸：认了，别一直折腾显示器
+                                warn!("{e:#}, keeping {}×{}", target.width, target.height);
+                                mode_applied = Some(target);
+                            }
+                            Err(e) => {
+                                // 驱动只在启用的时候读设置文件（见 `super::device`）：把新尺寸写进去、
+                                // 把设备重启一遍，下一轮按新尺寸重新接上桌面
+                                reloads += 1;
+                                info!(
+                                    "{e:#}, reloading the virtual display to add {}×{}",
+                                    target.width, target.height
+                                );
+                                match reload(target) {
+                                    Ok(()) => {
+                                        enabled_at = Some(now);
+                                        mode_applied = None;
+                                        bump();
+                                    }
+                                    Err(e) => {
+                                        // 起不来了：认了，等下一轮重新走启用（本机的显示器该恢复就恢复）
+                                        warn!("{e:#}");
+                                        mode_applied = Some(target);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -127,14 +187,15 @@ fn run() {
                 }
             }
             Step::Enable => {
-                info!(?mode, "enabling the virtual display");
-                if let Err(e) = device::write_settings(mode) {
+                // 首选分辨率就是控制端要的尺寸：屏一出来就是对的，不用先建一块再切
+                info!(?target, "enabling the virtual display");
+                if let Err(e) = device::write_settings(target) {
                     warn!("{e:#}");
                 }
                 match device::set_enabled(true) {
                     Ok(()) => {
                         enabled_at = Some(now);
-                        mode_set = false;
+                        mode_applied = None;
                         bump();
                     }
                     Err(e) => {
@@ -169,7 +230,8 @@ fn run() {
                 let r = topology::isolate();
                 if r.is_ok() {
                     plan.isolated = true;
-                    mode_set = false;
+                    // 撤显示器这一下可能把虚拟显示器的模式改了：下一轮照想要的尺寸重对一遍
+                    mode_applied = None;
                     bump();
                 }
                 if let Err(e) = &r {
@@ -194,7 +256,7 @@ fn run() {
                 );
                 match topology::isolate() {
                     Ok(()) => {
-                        mode_set = false;
+                        mode_applied = None;
                         bump();
                     }
                     Err(e) => warn!("{e:#}"),
@@ -243,6 +305,25 @@ fn run() {
     super::publish(&w);
     HUB.wake.notify_all();
     info!("virtual display manager stopped");
+}
+
+/// 让驱动重新读一遍设置文件：停用再启用（电模表只在启用时读，见 `super::device`）
+///
+/// 停用之后 Windows 还要收拾一会儿，紧接着启用常常报设备不在：等一下再试，试几次都不行才算失败
+fn reload(mode: Mode) -> anyhow::Result<()> {
+    device::write_settings(mode)?;
+    device::set_enabled(false)?;
+    let mut last = None;
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        match device::set_enabled(true) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.expect("at least one attempt"))
 }
 
 /// 等 `period`，有人叫醒（会话加入、离开，开关防窥，要退出了）就提前回来

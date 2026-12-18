@@ -820,3 +820,34 @@ test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关�
   s.pushViewport(true, s.resizeHintNeeded());
   assert.equal(s.resizing, false, "小于步进的重报跳过，连过场也不挂");
 });
+
+test("Windows 被控端也按这边的视口重建屏（防窥 / 补屏的虚拟显示器跟着窗口走）", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
+  // 连上之后对方报了平台：Windows 现在也会照视口尺寸建那块虚拟显示器
+  Object.assign(s, {
+    sid: 7, hostPlatform: "windows", hostOs: "Windows 11", state: "live",
+    painted: true, firstStable: true,
+    hostEl: { ownerDocument: { defaultView: win } },
+  });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  assert.equal(s.adaptiveHost, true, "Windows 的虚拟显示器照样跟着视口走");
+  assert.equal(s.resizeHintNeeded(), true, "拖窗口就是让对方换分辨率，过场要挂");
+  // 连上那次报尺寸自己会挂过场（见 hello），这里只补一版底数
+  s.pushViewport(true, false);
+  const reports = () => h.calls.filter((c) => c[0] === "viewport").length;
+  assert.equal(reports(), 1, "连上就报一次");
+  Object.assign(win, { innerWidth: 1200, innerHeight: 760 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(reports(), 2, "尺寸变了要重报，Windows 也一样");
+  assert.equal(s.resizeSize, "1200 × 760", "报的是这边的视口像素");
+
+  // hello 之前只能按系统名称猜：Windows 认、Linux 不认（那边根本没有补屏）
+  const guess = sessionHarness().session;
+  Object.assign(guess, { hostPlatform: null, hostOs: "Windows 10" });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  assert.equal(guess.adaptiveHost, true);
+  Object.assign(guess, { hostOs: "Linux 6.8" });
+  assert.equal(guess.adaptiveHost, false, "Linux 不采纳报过去的尺寸");
+});
