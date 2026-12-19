@@ -140,24 +140,21 @@ const VIEWPORT_SETTLE_MS = 1200;
  * 转屏 / 换分辨率的过场（见 `resizing`）：画面整个糊掉之后，
  * * 球里始终只有一句（"正在调整屏幕"/"正在重建画面"），等久了不换说法——换一句"还在…"
  *   是把同一件事换个说法又说一遍（iOS、Android 同步去掉），真等不到有 [RESIZE_GIVE_UP_MS] 兜底；
- * * 新尺寸的第一帧真的画上屏（见 `painted`）之后再等 [RESIZE_SETTLE_MS] 尺寸没再变，才开始散开模糊——
- *   被控端跟着窗口拖动时会连着换好几回，稳住了才算切换完成；
+ * * 散开不看固定时长，认"实际生效"（见 `finishResizeHint`）：新尺寸的第一帧真的画上屏了，
+ *   并且被控端那块屏也真的换到这个尺寸了（`HostMsg::Displays` 里报的宽高变了，见 `noteScreenResized`），
+ *   两样到齐再等 [RESIZE_PAINT_SETTLE_MS] 就散——被控端还在换的时候，过场就一直盖着；
  * * [RESIZE_GIVE_UP_MS] 是兜底（对方关了自适应分辨率、根本没打算换）：不按固定时长收场，但也不能一直盖着。
  */
-// 新尺寸的第一帧上屏之后还要再静这么久才散开过场。以前是 250ms，被控端报"新补屏第一帧出来了"和
-// 显示链路真的把它合成上屏之间还有一小截，250ms 经常不够——过场散开时屏幕上还是调整前那张旧画面，
-// 要再等一会儿新画面才顶上来。这里放到 450ms，并且只有同一尺寸稳住这段时间才散（见 onPainted）。
-const RESIZE_SETTLE_MS = 450;
 /**
- * Windows 的虚拟显示器换尺寸比 macOS 慢得多，第一帧上屏之后还得再给它一截。
+ * 两样都到齐之后（新尺寸的第一帧上屏、被控端那块屏也真的换到这个尺寸了，见 `finishResizeHint`），
+ * 再等这么久同一尺寸没变就散开过场。
  *
- * macOS 换的是虚拟屏的尺寸（`mac::set_shape`），下一帧就是新桌面。Windows 走的是
- * `ChangeDisplaySettingsExW` 热切（见被控端 `topology::apply_mode`）：显示器先脱开再重新同步，
- * 桌面重排、采集链重建，中间出来的头几帧往往还是黑的。450ms 散开正好散在这段黑上，
- * 用户看到的就是"调节花了很久，动画一闪就没了，然后黑一会儿"。这里给到 1500ms，
- * 只有同一尺寸稳住这么久才散（见 onPainted）。
+ * 以前这里是"第一帧上屏之后再固定等 450ms（Windows 1500ms）"，不管被控端换没换完：Windows 上重启用
+ * 虚拟显示器时耗时远超 1500ms，过场散开时屏幕还是黑的，用户看到的就是"调了很久、动画一闪、然后黑一会儿"。
+ * 现在等的只是显存里那帧换成新桌面的一小截。Windows 留得多一点：热切完采集链才重建，头一帧可能还是黑的。
  */
-const RESIZE_SETTLE_WINDOWS_MS = 1500;
+const RESIZE_PAINT_SETTLE_MS = 160;
+const RESIZE_PAINT_SETTLE_WINDOWS_MS = 450;
 /**
  * 换尺寸 / 重建画面的过场从挂上起至少亮这么久（见 `resizeHintAt`）：Windows 那边要等尺寸稳定
  * （被控端 `SIZE_SETTLE`）、再热切、再重建采集，过场真要亮好几秒；但万一被控端换得飞快，
@@ -256,6 +253,12 @@ export class RemoteSession {
   /** 同时看对方所有的显示器（用户开关，默认只看一个） */
   allDisplays = false;
   hostCodecs: Codec[] = ["h264"];
+  /**
+   * 这次连接里"探测说支持、实际一帧也解不出来"的格式（见 `onUndecodable`）。
+   * 只对这次连接有效：不写回本机能力表——一次偶发的解码失败（刚连上、换显示器那一阵）
+   * 不该让这台机器以后所有连接都少一档格式，重连时（hello）清空重试
+   */
+  private deadCodecs = new Set<Codec>();
   /** 对方报告的平台（hello 之前为 null，这时按 hostOs 猜） */
   hostPlatform: Platform | null = null;
   /** 对方支持的系统操作（手机的返回、主页……）；电脑为空 */
@@ -428,10 +431,24 @@ export class RemoteSession {
   /** 开始切的时候画面是多大（用来认出"还是旧尺寸的帧"） */
   private resizeFrom: { w: number; h: number } | null = null;
   /**
-   * 过场期间最近一次"已上屏的新画面尺寸"（见 onPainted）。尺寸一变就重新计时，
-   * 只有同一个尺寸稳了 [RESIZE_SETTLE_MS] 才散开过场——散开时屏幕上那帧才是调整后的画面
+   * 过场期间最近一次"已上屏的新画面尺寸"（见 onPainted）。尺寸一变就重新算，
+   * 只有这个尺寸真的生效了才散开过场——散开时屏幕上那帧才是调整后的画面
    */
   private resizeSettledKey = "";
+  /**
+   * 被控端那块屏已经真的换到新尺寸了（见 `noteScreenResized`）：`HostMsg::Displays` 里报的宽高
+   * 不再是开始切之前那个尺寸。收场要等它——只看画面的话，画面先到、桌面还没换完，散开就露黑屏
+   */
+  private resizeApplied = false;
+  /**
+   * 开始切之前那块屏报的宽高（见 `noteScreenResized`）：和它比才知道被控端那块屏换没换。
+   * 不拿画面的尺寸当基准——画面可能被按带宽缩过，和屏不一定一样大
+   */
+  private resizeFromDisplay: { w: number; h: number } | null = null;
+  /** 新尺寸的第一帧什么时候画上屏的（毫秒时间戳，0 表示还没到） */
+  private resizePaintedAt = 0;
+  /** "实际生效"这一版的收场计时从什么时候开始算（毫秒时间戳，0 表示两样还没到齐） */
+  private resizeReadyAt = 0;
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
   private resizeLocalTimer: number | undefined;
@@ -906,6 +923,8 @@ export class RemoteSession {
         this.maxStreams = Math.max(1, ev.maxStreams ?? 1);
         this.setShown(ev.displays, ev.current, ev.shown);
         this.hostCodecs = ev.codecs;
+        // 新的一次连接（或断线重连）：上次证实解不出来的格式再试一次（见 `deadCodecs`）
+        this.deadCodecs.clear();
         this.fitCodec();
         this.layout();
         this.updateView();
@@ -914,6 +933,8 @@ export class RemoteSession {
         // 对方补上了显示器（虚拟显示器）、插回了显示器：撤下"没有显示器"
         if (ev.displays.length > 0 && this.notice?.kind === "noDisplays") this.notice = null;
         this.setShown(ev.displays, ev.current, ev.shown);
+        // 换尺寸的过场等这一声：被控端那块屏真的换到新尺寸了才散（见 `noteScreenResized`）
+        this.noteScreenResized();
         this.layout();
         // 同时看所有显示器时：对方插上了新的显示器也要看
         this.updateView();
@@ -1183,8 +1204,10 @@ export class RemoteSession {
       this.emit();
       return;
     }
-    const decoders = store.get().decoders.filter((c) => c !== codec);
-    store.setDecoders(decoders);
+    // 只记在这次连接里，不动本机能力表（见 `deadCodecs`）：重连时会再试一次，
+    // 免得一次偶发失败让它这台机器以后永远只用 H.264
+    this.deadCodecs.add(codec);
+    const decoders = this.decoders();
     if (this.settings.codec === codec) {
       const to = bestCodec(decoders, this.hostCodecs);
       console.warn(`can't decode ${codec} here, switching to ${to}`);
@@ -1193,6 +1216,12 @@ export class RemoteSession {
     } else {
       console.warn(`can't decode ${codec} here`);
     }
+  }
+
+  /** 本机这次连接能用的解码格式：探测结果去掉这次已经证实解不出来的 */
+  private decoders(): Codec[] {
+    const all = store.get().decoders;
+    return this.deadCodecs.size ? all.filter((c) => !this.deadCodecs.has(c)) : all;
   }
 
   // ───────────────────────── 光标 ─────────────────────────
@@ -1794,7 +1823,7 @@ export class RemoteSession {
    * 例如 Mac 被控端没有 AV1 编码器：请求 AV1 时对方自己只会回退到 H.264，这里改为请求 HEVC。
    */
   private fitCodec() {
-    const decoders = store.get().decoders;
+    const decoders = this.decoders();
     if (codecUsable(this.settings.codec, decoders, this.hostCodecs)) return;
     // 自动挑的格式：不算手动选的，被控端该降档就降档
     this.updateSettings({ ...this.settings, codec: bestCodec(decoders, this.hostCodecs), manualCodec: false });
@@ -2048,7 +2077,7 @@ export class RemoteSession {
   }
 
   /**
-   * 对端是不是 Windows：换尺寸那套过场在 Windows 上要更长（见 [RESIZE_SETTLE_WINDOWS_MS]）。
+   * 对端是不是 Windows：换尺寸那套过场的余量在 Windows 上要更长（见 [RESIZE_PAINT_SETTLE_WINDOWS_MS]）。
    * 口径和 [adaptiveHost] 一样——hello 之前按系统名称猜，猜不出来当作不是。
    */
   private get hostIsWindows(): boolean {
@@ -2056,9 +2085,12 @@ export class RemoteSession {
     return /windows/i.test(this.hostOs);
   }
 
-  /** 换尺寸过场"第一帧上屏之后再稳多久才散"：Windows 的虚拟显示器热切更慢，见 [RESIZE_SETTLE_WINDOWS_MS] */
-  private get resizeSettleMs(): number {
-    return this.hostIsWindows ? RESIZE_SETTLE_WINDOWS_MS : RESIZE_SETTLE_MS;
+  /**
+   * 换尺寸过场"实际生效之后再稳多久才散"：Windows 的虚拟显示器热切完采集链才重建，
+   * 头一帧可能还是黑的，见 [RESIZE_PAINT_SETTLE_WINDOWS_MS]
+   */
+  private get resizePaintSettleMs(): number {
+    return this.hostIsWindows ? RESIZE_PAINT_SETTLE_WINDOWS_MS : RESIZE_PAINT_SETTLE_MS;
   }
 
   /** 换尺寸过场至少亮多久：见 [RESIZE_MIN_MS] */
@@ -2190,7 +2222,8 @@ export class RemoteSession {
    * 转屏 / 换分辨率的过场：手动点按钮、或者自动模式下窗口尺寸变了报了新尺寸时挂上——
    * 画面立刻整个糊掉（见 SessionView 的 `turning`），中央一枚玻璃球写着切换后的尺寸。
    *
-   * 收场不按固定时长：只认"新尺寸的第一帧真的画上屏了 + 尺寸稳住"（见 onPainted）；
+   * 收场不按固定时长，只认"实际生效"（见 `finishResizeHint`）：新尺寸的第一帧真的画上屏了，
+   * 并且被控端那块屏也真的换到这个尺寸了（`HostMsg::Displays` 报的宽高变了，见 `noteScreenResized`）。
    * [RESIZE_GIVE_UP_MS] 只是兜底。挂上之后再报一次尺寸（尺寸没变时 pushViewport 会跳过）也要重新计时。
    */
   private showResizeHint(target: { w: number; h: number }) {
@@ -2199,7 +2232,13 @@ export class RemoteSession {
     this.resizingLandscape = target.w > target.h;
     this.resizeSize = `${target.w} × ${target.h}`;
     this.resizeFrom = this.frameSize(0);
+    this.resizeFromDisplay = this.shownScreenSize();
     this.resizeHintAt = Date.now();
+    // 收场认"实际生效"：这一刻还没有新尺寸的画面，也没有被控端换好屏的通知
+    this.resizeApplied = false;
+    this.resizePaintedAt = 0;
+    this.resizeReadyAt = 0;
+    this.resizeSettledKey = "";
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), this.resizeGiveUpMs);
@@ -2218,7 +2257,7 @@ export class RemoteSession {
    * 与其黑一下再猛地回来，不如把换尺寸那套过场盖上去——玻璃糊掉旧画面、球转起来，等新画面重新上屏再散开。
    *
    * 和 [showResizeHint] 的差别只有两处：尺寸没变（球里不写数字，也不拿尺寸当收场条件）；
-   * 收场同样不看时长——新采集的第一帧画上屏、稳住 [RESIZE_SETTLE_MS] 就散（见 onPainted）。
+   * 收场同样不看时长——新采集的第一帧画上屏、稳住 [RESIZE_PAINT_SETTLE_MS] 就散（见 `finishResizeHint`）。
    */
   rebuildCaptureHint() {
     this.resizing = true;
@@ -2228,7 +2267,12 @@ export class RemoteSession {
     // 尺寸压根不换，没有"新尺寸"可以认：任何一帧重新画上屏都算重建成功
     this.resizeFrom = null;
     this.resizeSettledKey = "";
+    this.resizeFromDisplay = this.shownScreenSize();
     this.resizeHintAt = Date.now();
+    // 尺寸压根不换：没有"被控端换好了屏"这回事，任何一帧重新上屏就算重生成功（见 `finishResizeHint`）
+    this.resizeApplied = true;
+    this.resizePaintedAt = 0;
+    this.resizeReadyAt = 0;
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     clearTimeout(this.resizeLocalTimer);
@@ -2261,7 +2305,9 @@ export class RemoteSession {
     if (this.firstSettleFrom === 0) this.firstSettleFrom = now;
     this.firstStable = false;
     clearTimeout(this.firstSettleTimer);
-    const left = this.firstSettleFrom + RESIZE_GIVE_UP_MS - now;
+    // 兜底按时限分平台（Windows 见 [RESIZE_GIVE_UP_WINDOWS_MS]）：以前这里写死 8 秒，
+    // Windows 建屏慢的时候连接过场会在 8 秒先散一次，画面还没来
+    const left = this.firstSettleFrom + this.resizeGiveUpMs - now;
     const wait = Math.max(0, Math.min(FIRST_STABLE_MS, left));
     this.firstSettleTimer = window.setTimeout(() => {
       this.firstSettleTimer = undefined;
@@ -2298,37 +2344,103 @@ export class RemoteSession {
     if (from && from.w === w && from.h === h) return;
     // 重建画面时球里不写数字（尺寸压根没换，写出来就是原地重复当前值）
     if (!this.rebuilding) this.resizeSize = `${w} × ${h}`;
-    // 不看固定时长：新尺寸的画面到了，再等同一个尺寸稳满 [RESIZE_SETTLE_MS] 才散开
-    // （重建画面也一样）。尺寸又变了说明对方还在重排：旧计时作废，按新尺寸重新计时——
-    // 以前只看「第一帧之后 250ms」，尺寸连着换时计时器从第一帧起算，散开时屏幕上还是调整前那张旧画面
+    // 不看固定时长：这一版就是新尺寸的画面，两样条件到齐才散（见 `finishResizeHint`）。
+    // 尺寸又变了说明对方还在重排：旧计时作废，按这一版重新算——以前只看「第一帧之后 250ms」，
+    // 尺寸连着换时计时器从第一帧起算，散开时屏幕上还是调整前那张旧画面
     const key = `${w}x${h}`;
     if (this.resizeSettledKey !== key) {
       this.resizeSettledKey = key;
+      this.resizePaintedAt = Date.now();
+      this.resizeReadyAt = 0;
       clearTimeout(this.resizeSettleTimer);
-      // 两项取长：同一个尺寸要稳住 [RESIZE_SETTLE_MS]（Windows 见 [RESIZE_SETTLE_WINDOWS_MS]），
-      // 同时整个过场至少亮满 [RESIZE_MIN_MS]——过场挂上还没多久就被判定"稳住了"，球会一闪就没
-      const wait = Math.max(
-        this.resizeSettleMs,
-        this.resizeHintAt + this.resizeMinMs - Date.now(),
-      );
-      this.resizeSettleTimer = window.setTimeout(() => {
-        // 这段时间里尺寸又变了：这次的"稳住"不作数，等新尺寸那一版重新计时（见上面）
-        if (this.resizeSettledKey !== key) return;
-        this.endResizeHint();
-      }, wait);
+      this.resizeSettleTimer = undefined;
     }
+    this.finishResizeHint();
     this.emit();
+  }
+
+  /**
+   * 被控端重列了显示器（`HostMsg::Displays`，热切成功后它立刻发一次，见被控端 `virtual_display` 的 `bump`）：
+   * 正在看的这块屏的宽高不再是开始切之前那个尺寸了，就是"这次换尺寸真的生效了"。
+   *
+   * 换尺寸的过场就等这一声（见 `finishResizeHint`）：只看画面不够——画面先按新尺寸来了、
+   * 桌面却还没换完时散开过场，露出来的就是黑的（Windows 重启用虚拟显示器那条路尤其如此）。
+   */
+  private noteScreenResized() {
+    if (!this.resizing || this.rebuilding || this.resizeApplied) return;
+    const from = this.resizeFromDisplay;
+    const now = this.shownScreenSize();
+    if (!now) return;
+    // 开始切的时候这块屏还没报出来（刚建屏）：认不出"变了没有"，只能按画面已经上屏收——
+    // 再等也没有判据，别在这里白耗到 [RESIZE_GIVE_UP_MS]
+    if (!from) {
+      this.resizeApplied = true;
+      this.finishResizeHint();
+      return;
+    }
+    // 报上来的正好是过场要的那个尺寸（见 `resizeSize`）：不管开始切之前它报的是什么，都算换好了——
+    // 控制端先一步报过新尺寸、被控端紧跟着换完的那种快路径，光比"变了没有"会一直认不出来
+    const wanted = this.resizeSize === `${now.w} × ${now.h}`;
+    if (!wanted && now.w === from.w && now.h === from.h) return;
+    this.resizeApplied = true;
+    this.finishResizeHint();
+  }
+
+  /** 正在看的这块屏（`shown` 的第一路）报的宽高：没报出来是 null */
+  private shownScreenSize(): { w: number; h: number } | null {
+    const index = this.shown.length > 0 ? this.shown[0] : this.currentDisplay;
+    const display = this.displays[index];
+    if (!display) return null;
+    return { w: display.width, h: display.height };
+  }
+
+  /**
+   * 该不该散开过场（见 `showResizeHint`）：认"实际生效"，不认固定时长。
+   *
+   * 两样到齐才算数——新尺寸的画面真的画上屏了（`resizePaintedAt`），并且被控端那块屏也真的换到了
+   * 这个尺寸（`resizeApplied`）。到齐之后再等 [RESIZE_PAINT_SETTLE_MS]（Windows 见
+   * [RESIZE_PAINT_SETTLE_WINDOWS_MS]）让显存里那帧换成新桌面，同时整个过场至少亮满 [RESIZE_MIN_MS]。
+   *
+   * 被控端那声通知不设秒数上限：屏没真的换好就一直盖着，多等一会儿也认（顶多由
+   * [RESIZE_GIVE_UP_MS] 兜底，那是对方根本没打算换的情况）。
+   */
+  private finishResizeHint() {
+    if (!this.resizing || this.disposed || this.resizePaintedAt === 0) return;
+    // 被控端那块屏还没换到新尺寸：不散，也不排收场计时——散早了露出来的是黑的/旧桌面
+    if (!this.resizeApplied) return;
+    const now = Date.now();
+    if (this.resizeReadyAt === 0) this.resizeReadyAt = now;
+    if (this.resizeSettleTimer !== undefined) return;
+    const key = this.resizeSettledKey;
+    // 两项取长：这一版画面稳住 [RESIZE_PAINT_SETTLE_MS]（Windows 见 [RESIZE_PAINT_SETTLE_WINDOWS_MS]），
+    // 同时整个过场至少亮满 [RESIZE_MIN_MS]——过场挂上还没多久就被判定"生效了"，球会一闪就没
+    const wait = Math.max(
+      0,
+      this.resizeReadyAt + this.resizePaintSettleMs - now,
+      this.resizeHintAt + this.resizeMinMs - now,
+    );
+    this.resizeSettleTimer = window.setTimeout(() => {
+      this.resizeSettleTimer = undefined;
+      // 这段时间里尺寸又变了：这次"生效"不作数，等新尺寸那一版重新算（见 `onPainted`）
+      if (this.resizeSettledKey !== key) return;
+      this.endResizeHint();
+    }, wait);
   }
 
   private endResizeHint() {
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     clearTimeout(this.resizeLocalTimer);
+    this.resizeSettleTimer = undefined;
     if (!this.resizing) return;
     this.resizing = false;
     this.rebuilding = false;
     this.resizeFrom = null;
     this.resizeSettledKey = "";
+    this.resizeFromDisplay = null;
+    this.resizeApplied = false;
+    this.resizePaintedAt = 0;
+    this.resizeReadyAt = 0;
     // 过场散了、transform 撤了：重摆一次，让 1:1 显示的像素对齐回到干净布局上量（见 `layoutMain`）
     this.layout();
     this.emit();

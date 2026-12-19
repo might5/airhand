@@ -170,7 +170,10 @@ export class VideoPlayer {
       return;
     }
     const decoder = this.decoder!;
-    if (this.decoded === 0 && this.chunks >= 10 && performance.now() - this.configuredAt > 2000) {
+    // 解码器建起来了、码流也一直在进去，却一帧都解不出来：这个格式本机真的解不了。
+    // 阈值给得宽松（4 秒 20 帧）：刚连上、切显示器、网络抖一阵都会一时半会儿解不出，
+    // 判早了就会把手边能用的格式白白降掉（见 session 的 `onUndecodable`）
+    if (this.decoded === 0 && this.chunks >= 20 && performance.now() - this.configuredAt > 4000) {
       this.unsupported(this.codec);
       return;
     }

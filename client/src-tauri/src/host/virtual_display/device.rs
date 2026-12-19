@@ -231,10 +231,14 @@ pub(super) fn snap_hz(hz: u32) -> u32 {
     }
 }
 
-/// 设置文件的内容：一个显示器，`mode` 排第一（首选），再加上几个常见的分辨率。
-/// 刷新率只给 60 / 90 / 120 三档（想要的档排在最前），其余档位一概不注册。
+/// 设置文件里最多列几个分辨率（每个再乘上三档刷新率）。留够控制端常用的那些，又不至于让驱动的模式表
+/// 大到拖慢启用；超出的按"最近用过"淘汰（见 [`write_settings`]）
+const MAX_LISTED: usize = 48;
+
+/// 设置文件的内容：一个显示器，`mode` 排第一（首选），`known` 是上次也列在这里的尺寸（控制端用过），
+/// 再加上几个常见的分辨率。刷新率只给 60 / 90 / 120 三档（想要的档排在最前），其余档位一概不注册。
 /// 不写全局的刷新率：驱动会把它们和每个分辨率组合一遍，和单独写的重复
-pub(super) fn settings_xml(mode: Mode) -> String {
+pub(super) fn settings_xml(mode: Mode, known: &[(u32, u32)]) -> String {
     let mut list: Vec<(u32, u32, Vec<u32>)> = Vec::new();
     let mut rates = vec![snap_hz(mode.hz)];
     for hz in HZ_LEVELS {
@@ -243,7 +247,12 @@ pub(super) fn settings_xml(mode: Mode) -> String {
         }
     }
     list.push((mode.width, mode.height, rates));
-    for &(w, h) in COMMON {
+    // 上次也在列表里、而且排在前面的是控制端最近用过的尺寸：驱动启用时读这一份，下次换回这些尺寸
+    // 就不用再重启一遍设备（见 `super::manager` 的 `reload`），直接热切
+    for &(w, h) in known.iter().chain(COMMON) {
+        if list.len() >= MAX_LISTED {
+            break;
+        }
         if !list.iter().any(|(lw, lh, _)| (*lw, *lh) == (w, h)) {
             list.push((w, h, HZ_LEVELS.to_vec()));
         }
@@ -311,7 +320,37 @@ fn make_settings_dir() -> Result<PathBuf> {
 pub(super) fn write_settings(mode: Mode) -> Result<()> {
     let dir = make_settings_dir()?;
     let path = dir.join("vdd_settings.xml");
-    std::fs::write(&path, settings_xml(mode)).with_context(|| format!("writing {}", path.display()))
+    // 这个文件是我们自己写的：把上次列着的尺寸带上，控制端换回这些尺寸时驱动当场就认，不用重启设备
+    let known = listed(&path);
+    std::fs::write(&path, settings_xml(mode, &known)).with_context(|| format!("writing {}", path.display()))
+}
+
+/// 设置文件里 [已经列着的分辨率](`write_settings`)，按文件里的顺序（首选在前）
+fn listed(path: &Path) -> Vec<(u32, u32)> {
+    let Ok(xml) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for block in xml.split("<resolution>").skip(1) {
+        let end = block.find("</resolution>").unwrap_or(block.len());
+        let Some(w) = number(&block[..end], "width") else {
+            continue;
+        };
+        let Some(h) = number(&block[..end], "height") else {
+            continue;
+        };
+        if !out.contains(&(w, h)) {
+            out.push((w, h));
+        }
+    }
+    out
+}
+
+/// 设置文件里 `<name>123</name>` 那样的数
+fn number(block: &str, name: &str) -> Option<u32> {
+    let tag = format!("<{name}>");
+    let rest = &block[block.find(&tag)? + tag.len()..];
+    rest[..rest.find("</")?].trim().parse().ok()
 }
 
 // ───────────────────────────── 安装 / 卸载 ─────────────────────────────
@@ -575,11 +614,14 @@ mod tests {
     /// 想要的分辨率排第一（驱动把第一个当作首选），常见的分辨率不重复，没有全局的刷新率
     #[test]
     fn settings_put_the_wanted_mode_first() {
-        let xml = settings_xml(Mode {
-            width: 2560,
-            height: 1440,
-            hz: 144,
-        });
+        let xml = settings_xml(
+            Mode {
+                width: 2560,
+                height: 1440,
+                hz: 144,
+            },
+            &[],
+        );
         let first = xml.find("<width>").unwrap();
         // 144 不在三档里：吸附到 120 排在最前，另外两档补在后面
         assert!(xml[first..].starts_with("<width>2560</width>\n            <height>1440</height>\n            <refresh_rate>120</refresh_rate>\n            <refresh_rate>60</refresh_rate>\n            <refresh_rate>90</refresh_rate>"));
@@ -593,7 +635,7 @@ mod tests {
         assert!(xml.contains("<count>1</count>"));
         // XML 注释里不能有 --
         assert!(!xml.replace("<!--", "").replace("-->", "").contains("--"));
-        let plain = settings_xml(Mode::default());
+        let plain = settings_xml(Mode::default(), &[]);
         // 每个分辨率都只有 60 / 90 / 120 三档（主分辨率也在内），别的档位一个都不注册
         let resolutions = plain.matches("<width>").count();
         for hz in HZ_LEVELS {
@@ -614,5 +656,39 @@ mod tests {
                 "{hz} Hz must not be offered"
             );
         }
+    }
+
+    /// 上次列着的尺寸（控制端用过）排在常见的那些前面，重复的只留一个，总量有上限
+    #[test]
+    fn settings_keep_the_sizes_the_controller_used() {
+        let mode = Mode {
+            width: 1512,
+            height: 982,
+            hz: 60,
+        };
+        // 上次写着的是 1512×982（这次要的）和一个任意尺寸（控制端拖出来的）
+        let known = [(1512, 982), (1318, 863), (1180, 820)];
+        let xml = settings_xml(mode, &known);
+        let at = |w: u32, h: u32| {
+            xml.find(&format!("<width>{w}</width>\n            <height>{h}</height>"))
+                .unwrap_or_else(|| panic!("{w}×{h} should be listed"))
+        };
+        // 要的尺寸排第一，别的历史尺寸紧跟，常见的那些垫后
+        assert_eq!(xml.matches("<width>1512</width>").count(), 1);
+        assert!(at(1512, 982) < at(1318, 863));
+        assert!(at(1318, 863) < at(1180, 820));
+        assert!(at(1180, 820) < at(3440, 1440));
+        // 常见的那些照旧都在
+        for &(w, h) in COMMON {
+            at(w, h);
+        }
+        // 多出来的按"最近用过"淘汰：塞一堆历史尺寸，最前面的还在，最后面的和常见的被挤掉
+        let many: Vec<(u32, u32)> = (0..MAX_LISTED as u32)
+            .map(|i| (1000 + i, 700 + i))
+            .collect();
+        let xml = settings_xml(mode, &many);
+        assert_eq!(xml.matches("<width>").count(), MAX_LISTED);
+        assert!(xml.contains("<width>1000</width>"));
+        assert!(!xml.contains("<width>3440</width>"));
     }
 }

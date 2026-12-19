@@ -133,6 +133,16 @@ fn run() {
                 if facts.virtual_active {
                     // 这一波会话的屏建出来了：往后尺寸变化照旧等稳定（见 `super::mark_built`）
                     super::mark_built();
+                    // 屏已经自己走到要的尺寸了（刚重启过驱动、或者 Windows 跟着换了模式）：
+                    // 这就是"实际生效"，认下来再告诉会话，控制端不用等 2 秒那一轮才认出尺寸
+                    if mode_applied != Some(target)
+                        && topology::virtual_size() == Some((target.width, target.height))
+                    {
+                        mode_applied = Some(target);
+                        super::mark_size_applied();
+                        // 尺寸真的到位了：立刻让会话重列显示器，控制端的过场就等这一声
+                        bump();
+                    }
                     // 想要的尺寸和现在的不一样（控制端拖了窗口、转了屏）：虚拟显示器跟着热切，
                     // 和 macOS 的 `mac::set_shape` 同一个口径
                     if mode_applied != Some(target) {
@@ -146,6 +156,9 @@ fn run() {
                                 mode_applied = Some(target);
                                 // 真换过一次尺寸：冷却期从现在算（见 `super::mark_size_applied`）
                                 super::mark_size_applied();
+                                // 热切是一步到位的：尺寸变了就立刻让会话重列（`bump`），
+                                // 控制端按那版尺寸认出"实际生效"才收过场，不用等 2 秒那一轮
+                                bump();
                             }
                             // 虚拟显示器不在桌面上：下一轮再说
                             Ok(false) => {}

@@ -3,6 +3,19 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.11 — 2026-12-19
+
+### 修复
+
+- **能用的编码格式被一次卡顿永久踢掉，画质越用越低**：以前只要编码器连续失败几次，就会顺着 AV1 → HEVC → H.264 往下掉；控制端这边一旦哪个格式解不出来，还会把它从本机能力表里永久划掉——之后哪怕重连一次，也再不会用回那个格式。结果是偶尔卡一下、全程降到 H.264，得重启客户端才回得来。现在两头都改：
+  - `client/src-tauri/src/host/pipeline.rs`：加 `produced` 标记和 `KEEP_CODEC_RETRIES`（3）——格式只要**编出过一帧**，之后卡住就只按同格式重建编码器，连着重建 3 次还起不来才降档；「累计失败就降档」那条路加了 `!produced` 前置条件。只有「建起来一帧都没出过」才走 AV1 → HEVC → H.264。
+  - `client/src/lib/session.ts`：会话级 `deadCodecs` 记「这次连接里解不出来的格式」，`hello`（含断线重连）时清空；`onUndecodable` 不再改本机能力表，选码统一走 `decoders()`，排除的只是本连接里证实解不出来的那些。
+  - `client/src/lib/video.ts`：解码判定从 2 秒 / 10 帧放宽到 4 秒 / 20 帧，首帧慢一点的大分辨率不再被误判成解不出来。
+  - `client/tests/session.test.ts`：沙箱补 `deadCodecs`，新增覆盖重连后重新试回原格式。
+- **Windows 虚拟显示器换尺寸时要重启一遍驱动**：驱动启用时读的是 `vdd_settings.xml`，以前每次只写当前这一个尺寸加几个常见分辨率，控制端换回上次用过的尺寸时驱动认不出来，就得重启设备重来一遍（中间黑一下）。现在把上次列过的尺寸带上（上限 48 个，超出的按「最近用过」淘汰），控制端换回这些尺寸当场热切。
+  - `client/src-tauri/src/host/virtual_display/device.rs`：`settings_xml` 加 `known` 参数与 `MAX_LISTED`（48），`write_settings` 先把旧文件里列着的尺寸读出来（`listed` / `number`）再写；新增测试 `settings_keep_the_sizes_the_controller_used`。
+  - `client/src-tauri/src/host/virtual_display/manager.rs` / `topology.rs`：新增 `virtual_size()`；屏已经走到要的尺寸（刚重启过驱动、或者 Windows 跟着换了模式）时立刻认下「实际生效」并 `bump()`，热切成功后同样立刻 `bump()`，控制端不用等 2 秒那一轮才发现尺寸变了，过场收得更快。
+
 ## v0.4.11-rc.10 — 2026-12-19
 
 ### 修复

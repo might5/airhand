@@ -47,6 +47,9 @@ const CODEC_IDLE_LIMIT: Duration = Duration::from_secs(12);
 /// 放宽到 20 秒 30 次：控制端真解不出来时会一直要，照样判得出来
 const CODEC_UNRESOLVED_WINDOW: Duration = Duration::from_secs(20);
 const CODEC_UNRESOLVED_LIMIT: u32 = 30;
+/// 当前这个格式已经正常编出过帧、后来又卡住了：按同一个格式重建几次才认它真的用不了。
+/// 只要编得出来就不降档——系统忙、换显示器、切 GPU 路线都会卡一下，降一档降下去就再也回不来了
+const KEEP_CODEC_RETRIES: u32 = 3;
 /// 硬件编码器连续失败这么多次才不再试硬件；GPU 零拷贝连续失败这么多次才改用内存里的画面。
 /// 编出一帧就清零（只有"连续"才算数）：偶发几次失败不该直接把硬件编码退成软件编码
 const HW_FAILURES_MAX: u32 = 6;
@@ -280,6 +283,11 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
     let mut manual_retries = 0u32;
     // 上一版画质设置里的格式：换了格式就把"这个格式不行"的记录作废（手动选的更要作废）
     let mut prev_codec = settings.codec;
+    // 现在这个格式有没有真的编出过帧。编得出来就说明格式本身没问题，之后卡住只是偶发，
+    // 按同一个格式重建，不降档（见 [`KEEP_CODEC_RETRIES`]）
+    let mut produced = false;
+    // 编出过帧的格式已经按同格式重建了几次（见 [`KEEP_CODEC_RETRIES`]）
+    let mut keep_retries = 0u32;
     // 当前编码器上次编出帧的时刻（建好时先给一个）：太久不出帧就是卡住了，换格式
     let mut last_output: Option<Instant> = None;
     let (mut frame_seq, mut cursor_seq, mut shape_seq) = (0u64, 0u64, 0u64);
@@ -312,6 +320,9 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 failed_codecs.retain(|c| *c != settings.codec);
                 manual_retries = 0;
                 prev_codec = settings.codec;
+                // 换了格式：重新数它有没有编出过帧
+                produced = false;
+                keep_retries = 0;
             }
             // 控制端又送来一个这台机器上出不了画面的格式（它的设置里还记着）：继续用退下来的格式，
             // 别每次改画质都黑一次（见 [`degrade_codec`]）
@@ -319,6 +330,8 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 degrade_codec(&mut settings, &mut failed_codecs);
                 prev_codec = settings.codec;
                 manual_retries = 0;
+                produced = false;
+                keep_retries = 0;
             }
             // 只有 macOS 在采集时缩放，其余平台改分辨率不用换采集
             let resized = cfg!(target_os = "macos") && settings.max_short != prev_short;
@@ -488,9 +501,25 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 ctrl.force_key.store(true, Ordering::Release);
                 continue;
             }
+            // 这个格式刚刚还编得出帧：卡住只是偶发（系统忙、换显示器、切 GPU 路线），
+            // 按同一个格式重建，别降档——降下去控制端就再也拿不回更好的格式了
+            if produced && keep_retries < KEEP_CODEC_RETRIES {
+                keep_retries += 1;
+                warn!(
+                    codec = ?settings.codec,
+                    retry = keep_retries,
+                    "the format was producing frames, recreating the encoder instead of degrading"
+                );
+                drop_encoder(&mut enc);
+                last_output = None;
+                ctrl.force_key.store(true, Ordering::Release);
+                continue;
+            }
             if degrade_codec(&mut settings, &mut failed_codecs) {
                 prev_codec = settings.codec;
                 manual_retries = 0;
+                produced = false;
+                keep_retries = 0;
                 drop_encoder(&mut enc);
                 last_output = None;
                 ctrl.force_key.store(true, Ordering::Release);
@@ -532,6 +561,9 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                         // 记下实际用的格式，之后就跟自动协商一样走
                         settings.manual_codec = false;
                         prev_codec = settings.codec;
+                        // 退到别的格式了：重新数新格式有没有编出过帧
+                        produced = false;
+                        keep_retries = 0;
                     }
                     if !send(&HostMsg::Encoder(info)) {
                         break;
@@ -589,6 +621,9 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                 hw_failures = 0;
                 gpu_failures = 0;
                 manual_retries = 0;
+                // 这个格式确实能用：之后卡住只按同格式重建，不降档（见 KEEP_CODEC_RETRIES）
+                produced = true;
+                keep_retries = 0;
                 let size = media::HEADER_LEN + ef.data.len();
                 if size > media::MAX_VIDEO_PACKET {
                     notice(Notice::CaptureFailed {
@@ -647,11 +682,14 @@ fn run(ctrl: Arc<Ctrl>, stream: u8, screen: u8, video: mpsc::Sender<Bytes>, out:
                     hw_failures += 1;
                 }
                 // 硬件编码器、GPU 零拷贝都试遍了还编不出来：这个格式在这台机器上大概就是产不出画面，
-                // 直接换下一个（否则重建多少次都在这儿卡一轮）
-                if hw_failures >= HW_FAILURES_MAX && gpu_failures >= GPU_FAILURES_MAX {
+                // 直接换下一个（否则重建多少次都在这儿卡一轮）。这个格式已经编出过帧的话不算：
+                // 那是偶发失败，重建就行（见 KEEP_CODEC_RETRIES）
+                if !produced && hw_failures >= HW_FAILURES_MAX && gpu_failures >= GPU_FAILURES_MAX {
                     degrade_codec(&mut settings, &mut failed_codecs);
                     prev_codec = settings.codec;
                     manual_retries = 0;
+                    produced = false;
+                    keep_retries = 0;
                 }
                 drop_encoder(&mut enc);
                 ctrl.force_key.store(true, Ordering::Release);

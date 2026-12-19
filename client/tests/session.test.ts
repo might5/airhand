@@ -43,7 +43,7 @@ function fakePopout(w: number, h: number) {
 
 // Load the actual session class with browser/backend dependencies replaced by
 // small fakes. This tests delivery ordering without a WebView or network.
-function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>) {
+function sessionHarness(connect?: (code: string, resume: any, opts: any) => Promise<any>, opts?: { clock?: boolean }) {
   const source = fs.readFileSync(new URL("../src/lib/session.ts", import.meta.url), "utf8")
     .replace(/^import[\s\S]*?from "[^"]+";\r?\n/gm, "");
   const js = stripTypes(source).replace(/\bexport\s+/g, "") + "\nglobalThis.RemoteSession = RemoteSession;";
@@ -54,7 +54,13 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
   // 每个定时器排的延时（毫秒）：过场要亮多久这类"时长"断言靠它（见 Windows 换尺寸那一条）
   const delays: number[] = [];
   const storeState: any = { enhance: "off", decoders: ["h264"] };
-  const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
+  // 可控时钟（只给要断言"过场亮多久 / 等多久"的用例用，见 `opts.clock`）：默认还是真时间
+  let nowMs = 1_000_000;
+  const advance = (ms: number) => { nowMs += ms; };
+  const FakeDate = class extends Date { static now() { return nowMs; } };
+  const sandbox: any = {
+    ...(opts?.clock ? { Date: FakeDate } : {}),
+    console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
     fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, resolveTouchStyle, devicePixelRatio: 1,
     codecUsable: () => true, bestCodec: () => "h264",
     // 「连接默认」（lib/conn-defaults.ts）：沙箱没有 localStorage，按 DEFAULT_CONN 来
@@ -99,10 +105,11 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
     view: { setSync() {}, setAudio() {}, setLayout() {}, dispose() {}, addCanvas() {} }, frames: [{ w: 16, h: 9 }],
     input: { reset() {}, setTouchStyle() {} },
     cursorSlots: new Map(), resume: null, hostKey: null, safety: null, pairing: null,
+    deadCodecs: new Set(),
     onlineAt: -1, attemptAt: 0, retries: 0, dismissedTips: new Set(),
     emit() {}, syncAudio() {}, syncMic() {}, applySyncState() {}, onConnected() { calls.push("connected"); },
   });
-  return { session, calls, timers, delays, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
+  return { session, calls, timers, delays, store: storeState, advance, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
 
 test("文字分块保留 emoji 的代理对，每块都能独立编码成 UTF-8", () => {
@@ -829,39 +836,93 @@ test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关�
   assert.equal(s.resizing, false, "小于步进的重报跳过，连过场也不挂");
 });
 
-test("换尺寸的过场在 Windows 上收得更慢：热切之后那几帧黑要盖住（见 RESIZE_SETTLE_WINDOWS_MS）", () => {
-  const h = sessionHarness();
+test("换尺寸的过场等被控端那块屏真的换好才散：Windows 上不按固定时长干等", () => {
+  const h = sessionHarness(undefined, { clock: true });
   const s = h.session;
   const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
   Object.assign(s, {
     sid: 7, hostPlatform: "windows", hostOs: "Windows 11", state: "live",
     painted: true, firstStable: true,
     hostEl: { ownerDocument: { defaultView: win } },
+    // 开始切之前被控端那块屏是 1440×900（见 `noteScreenResized`：拿它比才知道换没换）
+    displays: [{ index: 0, name: "virtual", x: 0, y: 0, width: 1440, height: 900, primary: true }],
+    shown: [0], currentDisplay: 0,
   });
   Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
   Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
   s.pushViewport(true, s.resizeHintNeeded());
   assert.equal(s.resizing, true, "Windows 也挂过场");
+  // 过场已经亮过底限（见 RESIZE_MIN_WINDOWS_MS），下面断言的就只剩"等实际生效"那一截
+  h.advance(2000);
+
+  // 新尺寸的画面先到，被控端那块屏还是旧的：这时候不能散，散开露出来的是黑的
   h.delays.length = 0;
   s.onPainted(1000, 700);
-  assert.equal(h.delays.at(-1), 1500, "第一帧上屏之后再等 1500ms 才散（macOS 是 450ms）");
+  assert.equal(s.resizing, true, "画面到了但要等被控端那头也换好");
+  assert.equal(h.delays.length, 0, "屏没换好就不排收场计时：按实际完成时间等，不按秒数收（见 `finishResizeHint`）");
+  h.advance(5000);
+  s.onPainted(1000, 700);
+  assert.equal(s.resizing, true, "再多等一会儿也不提前散：只认被控端那头真的换好");
+  assert.equal(h.delays.length, 0);
+
+  // 被控端热切好了，立刻重列显示器（`HostMsg::Displays` 报的是新尺寸）
+  s.displays = [{ index: 0, name: "virtual", x: 0, y: 0, width: 1000, height: 700, primary: true }];
+  s.noteScreenResized();
+  assert.equal(h.delays.at(-1), 450, "实际生效之后再等 450ms 让显存里那帧换成新桌面");
+  h.timers.at(-1)?.();
+  assert.equal(s.resizing, false, "两样都到齐、余量也给过了才散");
 });
 
-test("同一件事在 macOS 上还是 450ms：别把 mac 的过场也拖慢", () => {
-  const h = sessionHarness();
+test("macOS 上同一套判据只是余量更小：不等固定时长，也不拖慢", () => {
+  const h = sessionHarness(undefined, { clock: true });
   const s = h.session;
   const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
   Object.assign(s, {
     sid: 7, hostPlatform: "mac", hostOs: "macOS 27", state: "live",
     painted: true, firstStable: true,
     hostEl: { ownerDocument: { defaultView: win } },
+    displays: [{ index: 0, name: "virtual", x: 0, y: 0, width: 1440, height: 900, primary: true }],
+    shown: [0], currentDisplay: 0,
   });
   Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
   Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
   s.pushViewport(true, s.resizeHintNeeded());
+  h.advance(2000);
   h.delays.length = 0;
   s.onPainted(1000, 700);
-  assert.equal(h.delays.at(-1), 450, "macOS 换虚拟屏是瞬时的，等 450ms 就够");
+  s.displays = [{ index: 0, name: "virtual", x: 0, y: 0, width: 1000, height: 700, primary: true }];
+  s.noteScreenResized();
+  assert.equal(h.delays.at(-1), 160, "mac 换虚拟屏是瞬时的，实际生效后 160ms 就散");
+});
+
+test("被控端一直没报「屏换好了」：不按秒数提前收，等兜底时限才散", () => {
+  const h = sessionHarness(undefined, { clock: true });
+  const s = h.session;
+  const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
+  Object.assign(s, {
+    sid: 7, hostPlatform: "windows", hostOs: "Windows 11", state: "live",
+    painted: true, firstStable: true,
+    hostEl: { ownerDocument: { defaultView: win } },
+    displays: [{ index: 0, name: "virtual", x: 0, y: 0, width: 1440, height: 900, primary: true }],
+    shown: [0], currentDisplay: 0,
+  });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  // 兜底那一记（见 RESIZE_GIVE_UP_WINDOWS_MS）：对方根本没打算换，不能永远盖着
+  const giveUp = h.delays.lastIndexOf(12_000);
+  assert.ok(giveUp >= 0, "挂了兜底计时");
+  h.advance(2000);
+  h.delays.length = 0;
+  s.onPainted(1000, 700);
+  assert.equal(h.delays.length, 0, "没有「等一声」的计时了：屏没换好就一直盖着（见 `finishResizeHint`）");
+  h.advance(6000);
+  s.onPainted(1000, 700);
+  assert.equal(s.resizing, true, "6 秒也不提前散");
+  assert.equal(h.delays.length, 0, "始终不排提前收场的计时");
+  h.advance(6000);
+  h.timers[giveUp]?.();
+  assert.equal(s.resizing, false, "兜底到点才散");
 });
 
 test("Windows 被控端也按这边的视口重建屏（防窥 / 补屏的虚拟显示器跟着窗口走）", () => {

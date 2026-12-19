@@ -354,6 +354,12 @@ pub(super) fn virtual_name() -> Option<String> {
     virtual_source().map(|(name, ..)| name.trim_start_matches(r"\\.\").to_string())
 }
 
+/// 桌面上的虚拟显示器现在是多少（不在桌面上时为 `None`）：管理线程拿它认"驱动重启完了，尺寸已经到位"
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn virtual_size() -> Option<(u32, u32)> {
+    virtual_source().map(|(_, w, h)| (w, h))
+}
+
 /// 桌面上的虚拟显示器换成 `mode`（大小不一样的话）。只改这一次（不存进注册表）：下次启用时驱动的首选就是它
 /// （见 `super::device::write_settings`），这里只是防 Windows 套用以前记着的分辨率。
 /// 返回有没有虚拟显示器在桌面上（没有就是还不用改）
