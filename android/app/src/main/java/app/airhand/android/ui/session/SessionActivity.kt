@@ -111,11 +111,15 @@ class SessionActivity : ComponentActivity(), RemoteView.Host {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         view = RemoteView(this, this).apply {
-            interactive = !tv
+            interactive = !s.viewOnly
             if (tv) {
+                // 电视上：焦点留给 Compose（遥控器的菜单要靠它），画面本身不抢。
+                // 鼠标的悬停 / 滚轮 / 按键不需要焦点，外接鼠标照样能操作对方。
+                // 本地光标照常画（showCursor 默认开）：对方的光标在画面里，系统指针要藏掉
                 isFocusable = false
                 isFocusableInTouchMode = false
-                showCursor = false
+                // 遥控器也可能是一台非虚拟的键鼠设备：电视上只有真的带字母键盘的设备才把按键发给对方
+                keyboardsOnly = true
             }
         }
         // 横竖屏完全交给系统（系统的自动旋转 / 旋转锁定那个开关）：App 自己再判断一次只会和它打架，

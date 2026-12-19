@@ -98,11 +98,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * 电视上的远程画面：只看，不操作。遥控器：
+ * 电视上的远程画面。遥控器：
  *
  * * 确认键 / 菜单键：打开右侧菜单（声音、音画同步、显示器、画质、编码格式、画面缩放、信息、断开）
  * * 左 / 右：切换对方的显示器（有多个时）
  * * 返回：关菜单；没开菜单时确认断开
+ *
+ * 外接的鼠标、键盘直接操作对方（画面是能操作的会话时）：鼠标的悬停 / 按键 / 滚轮和手机端一样，
+ * 键盘的按键交给 [RemoteView.hardwareKey]。遥控器始终留给本机的菜单，不会发给对方。
  */
 @Composable
 fun TvSession(
@@ -178,6 +181,17 @@ fun TvSession(
         turning = false
     }
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
+    // 外接鼠标：对方的光标状态（本机照着画，系统指针藏起来）、光标是否本机画、滚轮方向 / 速度 / 平滑
+    val cursor by session.cursor.collectAsState()
+    LaunchedEffect(cursor) { view.setCursor(cursor) }
+    LaunchedEffect(settings.localCursor) { view.localCursor = settings.localCursor }
+    LaunchedEffect(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel) {
+        view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
+    }
+    // 相对移动按对方屏幕的像素换算（锁了鼠标时才用得上）
+    LaunchedEffect(displays, currentDisplay) {
+        displays.firstOrNull { it.index == currentDisplay }?.let { view.setRemoteSize(it.width, it.height) }
+    }
     LaunchedEffect(settings.tvScale) { view.scaleMode = settings.tvScale }
     LaunchedEffect(phase, video) {
         if (phase == RemoteSession.Phase.Live && video != null) {

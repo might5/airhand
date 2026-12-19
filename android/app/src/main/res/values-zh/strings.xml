@@ -555,7 +555,7 @@
     <string name="tv_enter_code_hint">用遥控器的数字键或下面的键盘输入 6 位控制码</string>
     <string name="tv_recent">最近连接</string>
     <string name="tv_recent_empty">连接过的设备会显示在这里</string>
-    <string name="tv_session_hint">按 确认键 打开菜单 · 返回键 断开</string>
+    <string name="tv_session_hint">按 确认键 打开菜单 · 返回键 断开 · 接上鼠标、键盘可直接操作</string>
     <string name="tv_sound">声音</string>
     <string name="tv_info">显示连接信息</string>
     <string name="tv_device_delete_hint">删除设备：按设备右边的删除按钮，或者在设备上长按确认键 / 按菜单键</string>

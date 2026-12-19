@@ -7,7 +7,7 @@ One APK (`android/`, see [building](building.md#android-apk)) for phones, tablet
 | Opened from | Interface | What it does |
 |---|---|---|
 | A phone / tablet home screen | Phone interface (three tabs) | **Control others**: watch and operate computers or other phones<br>**Be controlled**: share this phone's screen so others can watch and operate it |
-| A TV home screen (Android TV / Google TV / TV boxes) | TV interface, everything works with the remote | **Watch only** (computers or phones); no control, can't be controlled |
+| A TV home screen (Android TV / Google TV / TV boxes) | TV interface, everything works with the remote | **Control others**: the remote opens the menu, a mouse and keyboard plugged into the TV operate the other side<br>**Being controlled**: not supported |
 
 On a TV, the phone entry point also switches to the TV interface.
 

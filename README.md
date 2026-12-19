@@ -70,7 +70,7 @@ See [How it works → Video](docs/architecture.md#video) for details.
 | macOS 13+ | ✅ | ✅ | The host needs the Screen & System Audio Recording and Accessibility permissions |
 | Linux | ✅ | ✅ | The host supports X11 desktops only, with software encoding for now |
 | Android 7+ phones / tablets | ✅ | ✅ | Can only be watched until the accessibility service is turned on; the controller connects to one device at a time |
-| Android TV / Google TV | — | View only | Operated entirely with the remote |
+| Android TV / Google TV | — | ✅ | The remote works the menu; a mouse and keyboard plugged into the TV operate the other side |
 | iOS / iPadOS 17+ | View only | ✅ | Sharing uses the system screen broadcast; iOS doesn't allow controlling the device |
 | Browser (web console) | — | ✅ | Chrome / Edge, Safari 16.4+, Firefox 130+ |
 

@@ -79,7 +79,7 @@ Host (sharing the phone):
 
 Controller:
 
-- One device at a time; no A/V sync; TVs only watch
+- One device at a time; no A/V sync; on a TV the remote only works the local menu (the menu, displays, quality), so operating the other side needs a mouse and keyboard plugged into the TV
 - There's no foreground service while files are transferred: if the app stays in the background for long, the system may stop it and cut off a transfer
 - HEVC and AV1 are only used when the device has a **hardware** decoder for them, otherwise H.264
 

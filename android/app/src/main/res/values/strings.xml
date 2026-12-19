@@ -563,7 +563,7 @@
     <string name="tv_enter_code_hint">Use the remote\'s number keys or the keypad below</string>
     <string name="tv_recent">Recent</string>
     <string name="tv_recent_empty">Devices you connect to show up here</string>
-    <string name="tv_session_hint">Press OK for the menu · Back to disconnect</string>
+    <string name="tv_session_hint">Press OK for the menu · Back to disconnect · Mouse and keyboard control the remote</string>
     <string name="tv_sound">Sound</string>
     <string name="tv_info">Connection info</string>
     <string name="tv_device_delete_hint">To remove a device, use the delete button next to it, or hold OK / press Menu on it</string>

@@ -733,13 +733,17 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         // 编辑方案时不操作对方
         if (editor != null) return true
         when (e.actionMasked) {
-            MotionEvent.ACTION_HOVER_MOVE -> {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                 moveMouse(e)
                 return true
             }
             MotionEvent.ACTION_SCROLL -> {
                 scroll(e)
                 return true
+            }
+            // 外接鼠标没按下时的右键 / 中键 / 侧键：走的是按钮事件，不是触摸
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (e.isFromSource(InputDevice.SOURCE_MOUSE)) return mouse(e)
             }
         }
         return super.onGenericMotionEvent(e)
@@ -881,7 +885,14 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     fun hardwareKey(e: KeyEvent): Boolean {
         if (!interactive || editor != null || !hasWindowFocus() || e.keyCode in LOCAL_KEYS) return false
         if (e.device?.isVirtual != false) return false
+        if (keyboardsOnly && !isLetterKeyboard(e)) return false
         return host.keyboard.key(e)
+    }
+
+    /** 一把带字母的键盘（不是遥控器 / 手柄） */
+    private fun isLetterKeyboard(e: KeyEvent): Boolean {
+        val d = e.device ?: return false
+        return d.keyboardType == InputDevice.KEYBOARD_QWERTY || d.keyboardType == InputDevice.KEYBOARD_ALPHA
     }
 
     /** 外接键盘在输入法之前发的按键 */

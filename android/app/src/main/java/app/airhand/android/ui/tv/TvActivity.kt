@@ -157,7 +157,7 @@ private fun TvHome(onSettings: () -> Unit) {
             pairingFor = null
             error = null
             code = ""
-            app.startSession(target, viewOnly = true, pairing = c)
+            app.startSession(target, viewOnly = false, pairing = c)
             return
         }
         val parsed = Code.parse(c) ?: run {
@@ -165,7 +165,7 @@ private fun TvHome(onSettings: () -> Unit) {
             return
         }
         error = null
-        app.startSession(parsed, viewOnly = true)
+        app.startSession(parsed, viewOnly = false)
     }
 
     fun type(d: Char) {
