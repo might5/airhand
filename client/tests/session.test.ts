@@ -51,6 +51,8 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
   let resolve: (value: any) => void = () => {};
   const calls: any[] = [];
   const timers: (() => void)[] = [];
+  // 每个定时器排的延时（毫秒）：过场要亮多久这类"时长"断言靠它（见 Windows 换尺寸那一条）
+  const delays: number[] = [];
   const storeState: any = { enhance: "off", decoders: ["h264"] };
   const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt,
     fitSize, stricter, viewMaxShort, renderPlan, media, hitTest, layoutTiles, placeDisplays, RemoteInput, resolveTouchStyle, devicePixelRatio: 1,
@@ -76,7 +78,13 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
       },
     },
     // 延时发送用的定时器：由测试手动触发
-    window: { setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; } },
+    window: {
+      setTimeout: (fn: () => void, ms?: number) => {
+        timers.push(fn);
+        delays.push(ms ?? 0);
+        return timers.length;
+      },
+    },
   };
   vm.runInNewContext(js, sandbox);
   const session = Object.create(sandbox.RemoteSession.prototype);
@@ -94,7 +102,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any) => Prom
     onlineAt: -1, attemptAt: 0, retries: 0, dismissedTips: new Set(),
     emit() {}, syncAudio() {}, syncMic() {}, applySyncState() {}, onConnected() { calls.push("connected"); },
   });
-  return { session, calls, timers, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
+  return { session, calls, timers, delays, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
 
 test("文字分块保留 emoji 的代理对，每块都能独立编码成 UTF-8", () => {
@@ -819,6 +827,41 @@ test("拖动窗口改变分辨率：自动模式盖过场，手动模式和关�
   Object.assign(win, { innerWidth: 902, innerHeight: 602 });
   s.pushViewport(true, s.resizeHintNeeded());
   assert.equal(s.resizing, false, "小于步进的重报跳过，连过场也不挂");
+});
+
+test("换尺寸的过场在 Windows 上收得更慢：热切之后那几帧黑要盖住（见 RESIZE_SETTLE_WINDOWS_MS）", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
+  Object.assign(s, {
+    sid: 7, hostPlatform: "windows", hostOs: "Windows 11", state: "live",
+    painted: true, firstStable: true,
+    hostEl: { ownerDocument: { defaultView: win } },
+  });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  assert.equal(s.resizing, true, "Windows 也挂过场");
+  h.delays.length = 0;
+  s.onPainted(1000, 700);
+  assert.equal(h.delays.at(-1), 1500, "第一帧上屏之后再等 1500ms 才散（macOS 是 450ms）");
+});
+
+test("同一件事在 macOS 上还是 450ms：别把 mac 的过场也拖慢", () => {
+  const h = sessionHarness();
+  const s = h.session;
+  const win: any = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1 };
+  Object.assign(s, {
+    sid: 7, hostPlatform: "mac", hostOs: "macOS 27", state: "live",
+    painted: true, firstStable: true,
+    hostEl: { ownerDocument: { defaultView: win } },
+  });
+  Object.assign(h.store, { adaptiveRes: true, adaptiveMode: "auto" });
+  Object.assign(win, { innerWidth: 1000, innerHeight: 700 });
+  s.pushViewport(true, s.resizeHintNeeded());
+  h.delays.length = 0;
+  s.onPainted(1000, 700);
+  assert.equal(h.delays.at(-1), 450, "macOS 换虚拟屏是瞬时的，等 450ms 就够");
 });
 
 test("Windows 被控端也按这边的视口重建屏（防窥 / 补屏的虚拟显示器跟着窗口走）", () => {

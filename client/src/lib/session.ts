@@ -148,7 +148,30 @@ const VIEWPORT_SETTLE_MS = 1200;
 // 显示链路真的把它合成上屏之间还有一小截，250ms 经常不够——过场散开时屏幕上还是调整前那张旧画面，
 // 要再等一会儿新画面才顶上来。这里放到 450ms，并且只有同一尺寸稳住这段时间才散（见 onPainted）。
 const RESIZE_SETTLE_MS = 450;
+/**
+ * Windows 的虚拟显示器换尺寸比 macOS 慢得多，第一帧上屏之后还得再给它一截。
+ *
+ * macOS 换的是虚拟屏的尺寸（`mac::set_shape`），下一帧就是新桌面。Windows 走的是
+ * `ChangeDisplaySettingsExW` 热切（见被控端 `topology::apply_mode`）：显示器先脱开再重新同步，
+ * 桌面重排、采集链重建，中间出来的头几帧往往还是黑的。450ms 散开正好散在这段黑上，
+ * 用户看到的就是"调节花了很久，动画一闪就没了，然后黑一会儿"。这里给到 1500ms，
+ * 只有同一尺寸稳住这么久才散（见 onPainted）。
+ */
+const RESIZE_SETTLE_WINDOWS_MS = 1500;
+/**
+ * 换尺寸 / 重建画面的过场从挂上起至少亮这么久（见 `resizeHintAt`）：Windows 那边要等尺寸稳定
+ * （被控端 `SIZE_SETTLE`）、再热切、再重建采集，过场真要亮好几秒；但万一被控端换得飞快，
+ * 过场一闪就散也是坏的——球还没看清就没了，等于没有过场。给一个下限兜住。
+ */
+const RESIZE_MIN_MS = 260;
+const RESIZE_MIN_WINDOWS_MS = 900;
 const RESIZE_GIVE_UP_MS = 8000;
+/**
+ * Windows 上同一件事的兜底更宽（见 `resizeGiveUpMs`）：被控端要等尺寸稳定（`SIZE_SETTLE` 1s）、
+ * 躲过冷却（`SIZE_COOLDOWN` 1.5s）才热切，热切完采集链还要重建一次，连着拖几下窗口就可能超过 8 秒。
+ * 到点散开时画面还没回来，露出来的就是黑屏——宁可在旧画面上多盖一会儿。
+ */
+const RESIZE_GIVE_UP_WINDOWS_MS = 12_000;
 /**
  * 连接放弃的时限（三端统一 20 秒，iOS 见 `AppModel.connectTimeout`、Android 见 `CONNECT_GIVE_UP_MS`）。
  *
@@ -412,6 +435,8 @@ export class RemoteSession {
   private resizeSettleTimer: number | undefined;
   private resizeGiveUpTimer: number | undefined;
   private resizeLocalTimer: number | undefined;
+  /** 这次过场是什么时候挂上的（见 [RESIZE_MIN_MS]）：散开前至少亮这么久，别一闪就没了 */
+  private resizeHintAt = 0;
   /** 窗口还在变时暂存这次上报（见 `scheduleViewport`）：窗口停下来才真的发出去 */
   private viewportSettleTimer: number | undefined;
   /** 「自适应分辨率」开关还没说出去（要等首报的尺寸发了之后再说，见 `scheduleViewport`） */
@@ -2023,6 +2048,30 @@ export class RemoteSession {
   }
 
   /**
+   * 对端是不是 Windows：换尺寸那套过场在 Windows 上要更长（见 [RESIZE_SETTLE_WINDOWS_MS]）。
+   * 口径和 [adaptiveHost] 一样——hello 之前按系统名称猜，猜不出来当作不是。
+   */
+  private get hostIsWindows(): boolean {
+    if (this.hostPlatform) return this.hostPlatform === "windows";
+    return /windows/i.test(this.hostOs);
+  }
+
+  /** 换尺寸过场"第一帧上屏之后再稳多久才散"：Windows 的虚拟显示器热切更慢，见 [RESIZE_SETTLE_WINDOWS_MS] */
+  private get resizeSettleMs(): number {
+    return this.hostIsWindows ? RESIZE_SETTLE_WINDOWS_MS : RESIZE_SETTLE_MS;
+  }
+
+  /** 换尺寸过场至少亮多久：见 [RESIZE_MIN_MS] */
+  private get resizeMinMs(): number {
+    return this.hostIsWindows ? RESIZE_MIN_WINDOWS_MS : RESIZE_MIN_MS;
+  }
+
+  /** 换尺寸过场的兜底时限：见 [RESIZE_GIVE_UP_WINDOWS_MS] */
+  private get resizeGiveUpMs(): number {
+    return this.hostIsWindows ? RESIZE_GIVE_UP_WINDOWS_MS : RESIZE_GIVE_UP_MS;
+  }
+
+  /**
    * 窗口尺寸变了（拖边框、最大化、换到另一块屏）要重报时，过场要不要一起挂上（见 pushViewport）：
    *
    * 只有"自适应分辨率开着、对端会照着这边重建屏、并且是自动模式"才挂——这几样都满足时窗口尺寸变了就等于让对方重建显示器，
@@ -2150,9 +2199,10 @@ export class RemoteSession {
     this.resizingLandscape = target.w > target.h;
     this.resizeSize = `${target.w} × ${target.h}`;
     this.resizeFrom = this.frameSize(0);
+    this.resizeHintAt = Date.now();
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
-    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
+    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), this.resizeGiveUpMs);
     clearTimeout(this.resizeLocalTimer);
     if (!store.get().adaptiveRes || !this.adaptiveHost) {
       // 自适应分辨率关着、或对端根本不会重建那块屏（见 `adaptiveHost`）：对方不换尺寸，
@@ -2178,10 +2228,11 @@ export class RemoteSession {
     // 尺寸压根不换，没有"新尺寸"可以认：任何一帧重新画上屏都算重建成功
     this.resizeFrom = null;
     this.resizeSettledKey = "";
+    this.resizeHintAt = Date.now();
     clearTimeout(this.resizeSettleTimer);
     clearTimeout(this.resizeGiveUpTimer);
     clearTimeout(this.resizeLocalTimer);
-    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), RESIZE_GIVE_UP_MS);
+    this.resizeGiveUpTimer = window.setTimeout(() => this.endResizeHint(), this.resizeGiveUpMs);
     // 重建的是对方的采集链：顺手把当前窗口尺寸 + HiDPI 状态再报一次，
     // 让重建出来的补屏直接是按现在这个窗口建的（手动模式下用户点"重建画面"同样该按现在的窗口来，
     // 不然手动调过窗口大小之后一重建，画面又回到很早以前报的那个尺寸）。
@@ -2254,11 +2305,17 @@ export class RemoteSession {
     if (this.resizeSettledKey !== key) {
       this.resizeSettledKey = key;
       clearTimeout(this.resizeSettleTimer);
+      // 两项取长：同一个尺寸要稳住 [RESIZE_SETTLE_MS]（Windows 见 [RESIZE_SETTLE_WINDOWS_MS]），
+      // 同时整个过场至少亮满 [RESIZE_MIN_MS]——过场挂上还没多久就被判定"稳住了"，球会一闪就没
+      const wait = Math.max(
+        this.resizeSettleMs,
+        this.resizeHintAt + this.resizeMinMs - Date.now(),
+      );
       this.resizeSettleTimer = window.setTimeout(() => {
         // 这段时间里尺寸又变了：这次的"稳住"不作数，等新尺寸那一版重新计时（见上面）
         if (this.resizeSettledKey !== key) return;
         this.endResizeHint();
-      }, RESIZE_SETTLE_MS);
+      }, wait);
     }
     this.emit();
   }

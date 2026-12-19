@@ -3,6 +3,20 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.9 — 2026-12-19
+
+### 修复
+
+- **Windows 换分辨率时先黑一会儿**：虚拟显示器驱动装好之后自适应分辨率能用了，但 Windows 那边换尺寸比 macOS 慢一大截——macOS 换的是虚拟屏的形状（下一帧就是新桌面），Windows 走的是 `ChangeDisplaySettingsExW` 热切：显示器先脱开再重新同步，桌面重排、采集链重建，头几帧往往还是黑的。而过场（那颗转着的球加上糊住的旧画面）在新尺寸第一帧上屏之后只再等 450ms 就散，正好散在这段黑上，用户看到的就是「调了半天、动画一闪就没了、然后黑一下」。现在按平台分档：Windows 上第一帧之后再等 1500ms 才散，整段过场至少亮 900ms（换得飞快时球也不会一闪就没），兜底从 8 秒放宽到 12 秒（被控端要等尺寸稳定 1 秒、躲过 1.5 秒冷却才热切，连着拖几下窗口就可能超过 8 秒）。macOS 仍是 450ms / 8 秒，一点没动。
+  - `client/src/lib/session.ts`：新增 `RESIZE_SETTLE_WINDOWS_MS`（1500）、`RESIZE_MIN_MS` / `RESIZE_MIN_WINDOWS_MS`（260 / 900）、`RESIZE_GIVE_UP_WINDOWS_MS`（12s），以及 `hostIsWindows` / `resizeSettleMs` / `resizeMinMs` / `resizeGiveUpMs`；`showResizeHint`、`rebuildCaptureHint` 记下过场挂上的时刻（`resizeHintAt`），`onPainted` 按「同一尺寸稳满的时长」和「过场至少亮满」取长来收场。
+  - `client/tests/session.test.ts`：沙箱里的 `window.setTimeout` 顺手记下延时（`delays`），新增两条——Windows 上第一帧之后等 1500ms，macOS 上仍是 450ms。
+- **macOS 上点程序坞里的图标没反应，只能回菜单栏开控制台**：控制台开着但被最小化、藏在别的桌面空间、或者被别的窗口整片盖住时，点程序坞里的 Airhand 图标，系统走的是 `applicationShouldHandleReopen`，而这里没人接这一条——图标明明在，点下去什么都不发生。现在接上了：点图标就当「要控制台」，窗口还在就抬到最前，没了就重新开一个（和菜单栏里点「打开控制台」走同一条路，见 `open_console`）。平时仍只有菜单栏图标，控制台打开时才出现在程序坞里。
+  - `client/src-tauri/src/lib.rs`：`app.run` 的事件匹配新增 macOS 的 `RunEvent::Reopen { .. } => open_console(app)`。
+- **用远程桌面（RDP）登录 Windows 时，托盘里改不了中转服务器**：- **用远程桌面（RDP）登录 Windows 时，托盘里改不了中转服务器**：整台电脑的被控端只在控制台会话（物理屏幕前那个会话）里运行，托盘经命名管道找它，而管道按会话分开、服务只接受同一个会话的托盘（日志 `rejected a tray from another session`），所以 RDP 登录时在控制台里点保存只会看到「the Airhand service isn't reachable from this session」，保存设备同样存不下来。现在新增命令行 `airhand.exe --set-server <host:port> [--fingerprint <指纹>]`（以管理员身份运行）：直接写 `config.toml` 的 `server`、`server_fp`，服务在跑就停下来再启动，被控端按新的地址重新连上（正在进行的远程控制会断开，托盘留在原处）；服务没在跑、或者这台只是为当前用户安装时只改文件，下次启动生效。地址、指纹沿用控制台的检查规则（`config::ServerChoice::new`），写不进去时明说要用管理员运行。那条错误提示也改成告诉用户怎么办（到本机控制台会话里改，或者用这条命令）。
+  - `client/src-tauri/src/winsvc/mod.rs`：模块说明的命令行表格补一行；`cli()` 新增 `--set-server` 分支（`set_server`：解析参数、检查地址与指纹、`config::set_server` 写盘、`restart_service_for_settings` 重启服务；退出码 0 改好了、1 参数不对 / 写不进文件 / 重启失败）。
+  - `client/src-tauri/src/lib.rs`：`set_server_config` 连不上服务时的提示补上这条命令。
+  - `docs/usage.md`、`docs/usage.zh-CN.md` 的「中转服务器」，`docs/architecture.md`、`docs/architecture.zh-CN.md` 的命令行表格与托盘/被控端管道说明，都写清 RDP 登录下的限制和这条命令。
+
 ## v0.4.11-rc.7 — 2026-12-18
 
 ### 修复

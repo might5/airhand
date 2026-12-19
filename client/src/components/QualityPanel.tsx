@@ -61,8 +61,8 @@ export function QualityPanel({
   const hidpiId = useId();
   const adaptiveMode = useStore((st) => st.adaptiveMode);
   const hidpiRes = useStore((st) => st.hidpiRes);
-  // 对端会不会按这边窗口重建显示器（见 session 的 `adaptiveHost`）：只有 macOS 会。
-  // 连 Windows / Linux 时这一行置灰——调它对面尺寸一点不变，留着能点只会让人以为功能坏了
+  // 对端会不会按这边窗口重建显示器（见 session 的 `adaptiveHost`）：macOS 和 Windows 会。
+  // 连 Linux / 手机时这一行置灰——调它对面尺寸一点不变，留着能点只会让人以为功能坏了
   const canAdaptive = s.adaptiveHost;
   const adaptiveHint = canAdaptive ? t("quality.adaptiveResHint") : t("quality.adaptiveResUnsupported");
   const cur = s.settings;
@@ -113,7 +113,7 @@ export function QualityPanel({
         <div className="qp-grid">
           {/* 控制端的选择（不随连接保存，见 store.ts）：对方补屏用的虚拟显示器按这个窗口的大小建。
               开 = 窗口一变就重排（自动）；关 = 手动，点下面那颗按钮才重排。
-              对端不是 macOS 时置灰（见 `adaptiveHost`）：对面不会按它重建屏 */}
+              对端不是 macOS / Windows 时置灰（见 `adaptiveHost`）：对面不会按它重建屏 */}
           <Label text={t("quality.adaptiveRes")} hint={adaptiveHint} htmlFor={adaptiveResId} />
           <input
             id={adaptiveResId}

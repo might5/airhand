@@ -297,7 +297,7 @@ const en: Record<MsgKey, Msg> = {
   "quality.adaptiveResHint":
     "When the other side is a computer, the virtual display it creates for screen-less use takes this window's size, so the picture isn't scaled. On follows the window; Off is manual - press Fit current window to apply. Saved on this computer, shared by all sessions",
   "quality.adaptiveResUnsupported":
-    "The remote side isn't macOS: only macOS hosts rebuild their virtual display at this window's size, so this setting has no effect",
+    "The remote side isn't macOS or Windows: only those hosts rebuild their virtual display at this window's size, so this setting has no effect",
   "quality.adaptiveAuto": "Auto",
   "quality.adaptiveManual": "Manual",
   "quality.fitWindow": "Fit current window",

@@ -15,6 +15,7 @@
 //! | `--uninstall` | 卸载：删除这一份注册的东西，停下它；文件由卸载程序删除 | 安装时的身份 |
 //! | `--install-vdd` | 安装（升级）虚拟显示器驱动（见 `host::virtual_display`）。退出码：0 装好了，2 用户在 Windows 的提示里选了不装，3 已经有别人装的 | 管理员 |
 //! | `--uninstall-vdd` | 删除 Airhand 装的虚拟显示器驱动（卸载时用户勾选了的话） | 管理员 |
+//! | `--set-server <地址> [--fingerprint <指纹>]` | 改中转服务器的设置（见 [`crate::config::set_server`]）：写 `config.toml`，服务在跑就重启它。RDP 会话里的托盘连不上被控端（见 [`ipc`]），改设置走这里 | 管理员 |
 //!
 //! `--stop` 和 `--uninstall` 两种安装方式通用，只动属于这个 airhand.exe 的东西（服务运行的是它、记下的安装位置是它）：
 //! 另一份安装的服务和托盘不受影响。托盘在一个命名事件上等着被叫退出（[`watch_quit`]），安装包也靠它判断
@@ -155,6 +156,10 @@ pub fn cli() -> Option<i32> {
         "--uninstall-vdd" => {
             init_console_logging();
             crate::host::virtual_display::device::uninstall()
+        }
+        "--set-server" => {
+            init_console_logging();
+            return Some(set_server(&args[1..]));
         }
         _ => return None,
     };
@@ -608,6 +613,119 @@ fn install_vdd() -> i32 {
             1
         }
     }
+}
+
+/// `--set-server <地址> [--fingerprint <指纹>]`：改中转服务器的设置——写 `config.toml`，服务在跑的话重启它，
+/// 被控端启动时按新的设置连服务器（配置只在启动时读一次，见 [`crate::config`]）。
+///
+/// 为什么要有它：Windows 为所有用户安装时，托盘改设置得经命名管道交给服务里的被控端，而管道按会话分开、
+/// 服务只接受同一个会话的托盘（见 [`ipc`]）。RDP 登录时托盘和被控端不在一个会话里，托盘里存不下来
+/// （日志 `rejected a tray from this session`），只能在管理员命令行里改。被控端以 SYSTEM 身份在控制台会话
+/// 运行，属于哪个会话、有没有人登录都不影响它连服务器，所以这里只需要改文件再让它重新起来。
+///
+/// 退出码：0 改好了；1 参数不对、写不进文件或者重启服务失败
+fn set_server(args: &[String]) -> i32 {
+    let mut server = None;
+    let mut fingerprint = String::new();
+    let mut rest = args.iter();
+    loop {
+        let Some(arg) = rest.next() else { break };
+        match arg.as_str() {
+            "--fingerprint" => match rest.next() {
+                Some(value) => fingerprint = value.clone(),
+                None => {
+                    eprintln!("--set-server failed: --fingerprint needs a value");
+                    return 1;
+                }
+            },
+            other if other.starts_with("--") => {
+                eprintln!("--set-server failed: unknown option {other}");
+                return 1;
+            }
+            other if server.is_some() => {
+                eprintln!("--set-server failed: unexpected argument {other:?}");
+                return 1;
+            }
+            other => server = Some(other.to_string()),
+        }
+    }
+    let Some(server) = server else {
+        eprintln!(
+            "--set-server failed: missing the address, e.g.\n  \
+             airhand.exe --set-server example.com:4433 --fingerprint 0123...cdef"
+        );
+        return 1;
+    };
+    // 先检查：地址、指纹都不对的话不碰配置文件
+    let choice = match crate::config::ServerChoice::new(&server, &fingerprint) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("--set-server failed: {e:#}");
+            return 1;
+        }
+    };
+    if let Err(e) = crate::config::set_server(&choice) {
+        eprintln!("--set-server failed: can't write the settings: {e:#}");
+        eprintln!("(config.toml is in the installation directory: run this as administrator)");
+        return 1;
+    }
+    println!(
+        "server = {} (fingerprint: {})",
+        choice.server,
+        if choice.fingerprint.is_empty() {
+            "first use, trusted on first connect"
+        } else {
+            "pinned"
+        }
+    );
+    match restart_service_for_settings() {
+        Ok(Restarted::Restarted) => {
+            println!("restarted the Airhand service: the host reconnects to the new server");
+            println!("(remote sessions in progress drop; the tray stays where it is)");
+        }
+        Ok(Restarted::NotRunning) => {
+            println!("the Airhand service isn't running: the new settings apply when it starts")
+        }
+        Ok(Restarted::NotInstalled) => {
+            println!(
+                "no Airhand service here: quit Airhand and open it again to use the new settings"
+            )
+        }
+        Err(e) => {
+            eprintln!("the settings are saved, but restarting the Airhand service failed: {e:#}");
+            eprintln!("(restart it by hand: sc.exe stop Airhand, then sc.exe start Airhand)");
+            return 1;
+        }
+    }
+    0
+}
+
+/// [`set_server`] 之后服务那边成了什么样
+enum Restarted {
+    /// 停下来又启动了：被控端按新的设置连服务器
+    Restarted,
+    /// 服务在，但没运行：不用动，下次启动读新的配置
+    NotRunning,
+    /// 这台没有这一份 Airhand 的服务（仅为当前用户安装时没有服务，只有托盘）
+    NotInstalled,
+}
+
+fn restart_service_for_settings() -> Result<Restarted> {
+    if !service_is_mine()? {
+        return Ok(Restarted::NotInstalled);
+    }
+    match state() {
+        State::Missing => return Ok(Restarted::NotInstalled),
+        // 没在跑：下次启动读新的配置，不用动它
+        State::Stopped => return Ok(Restarted::NotRunning),
+        // 正在启动或停止的也照下面走：停下来再起来，结果一样
+        _ => {}
+    }
+    let svc = open_service(SERVICE_STOP | SERVICE_START)?
+        .context("the Airhand service isn't installed")?;
+    stop_and_wait(&svc, Duration::from_secs(30))?;
+    start()?;
+    Ok(Restarted::Restarted)
 }
 
 /// `--uninstall`：删除这一份 Airhand 注册的东西——服务运行的是它的话删除服务和开机启动项（需要管理员权限），

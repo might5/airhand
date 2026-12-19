@@ -1360,7 +1360,9 @@ async fn devices_save(
                 Ok(())
             }
             _ => Err(Problem::failed(
-                "the Airhand service isn't reachable from this session",
+                "the Airhand service isn't reachable from this session: \
+                 check that the Airhand service is running, and sign in on the console \
+                 (not over Remote Desktop) to save devices",
             )),
         };
     }
@@ -1407,7 +1409,10 @@ async fn set_server_config(
                 }
                 _ => {
                     return Err(Problem::failed(
-                        "the Airhand service isn't reachable from this session",
+                        // RDP 登录时托盘和被控端不在一个会话里，管道走不到（见 `winsvc::ipc`）：告诉用户怎么办
+                        "the Airhand service isn't reachable from this session: \
+                         sign in on the console, or run \"airhand.exe --set-server <host:port>\" \
+                         as administrator",
                     ));
                 }
             }
@@ -2080,6 +2085,13 @@ pub fn run() {
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
+        // macOS：点了程序坞里的 Airhand 图标。控制台开着但被最小化、藏在别的桌面空间里、
+        // 或者被别的窗口整片盖住时，系统走的就是这条（NSApplicationDelegate 的
+        // applicationShouldHandleReopen）。以前没人接这一条：图标明明在程序坞里，点下去却什么
+        // 也不发生，只能再回菜单栏点「打开控制台」。这里直接当"要控制台"处理——
+        // 窗口还在就抬到最前，没了就重新开一个（见 `open_console`）
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => open_console(app),
         RunEvent::Exit => {
             EXITING.store(true, Ordering::Release);
             let state = app.state::<AppState>();
