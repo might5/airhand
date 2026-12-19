@@ -22,8 +22,8 @@ use objc2::rc::Retained;
 use objc2_core_audio::{
     AudioDeviceCreateIOProcIDWithBlock, AudioDeviceDestroyIOProcID, AudioDeviceStart,
     AudioDeviceStop, AudioHardwareCreateAggregateDevice, AudioHardwareCreateProcessTap,
-    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap, AudioObjectGetPropertyData,
-    AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
+    AudioHardwareDestroyAggregateDevice, AudioHardwareDestroyProcessTap,
+    AudioObjectGetPropertyData, AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
     kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceNameKey,
     kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey,
     kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyElementMain,
@@ -87,7 +87,15 @@ pub struct Tap {
     /// 聚合设备上的读取回调
     proc_id: objc2_core_audio::AudioDeviceIOProcID,
     /// 回调要一直活着（`AudioDeviceDestroyIOProcID` 之前不能释放）
-    _block: RcBlock<dyn Fn(NonNull<AudioTimeStamp>, NonNull<AudioBufferList>, NonNull<AudioTimeStamp>, NonNull<AudioBufferList>, NonNull<AudioTimeStamp>)>,
+    _block: RcBlock<
+        dyn Fn(
+            NonNull<AudioTimeStamp>,
+            NonNull<AudioBufferList>,
+            NonNull<AudioTimeStamp>,
+            NonNull<AudioBufferList>,
+            NonNull<AudioTimeStamp>,
+        ),
+    >,
 }
 
 impl Tap {
@@ -295,7 +303,8 @@ unsafe fn create_aggregate(description: &TapDescription) -> Result<u32> {
             cf_ptr(&cf_key(kAudioSubTapUIDKey)),
             cf_ptr(&description.uid),
         );
-        let entry = CFDictionary::new_copy(None, Some(&entry)).ok_or_else(|| anyhow!("no tap entry"))?;
+        let entry =
+            CFDictionary::new_copy(None, Some(&entry)).ok_or_else(|| anyhow!("no tap entry"))?;
         let mut values = [cf_ptr(&entry)];
         let taps = CFArray::new(
             None,
@@ -308,14 +317,16 @@ unsafe fn create_aggregate(description: &TapDescription) -> Result<u32> {
         let dict = new_dict()?;
         let uid = CFString::from_str(AGGREGATE_UID);
         let name = CFString::from_str(TAP_NAME);
-        let private: &CFBoolean =
-            kCFBooleanTrue.ok_or_else(|| anyhow!("no kCFBooleanTrue"))?;
+        let private: &CFBoolean = kCFBooleanTrue.ok_or_else(|| anyhow!("no kCFBooleanTrue"))?;
         let set = |key: &std::ffi::CStr, value: *const c_void| {
             CFMutableDictionary::set_value(Some(&dict), cf_ptr(&cf_key(key)), value);
         };
         set(kAudioAggregateDeviceUIDKey, cf_ptr(&uid));
         set(kAudioAggregateDeviceNameKey, cf_ptr(&name));
-        set(kAudioAggregateDeviceIsPrivateKey, private as *const CFBoolean as *const c_void);
+        set(
+            kAudioAggregateDeviceIsPrivateKey,
+            private as *const CFBoolean as *const c_void,
+        );
         set(kAudioAggregateDeviceTapListKey, cf_ptr(&taps));
         let dict: &CFDictionary = &*(&*dict as *const CFMutableDictionary as *const CFDictionary);
 

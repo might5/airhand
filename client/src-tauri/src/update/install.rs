@@ -631,10 +631,7 @@ exit 0"#;
         } else {
             OsStr::new("")
         };
-        after_exit(
-            RESTART,
-            &[old.as_os_str(), app.as_os_str(), reset],
-        )?;
+        after_exit(RESTART, &[old.as_os_str(), app.as_os_str(), reset])?;
         Ok(Done::Restart)
     }
 

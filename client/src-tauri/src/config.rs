@@ -1238,7 +1238,12 @@ pub fn save_mute_local_audio(on: bool) -> Result<()> {
 
 /// 写入 `mute_local_audio`（模板里没有：默认开着。加上时带一段说明）
 fn put_mute_local_audio(doc: &mut DocumentMut, on: bool) {
-    put_setting(doc, "mute_local_audio", toml_edit::value(on), mute_local_audio_note);
+    put_setting(
+        doc,
+        "mute_local_audio",
+        toml_edit::value(on),
+        mute_local_audio_note,
+    );
 }
 
 /// `mute_local_audio` 前面的说明

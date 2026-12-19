@@ -69,8 +69,8 @@ use anyhow::{Context, Result, bail};
 use objc2_core_graphics::{
     CGBeginDisplayConfiguration, CGCancelDisplayConfiguration, CGCompleteDisplayConfiguration,
     CGConfigureDisplayOrigin, CGConfigureOption, CGDirectDisplayID, CGDisplayBounds,
-    CGDisplayConfigRef, CGDisplayCopyDisplayMode, CGDisplayIsMain,
-    CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayScreenSize, CGError, CGMainDisplayID,
+    CGDisplayConfigRef, CGDisplayCopyDisplayMode, CGDisplayIsMain, CGDisplayMirrorsDisplay,
+    CGDisplayMode, CGDisplayScreenSize, CGError, CGMainDisplayID,
 };
 use tracing::{info, warn};
 
@@ -504,7 +504,8 @@ impl Shape {
 /// 变过之后才作数，所以按 [`macos::display_generation`] 缓存着（见 [`read_shape`]）
 fn shape_of(id: CGDirectDisplayID) -> Option<Shape> {
     /// (哪一版显示器配置, 哪块屏, 什么时候问的, 问到的样子)
-    static CACHE: Mutex<Vec<(u64, CGDirectDisplayID, Instant, Option<Shape>)>> = Mutex::new(Vec::new());
+    static CACHE: Mutex<Vec<(u64, CGDirectDisplayID, Instant, Option<Shape>)>> =
+        Mutex::new(Vec::new());
     let generation = macos::display_generation();
     if let Some((_, _, _, shape)) = CACHE
         .lock()
@@ -1205,9 +1206,7 @@ fn run() {
             .iter()
             .find(|d| Some(d.id) != ours && d.builtin)
             .map(|d| d.id);
-        let external = online
-            .iter()
-            .any(|d| Some(d.id) != ours && !d.builtin);
+        let external = online.iter().any(|d| Some(d.id) != ours && !d.builtin);
         // 预备（见模块说明）：开着盖子的笔记本、接着电源、没接别的显示器
         let standby = match builtin {
             Some(b) if lid_state == Some(false) && ac.0 && !external => Some(b),
@@ -1246,10 +1245,7 @@ fn run() {
         // 自适应分辨率：要的尺寸和现在这块不一样了（控制端换了、第一个断了、开关关掉了）：先就地热切
         // （见 `VirtualDisplay::set_shape`，displayID 和屏都留着），换不过去才撤掉重建。
         // 控制端那边能感觉到桌面换了一下（窗口重新排布），所以 `wanted_size` 等尺寸稳定了才换
-        if filling
-            .as_ref()
-            .is_some_and(|f| f.display.shape != shape)
-        {
+        if filling.as_ref().is_some_and(|f| f.display.shape != shape) {
             let id = filling.as_ref().map_or(0, |f| f.display.id);
             let resized = match filling.as_mut() {
                 Some(f) => f.display.set_shape(shape).map_err(|e| e.to_string()),
@@ -1274,9 +1270,7 @@ fn run() {
                     // 系统不接受这组 modes（尺寸太怪 / 已经有一档在切），退回原来的做法
                     info!(
                         id,
-                        w,
-                        h,
-                        "the desktop size changed: rebuilding the virtual display ({e})"
+                        w, h, "the desktop size changed: rebuilding the virtual display ({e})"
                     );
                     filling = None;
                     retry_at = None;
@@ -1434,9 +1428,9 @@ fn run() {
         // 的时候不查、不换：在镜像里换模式内建的显示器会一直撕裂
         // 刚建出来、刚换完主位的时候不改模式：换模式同样是改显示器配置，和系统还在排队的那一串撞上就会被丢掉
         // （见 [`MAIN_QUIET`]）。等它稳下来再查、再换
-        let alone = filling.as_ref().filter(|f| {
-            !f.quiet(now) && standby.is_none() && mirrors(f.display.id) == 0
-        });
+        let alone = filling
+            .as_ref()
+            .filter(|f| !f.quiet(now) && standby.is_none() && mirrors(f.display.id) == 0);
         match alone {
             None => mode_watch = None,
             Some(f) => {
@@ -1758,11 +1752,7 @@ mod tests {
     fn closed_lid_hides_the_built_in_display() {
         let online = macos::online_displays();
         let ids: Vec<_> = online.iter().map(|d| d.id).collect();
-        let builtin: Vec<_> = online
-            .iter()
-            .filter(|d| d.builtin)
-            .map(|d| d.id)
-            .collect();
+        let builtin: Vec<_> = online.iter().filter(|d| d.builtin).map(|d| d.id).collect();
         assert_eq!(usable_displays(&online, None, false), ids);
         let closed = usable_displays(&online, None, true);
         assert!(closed.iter().all(|id| !builtin.contains(id)));

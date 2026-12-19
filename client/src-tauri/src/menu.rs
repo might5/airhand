@@ -148,8 +148,7 @@ pub fn retitle(app: &AppHandle) -> tauri::Result<()> {
         h.window_menu.set_text(tr!("窗口", "Window")),
         h.minimize.set_text(tr!("最小化", "Minimize")),
         h.zoom.set_text(tr!("缩放", "Zoom")),
-        h.front
-            .set_text(tr!("前置全部窗口", "Bring All to Front")),
+        h.front.set_text(tr!("前置全部窗口", "Bring All to Front")),
         h.help_menu.set_text(tr!("帮助", "Help")),
         h.home.set_text(tr!("项目主页", "Project Home")),
     ] {
@@ -218,7 +217,8 @@ fn build(app: &AppHandle) -> tauri::Result<Handles> {
         Some("Shift+CmdOrCtrl+T"),
     )?;
     // 真的关窗口另给一个键：Command+W 归标签（和浏览器一样），要关窗口用 Shift+Command+W
-    let close_window = PredefinedMenuItem::close_window(app, Some(&tr!("关闭窗口", "Close Window")))?;
+    let close_window =
+        PredefinedMenuItem::close_window(app, Some(&tr!("关闭窗口", "Close Window")))?;
     let file_menu = Submenu::with_items(
         app,
         tr!("文件", "File"),
@@ -294,7 +294,8 @@ fn build(app: &AppHandle) -> tauri::Result<Handles> {
     // src-tauri/src/fullscreen.rs），全屏期间菜单栏和程序坞不出现，区别只在于它还要顺手把工具栏
     // 换成悬浮的。两者分开放是因为它们归不同的地方管：「进入全屏幕」是系统行为（勾选状态、标题都由
     // AppKit 维护，挪进全屏空间也是它做的），「专注模式」是界面行为
-    let fullscreen = PredefinedMenuItem::fullscreen(app, Some(&tr!("进入全屏幕", "Enter Full Screen")))?;
+    let fullscreen =
+        PredefinedMenuItem::fullscreen(app, Some(&tr!("进入全屏幕", "Enter Full Screen")))?;
     let view_menu = Submenu::with_items(
         app,
         tr!("显示", "View"),
@@ -314,7 +315,10 @@ fn build(app: &AppHandle) -> tauri::Result<Handles> {
     // ── 窗口 ──
     let minimize = PredefinedMenuItem::minimize(app, Some(&tr!("最小化", "Minimize")))?;
     let zoom = MenuItem::with_id(app, "zoom_window", tr!("缩放", "Zoom"), true, None::<&str>)?;
-    let front = PredefinedMenuItem::bring_all_to_front(app, Some(&tr!("前置全部窗口", "Bring All to Front")))?;
+    let front = PredefinedMenuItem::bring_all_to_front(
+        app,
+        Some(&tr!("前置全部窗口", "Bring All to Front")),
+    )?;
     let window_menu = Submenu::with_items(
         app,
         tr!("窗口", "Window"),
@@ -328,7 +332,13 @@ fn build(app: &AppHandle) -> tauri::Result<Handles> {
     )?;
 
     // ── 帮助 ──
-    let home = MenuItem::with_id(app, "open_home", tr!("项目主页", "Project Home"), true, None::<&str>)?;
+    let home = MenuItem::with_id(
+        app,
+        "open_home",
+        tr!("项目主页", "Project Home"),
+        true,
+        None::<&str>,
+    )?;
     let help_menu = Submenu::with_items(app, tr!("帮助", "Help"), true, &[&home])?;
 
     Ok(Handles {

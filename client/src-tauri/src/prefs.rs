@@ -91,7 +91,10 @@ pub fn prefs_set(key: String, value: Option<String>) -> Result<(), String> {
         }
     }
     write(&map).map_err(|e| {
-        warn!("can't write {}: {e}", path().map_or_else(|| FILE_NAME.into(), |p| p.display().to_string()));
+        warn!(
+            "can't write {}: {e}",
+            path().map_or_else(|| FILE_NAME.into(), |p| p.display().to_string())
+        );
         e.to_string()
     })
 }

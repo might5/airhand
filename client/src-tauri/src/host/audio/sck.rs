@@ -51,7 +51,9 @@ impl Inbox {
             let drop = (len - MAX_BUFFERED) & !1;
             self.pcm.drain(..drop);
             if let Some(t) = self.first.as_mut() {
-                *t += std::time::Duration::from_secs_f64(drop as f64 / 2.0 / AUDIO_SAMPLE_RATE as f64);
+                *t += std::time::Duration::from_secs_f64(
+                    drop as f64 / 2.0 / AUDIO_SAMPLE_RATE as f64,
+                );
             }
         }
     }
@@ -91,7 +93,9 @@ impl Loopback {
                          falling back to ScreenCaptureKit: this Mac will play the sound too"
                     );
                 } else {
-                    tracing::debug!("can't capture with the Core Audio process tap, using ScreenCaptureKit: {e:#}");
+                    tracing::debug!(
+                        "can't capture with the Core Audio process tap, using ScreenCaptureKit: {e:#}"
+                    );
                 }
             }
         }

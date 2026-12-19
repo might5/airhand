@@ -12,12 +12,11 @@ use std::time::{Duration, Instant};
 
 use airhand_proto::session::DisplayInfo;
 use anyhow::{Result, anyhow};
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFRunLoop, CFRetained, CFString, CFType};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFRunLoop, CFString, CFType};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayChangeSummaryFlags, CGDisplayCopyDisplayMode,
     CGDisplayIsBuiltin, CGDisplayIsMain, CGDisplayMirrorsDisplay, CGDisplayMode,
-    CGDisplayModelNumber,
-    CGDisplayRegisterReconfigurationCallback, CGDisplayVendorNumber, CGError,
+    CGDisplayModelNumber, CGDisplayRegisterReconfigurationCallback, CGDisplayVendorNumber, CGError,
     CGGetActiveDisplayList, CGGetOnlineDisplayList, CGSessionCopyCurrentDictionary,
 };
 use objc2_core_media::{CMClock, CMTime, CMTimeFlags};
@@ -228,7 +227,7 @@ pub fn online_displays() -> Vec<OnlineDisplay> {
 }
 
 fn read_online_displays() -> Vec<OnlineDisplay> {
-        let mut ids = [0 as CGDirectDisplayID; 32];
+    let mut ids = [0 as CGDirectDisplayID; 32];
     let mut n = 0u32;
     if unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut n) }
         != CGError::Success

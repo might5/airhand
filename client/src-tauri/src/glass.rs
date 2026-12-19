@@ -54,7 +54,7 @@ mod mac {
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{define_class, msg_send, MainThreadOnly};
+    use objc2::{MainThreadOnly, define_class, msg_send};
     use objc2_app_kit::{NSButton, NSEvent, NSView, NSWindow};
     use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
     use tauri::{AppHandle, Manager};
@@ -451,7 +451,8 @@ mod mac {
                 return;
             }
             const NS_WINDOW_ABOVE: isize = 1;
-            let _: () = msg_send![content, addSubview: orb, positioned: NS_WINDOW_ABOVE, relativeTo: web];
+            let _: () =
+                msg_send![content, addSubview: orb, positioned: NS_WINDOW_ABOVE, relativeTo: web];
         }
     }
 
@@ -466,10 +467,16 @@ mod mac {
             log("sync: no content view");
             return;
         }
-        log(&format!("sync x={x} y={y} size={size} open={open} content_h={height}"));
+        log(&format!(
+            "sync x={x} y={y} size={size} open={open} content_h={height}"
+        ));
         let radius = size / 2.0;
         let frame = NSRect::new(NSPoint::new(x, height - y - size), NSSize::new(size, size));
-        let symbol = if open { "xmark" } else { "circle.grid.2x2.fill" };
+        let symbol = if open {
+            "xmark"
+        } else {
+            "circle.grid.2x2.fill"
+        };
         unsafe {
             let existing = find_orb(content);
             if existing.is_null() {
@@ -499,8 +506,12 @@ mod mac {
             let hidden: bool = msg_send![existing, isHidden];
             log(&format!(
                 "sync: place frame=({}, {}, {}, {}) actual=({}, {}) hidden={hidden} content_h={height}",
-                frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
-                actual.origin.x, actual.origin.y
+                frame.origin.x,
+                frame.origin.y,
+                frame.size.width,
+                frame.size.height,
+                actual.origin.x,
+                actual.origin.y
             ));
         }
     }
@@ -514,7 +525,11 @@ mod mac {
         }
         unsafe {
             let v = find_orb(content);
-            log(if v.is_null() { "hide: no orb" } else { "hide: orb hidden" });
+            log(if v.is_null() {
+                "hide: no orb"
+            } else {
+                "hide: orb hidden"
+            });
             if !v.is_null() {
                 let _: () = msg_send![v, setHidden: true];
             }
@@ -1002,21 +1017,21 @@ mod mac {
         pub rot: f64,
     }
 
-/// 调试用：仅当 /tmp/airhand-bar.debug 存在时，把工具条槽位与点击回传写到日志，
-/// 供端到端点击验证脚本按真实几何定位按钮。生产环境没有这个文件，不会写任何东西。
-pub fn bar_debug_log(line: &str) {
-    use std::io::Write;
-    if !std::path::Path::new("/tmp/airhand-bar.debug").exists() {
-        return;
+    /// 调试用：仅当 /tmp/airhand-bar.debug 存在时，把工具条槽位与点击回传写到日志，
+    /// 供端到端点击验证脚本按真实几何定位按钮。生产环境没有这个文件，不会写任何东西。
+    pub fn bar_debug_log(line: &str) {
+        use std::io::Write;
+        if !std::path::Path::new("/tmp/airhand-bar.debug").exists() {
+            return;
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/tmp/airhand-bar.log")
+        {
+            let _ = writeln!(f, "{line}");
+        }
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/tmp/airhand-bar.log")
-    {
-        let _ = writeln!(f, "{line}");
-    }
-}
 
     #[derive(serde::Deserialize, Clone, Default)]
     pub struct BarData {
@@ -1233,8 +1248,9 @@ pub fn bar_debug_log(line: &str) {
         /// 事件落在哪个点击槽里（视图坐标已经是左上角原点，和 DOM 报来的坐标同一套）
         fn slot_under(&self, event: &NSEvent) -> i64 {
             let this = self as *const Self as *mut NSView;
-            let p: NSPoint =
-                unsafe { msg_send![this, convertPoint: event.locationInWindow(), fromView: std::ptr::null::<NSView>()] };
+            let p: NSPoint = unsafe {
+                msg_send![this, convertPoint: event.locationInWindow(), fromView: std::ptr::null::<NSView>()]
+            };
             let key = self as *const Self as usize;
             let hit = bar_state(key, |s| (slot_at(&s.data, p), s.data.slots.len()));
             {
@@ -1243,9 +1259,20 @@ pub fn bar_debug_log(line: &str) {
                 let wl = unsafe { event.locationInWindow() };
                 bar_debug_log(&format!(
                     "HIT ptr={:p} frame=({:.1},{:.1},{:.1},{:.1}) bounds=({:.1},{:.1},{:.1},{:.1}) p=({:.1},{:.1}) win=({:.1},{:.1}) hit={}",
-                    this, fr.origin.x, fr.origin.y, fr.size.width, fr.size.height,
-                    bo.origin.x, bo.origin.y, bo.size.width, bo.size.height,
-                    p.x, p.y, wl.x, wl.y, hit.map(|(i, _)| i).unwrap_or(-1)
+                    this,
+                    fr.origin.x,
+                    fr.origin.y,
+                    fr.size.width,
+                    fr.size.height,
+                    bo.origin.x,
+                    bo.origin.y,
+                    bo.size.width,
+                    bo.size.height,
+                    p.x,
+                    p.y,
+                    wl.x,
+                    wl.y,
+                    hit.map(|(i, _)| i).unwrap_or(-1)
                 ));
             }
             hit.map(|(i, _)| i).unwrap_or(-1)
@@ -1364,7 +1391,12 @@ pub fn bar_debug_log(line: &str) {
     }
 
     /// 画一个圆角盒子（底色 / 描边都按网页给的值）
-    unsafe fn draw_box(rect: NSRect, radius: f64, fill: Option<[f64; 4]>, stroke: Option<[f64; 5]>) {
+    unsafe fn draw_box(
+        rect: NSRect,
+        radius: f64,
+        fill: Option<[f64; 4]>,
+        stroke: Option<[f64; 5]>,
+    ) {
         if fill.is_none() && stroke.is_none() {
             return;
         }
@@ -1414,7 +1446,11 @@ pub fn bar_debug_log(line: &str) {
     /// 浅色外观最亮通道 <= 24/255），不会白底白字。
     /// 只往「更清楚」的方向推，绝不把已经够清楚的色压暗。
     fn icon_contrast_floor(c: [f64; 4], dark: bool) -> [f64; 4] {
-        let (r, g, b) = (c[0].clamp(0.0, 255.0), c[1].clamp(0.0, 255.0), c[2].clamp(0.0, 255.0));
+        let (r, g, b) = (
+            c[0].clamp(0.0, 255.0),
+            c[1].clamp(0.0, 255.0),
+            c[2].clamp(0.0, 255.0),
+        );
         let a = c[3];
         // 带色相的颜色（开启态的金色 --accent、危险操作的 --danger）原样返回：把它推到近白 / 近黑
         // 等于把「这个按钮开着」这件事抹掉——0.4.13 的开启态就靠图标自己换色表达（见 styles.css 的
@@ -1431,7 +1467,12 @@ pub fn bar_debug_log(line: &str) {
                 return [r, g, b, a];
             }
             let t = (FLOOR - m) / (255.0 - m).max(1.0);
-            return [r + (255.0 - r) * t, g + (255.0 - g) * t, b + (255.0 - b) * t, a];
+            return [
+                r + (255.0 - r) * t,
+                g + (255.0 - g) * t,
+                b + (255.0 - b) * t,
+                a,
+            ];
         }
         const CEIL: f64 = 24.0;
         let m = r.max(g).max(b);
@@ -1460,7 +1501,8 @@ pub fn bar_debug_log(line: &str) {
             if img.is_null() {
                 return std::ptr::null_mut();
             }
-            let base: *mut AnyObject = msg_send![cfg_cls, configurationWithPointSize: size, weight: 0.0f64];
+            let base: *mut AnyObject =
+                msg_send![cfg_cls, configurationWithPointSize: size, weight: 0.0f64];
             // 只给「层次色」（configurationWithHierarchicalColor）时系统按 hierarchical 渲染：
             // 多层的 SF Symbol 把次要层压到约 50% 不透明度。电视框 + 框里那颗星、窗口 + 里面那条
             // 这类图标就变成「边框暗、内部元素亮」，跟单层图标（一顺色）摆在一排上亮度对不齐——
@@ -1507,8 +1549,16 @@ pub fn bar_debug_log(line: &str) {
                 return;
             }
             let natural: NSSize = msg_send![img, size];
-            let w = if natural.width > 0.0 { natural.width } else { size };
-            let h = if natural.height > 0.0 { natural.height } else { size };
+            let w = if natural.width > 0.0 {
+                natural.width
+            } else {
+                size
+            };
+            let h = if natural.height > 0.0 {
+                natural.height
+            } else {
+                size
+            };
             let r = NSRect::new(
                 NSPoint::new(
                     rect.origin.x + (rect.size.width - w) / 2.0,
@@ -1589,7 +1639,8 @@ pub fn bar_debug_log(line: &str) {
             let _: () = msg_send![attrs, setObject: para, forKey: &*k_para];
             let ns_text = NSString::from_str(text);
             let attr: *mut AnyObject = msg_send![attr_cls, alloc];
-            let attr: *mut AnyObject = msg_send![attr, initWithString: &*ns_text, attributes: attrs];
+            let attr: *mut AnyObject =
+                msg_send![attr, initWithString: &*ns_text, attributes: attrs];
             if !attr.is_null() {
                 let _: () = msg_send![attr, drawInRect: rect];
                 let _: () = msg_send![attr, release];
@@ -1614,8 +1665,8 @@ pub fn bar_debug_log(line: &str) {
                 } else {
                     None
                 };
-                let hot = item.slot >= 0
-                    && (item.slot == pressed || (pressed < 0 && item.slot == hover));
+                let hot =
+                    item.slot >= 0 && (item.slot == pressed || (pressed < 0 && item.slot == hover));
                 match item.t.as_str() {
                     "box" => {
                         let mut fill = item.fill;
@@ -1632,7 +1683,9 @@ pub fn bar_debug_log(line: &str) {
                         draw_box(rect, item.r, fill, item.stroke);
                     }
                     "sym" => {
-                        let Some(name) = item.k.as_deref() else { continue };
+                        let Some(name) = item.k.as_deref() else {
+                            continue;
+                        };
                         if name.is_empty() {
                             continue;
                         }
@@ -1661,7 +1714,9 @@ pub fn bar_debug_log(line: &str) {
                         }
                     }
                     "txt" => {
-                        let Some(text) = item.s.as_deref() else { continue };
+                        let Some(text) = item.s.as_deref() else {
+                            continue;
+                        };
                         // 前端没报颜色时按外观兜底：浅色外观下写死白 = 白底白字，看不清
                         let mut color = item.color.unwrap_or(if app_dark() {
                             [241.0, 240.0, 237.0, 1.0]
@@ -1814,8 +1869,8 @@ pub fn bar_debug_log(line: &str) {
             let mut created = false;
             if bar.is_null() {
                 created = true;
-                let built =
-                    build_bar(label, id, frame).ok_or_else(|| "建不出工具条内容视图".to_string())?;
+                let built = build_bar(label, id, frame)
+                    .ok_or_else(|| "建不出工具条内容视图".to_string())?;
                 let ptr = Retained::as_ptr(&built) as *mut NSView;
                 let ident = NSString::from_str(&bar_id);
                 let _: () = msg_send![ptr, setIdentifier: &*ident];
@@ -2202,7 +2257,8 @@ pub fn bar_debug_log(line: &str) {
         let mtm = MainThreadMarker::new()?;
         let this = mtm.alloc::<TitleButtonsView>();
         let this = this.set_ivars(TitleIvars {});
-        let obj: Retained<TitleButtonsView> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        let obj: Retained<TitleButtonsView> =
+            unsafe { msg_send![super(this), initWithFrame: frame] };
         let key = Retained::as_ptr(&obj) as usize;
         TITLES.with(|m| {
             m.borrow_mut().insert(
@@ -2252,8 +2308,8 @@ pub fn bar_debug_log(line: &str) {
         unsafe {
             let mut view = find_view(content, id, TITLE_CLASS);
             if view.is_null() {
-                let built =
-                    build_title_buttons(label, id, frame).ok_or_else(|| "建不出按钮容器".to_string())?;
+                let built = build_title_buttons(label, id, frame)
+                    .ok_or_else(|| "建不出按钮容器".to_string())?;
                 let ptr = Retained::as_ptr(&built) as *mut NSView;
                 let ident = NSString::from_str(id);
                 let _: () = msg_send![ptr, setIdentifier: &*ident];
@@ -2280,8 +2336,7 @@ pub fn bar_debug_log(line: &str) {
             }
             let mut actions: Vec<String> = Vec::new();
             for (i, item) in data.items.iter().enumerate() {
-                let rect =
-                    NSRect::new(NSPoint::new(item.x, item.y), NSSize::new(item.w, item.h));
+                let rect = NSRect::new(NSPoint::new(item.x, item.y), NSSize::new(item.w, item.h));
                 let btn = build_title_button(view, rect, item, i as isize);
                 if btn.is_null() {
                     continue;
@@ -2299,7 +2354,12 @@ pub fn bar_debug_log(line: &str) {
     }
 
     /// 撤掉这排按钮：`destroy` 为 true 摘视图（元素卸载），否则只藏起来
-    pub fn title_buttons_hide(app: &AppHandle, window_label: Option<&str>, id: &str, destroy: bool) {
+    pub fn title_buttons_hide(
+        app: &AppHandle,
+        window_label: Option<&str>,
+        id: &str,
+        destroy: bool,
+    ) {
         let label = window_label.unwrap_or(crate::CONSOLE);
         let (_ns, content, _h) = content_view_of(app, label);
         if content.is_null() {
@@ -2355,7 +2415,16 @@ pub fn glass_rect_sync(
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        mac::rect_sync(&app, window_label.as_deref(), &id, x, y, width, height, radius)
+        mac::rect_sync(
+            &app,
+            window_label.as_deref(),
+            &id,
+            x,
+            y,
+            width,
+            height,
+            radius,
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -2405,7 +2474,16 @@ pub fn glass_bar_sync(
         if !mac::NATIVE_BARS {
             return Err("原生工具条已关闭".to_string());
         }
-        mac::bar_sync(&app, window_label.as_deref(), &id, x, y, width, height, radius)
+        mac::bar_sync(
+            &app,
+            window_label.as_deref(),
+            &id,
+            x,
+            y,
+            width,
+            height,
+            radius,
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
