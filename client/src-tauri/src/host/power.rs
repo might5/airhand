@@ -134,9 +134,11 @@ mod imp {
         info!("the display may turn off again");
     }
 
-    pub fn wake_display() {
+    /// 叫醒显示器，返回这次是不是真的声明了"本机有人"（见 [`super::wake_display`]）
+    pub fn wake_display() -> bool {
         // 不带 ES_CONTINUOUS：只是当作有人碰了一下，熄了的屏幕亮起来、显示器的空闲计时从头开始
         unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED) };
+        true
     }
 }
 
@@ -242,22 +244,26 @@ mod imp {
     /// 上次叫醒显示器的时刻，`IOPMAssertionDeclareUserActivity` 给的编号（再叫的时候带上它）
     static WOKEN: Mutex<(Option<Instant>, AssertionId)> = Mutex::new((None, 0));
 
-    pub fn wake_display() {
+    /// 叫醒显示器，返回这次是不是真的声明了"本机有人"（见 [`super::wake_display`]）：刚叫过（两秒内，
+    /// 屏幕和空闲计时都还是新的）算叫过了，盖子后面没有别的显示器、IOKit 拒绝都算没叫成
+    pub fn wake_display() -> bool {
         if lid_hides_everything() {
             debug!("the lid is closed and there's no other display: not waking the built-in one");
-            return;
+            return false;
         }
         let mut st = WOKEN.lock().unwrap();
         if st.0.is_some_and(|t| t.elapsed() < WAKE_EVERY) {
-            return;
+            return true;
         }
         st.0 = Some(Instant::now());
         let name = CFString::from_static_str("Airhand: a controller is connected");
         let r = unsafe { IOPMAssertionDeclareUserActivity(&name, USER_ACTIVE_LOCAL, &mut st.1) };
         if r == SUCCESS {
             debug!("declared user activity to wake the display");
+            true
         } else {
             warn!("can't wake the display: IOReturn {r:#x}");
+            false
         }
     }
 
@@ -271,11 +277,16 @@ mod imp {
     }
 
     /// 防锁屏：合着盖子远程值守时多久当作一次"本机有人碰了一下"（见 [`keep_running`]）。屏保的默认空闲时间是
-    /// 10 分钟，这里要远小于它
-    const KEEP_UNLOCKED_EVERY: Duration = Duration::from_secs(60);
+    /// 10 分钟，这里要远小于它；也不必太勤——每次都要真的动一下系统的东西，间隔越长越不容易被本机正在用的
+    /// 程序察觉（合盖远程看视频时，鼠标事件会把播放器的控制条勾出来，见 [`nudge_cursor`]）
+    const KEEP_UNLOCKED_EVERY: Duration = Duration::from_secs(240);
 
     /// 本机"有人碰了一下"：让光标原地动一下。锁屏之后 `IOPMAssertionDeclareUserActivity` 不再重置空闲计时
-    /// （实测 `HIDIdleTime` 照涨，屏保还是会起来、跟着锁屏），真的发一个鼠标移动事件才会把它归零
+    /// （实测 `HIDIdleTime` 照涨，屏保还是会起来、跟着锁屏），真的发一个鼠标移动事件才会把它归零。
+    ///
+    /// 这是最后手段，不是首选：这个事件是从 HID 层塞进去的，本机的前台程序一样收得到——全屏播着视频时，
+    /// 播放器一收到鼠标移动就把控制条勾出来，用户看到的就是"没人碰它，进度条自己冒出来"（见 [`keep_running`]）。
+    /// 未锁屏时只要"声明有人"就够了，不必动光标
     fn nudge_cursor() {
         let Some(moved) = CGEvent::new(None).map(|e| CGEvent::location(Some(&e))) else {
             warn!("can't read the cursor position: not keeping the screen unlocked");
@@ -317,8 +328,13 @@ mod imp {
             .spawn(move || {
                 while !flag.load(Ordering::Relaxed) {
                     if crate::host::macos::lid_closed() {
-                        wake_display();
-                        nudge_cursor();
+                        // 先只"声明有人"：那是一次不产生任何事件的系统调用，空闲计时照样归零，
+                        // 本机前台程序不会被打扰（见 [`nudge_cursor`]）。只有声明没成，或者屏已经锁上了
+                        // （锁上之后断言不再重置空闲计时）才退回去发一个鼠标移动事件
+                        let declared = wake_display();
+                        if !declared || crate::host::macos::screen_locked() != Some(false) {
+                            nudge_cursor();
+                        }
                     }
                     // 一秒一秒地睡，`Running` 丢掉时能马上退出
                     for _ in 0..KEEP_UNLOCKED_EVERY.as_secs() {
@@ -493,10 +509,19 @@ pub fn on_ac() -> bool {
 }
 
 /// 屏幕熄了的话叫醒它（见模块说明）。macOS 上两次之间至少隔 2 秒，多叫的什么也不做；合着盖子、
-/// 没有别的显示器时也不叫
-pub fn wake_display() {
+/// 没有别的显示器时也不叫。
+///
+/// 返回：这次是不是真的当作"本机有人"声明过了。调用方靠它决定还要不要真的发一个鼠标事件——声明本身
+/// 就把空闲计时归零了，一个事件都不产生，前台应用（全屏播放器之类）不会被打扰（见 [`keep_running`]）
+pub fn wake_display() -> bool {
     #[cfg(any(windows, target_os = "macos"))]
-    imp::wake_display();
+    {
+        imp::wake_display()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        false
+    }
 }
 
 /// "不自动睡眠"：启动时按 config.toml 的 `prevent_sleep`，托盘菜单里切换的马上生效（[`set_prevent_sleep`]）
