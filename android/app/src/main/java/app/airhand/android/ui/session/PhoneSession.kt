@@ -1414,11 +1414,9 @@ private fun Quality(session: RemoteSession) {
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
     val current = Preset.match(q)
-    // 第 6 档「自定义」是否摊开：点它只开合下面三项手动设置，不偷偷改当前值
-    // （当前值对不上任何预设时它本来就是选中态，这时默认摊开）
-    var customOpen by remember { mutableStateOf(false) }
-    // 预设：五档 + 第 6 档「自定义」一行分段，和 iOS 的「声音与画质」面板、桌面端的画质面板同一形态。
-    // 原来每档各带一行说明（五档十行），面板矮，先看到的应该是按钮；说明只给选中的那一档留一行摘要
+    // 预设只有五档（第 6 档「自定义」已去掉，要细调就用下面常显的三项），和 iOS 的「声音与画质」面板、
+    // 桌面端的画质面板同一形态。原来每档各带一行说明（五档十行），面板矮，先看到的应该是按钮；
+    // 说明只给选中的那一档留一行摘要
     FlowRow(
         Modifier.padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1428,16 +1426,10 @@ private fun Quality(session: RemoteSession) {
                 selected = p == current,
                 onClick = {
                     session.setQuality(p.quality(q.codec).copy(manualCodec = q.manualCodec))
-                    customOpen = false
                 },
                 label = { Text(presetName(p)) },
             )
         }
-        FilterChip(
-            selected = current == null,
-            onClick = { customOpen = !customOpen },
-            label = { Text(stringResource(R.string.preset_custom)) },
-        )
     }
     Text(
         current?.let { presetDesc(it) } ?: customDesc(q.maxShort, q.fps, q.kbps),
@@ -1446,21 +1438,20 @@ private fun Quality(session: RemoteSession) {
         maxLines = 1,
         modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 2.dp),
     )
-    if (customOpen || current == null) {
-        // 自定义的三项：改哪项发哪项，其余保持当前值（编码格式的选择方式也不动）
-        QualitySeg(
-            R.string.quality_res,
-            listOf("720p", "1080p", "1440p", stringResource(R.string.quality_res_original)),
-            listOf(720, 1080, 1440, 0), q.maxShort,
-        ) { session.setQuality(q.copy(maxShort = it)) }
-        QualitySeg(R.string.quality_fps, listOf("60", "90", "120"), listOf(60, 90, 120), q.fps) {
-            session.setQuality(q.copy(fps = it))
-        }
-        QualitySeg(
-            R.string.quality_kbps, listOf("1.2", "4", "8", "16", "30"),
-            listOf(1200, 4000, 8000, 16000, 30000), q.kbps,
-        ) { session.setQuality(q.copy(kbps = it)) }
+    // 帧率 / 分辨率上限 / 码率三项常显（原先藏在「自定义」里，最常调的帧率藏得太深）：
+    // 改哪项发哪项，其余保持当前值（编码格式的选择方式也不动）
+    QualitySeg(
+        R.string.quality_res,
+        listOf("720p", "1080p", "1440p", stringResource(R.string.quality_res_original)),
+        listOf(720, 1080, 1440, 0), q.maxShort,
+    ) { session.setQuality(q.copy(maxShort = it)) }
+    QualitySeg(R.string.quality_fps, listOf("60", "90", "120"), listOf(60, 90, 120), q.fps) {
+        session.setQuality(q.copy(fps = it))
     }
+    QualitySeg(
+        R.string.quality_kbps, listOf("1.2", "4", "8", "16", "30"),
+        listOf(1200, 4000, 8000, 16000, 30000), q.kbps,
+    ) { session.setQuality(q.copy(kbps = it)) }
     MenuDivider()
     Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 4.dp))
     val hostCodecs = hello?.codecs ?: listOf(Codec.H264)
@@ -1485,7 +1476,7 @@ private fun Quality(session: RemoteSession) {
     }
 }
 
-/** 「自定义」选中时的摘要：把当前三项值列出来（和 iOS、桌面端同一写法） */
+/** 当前值对不上任何预设时的摘要：把三项值列出来（和 iOS、桌面端同一写法） */
 @Composable
 private fun customDesc(maxShort: Int, fps: Int, kbps: Int): String {
     val res = if (maxShort == 0) stringResource(R.string.quality_res_original) else "${maxShort}p"
@@ -1494,7 +1485,7 @@ private fun customDesc(maxShort: Int, fps: Int, kbps: Int): String {
     return "$res · $fps fps · $rate"
 }
 
-/** 「自定义」展开后的一行：小标题 + 一排分段（当前值不在选项里就都不选中） */
+/** 手动细调的一行：小标题 + 一排分段（当前值不在选项里就都不选中） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QualitySeg(title: Int, labels: List<String>, values: List<Int>, value: Int,
@@ -1579,14 +1570,11 @@ private fun VideoCategoryPage(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioCategoryPage(session: RemoteSession) {
+    // 「播放对方的声音」不在这一页重复：主菜单那行「声音」就是同一个开关（和 iOS 一致）；
+    // 这里只留声音状态给音画同步那两行当可用条件
     val audioOn by session.audioOn.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
     val bufferMs by session.avBufferMs.collectAsState()
-    ToggleRow(
-        title = stringResource(R.string.play_audio),
-        desc = stringResource(R.string.play_audio_desc),
-        checked = audioOn,
-    ) { v -> session.setAudio(v) }
     // 采集时对方静音：对方是 macOS 14.2 以上才有这一项（它自己会说），没有就不显示
     val muteLocal by session.muteLocal.collectAsState()
     muteLocal?.let { on ->
