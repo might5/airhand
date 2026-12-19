@@ -120,6 +120,14 @@ struct AppSettings: Codable, Equatable {
     /// 有些屏（弱机、弱网、对方显示器配得乱）不适合 2 倍屏：关掉就报一半的像素、比例按 1 倍说，
     /// 对方按 1 倍建，点数一样、帧缓冲降到四分之一，画面放大后略软但码率和解码压力都下来了
     var hidpi: Bool = true
+    /// 双击悬浮圆钮直接呼出 / 收起键盘（单击仍打开菜单，见 `FloatingMenuButton`）：默认关闭。
+    /// 和 Android 的 `Settings.doubleTapKeyboard` 同一项、同一默认值
+    var doubleTapKeyboard: Bool = false
+    /// 双指滑动的滚动速度：1（最慢）…10（最快），5 是默认。和 Android 的 `Settings.wheelSpeed` 同一语义，
+    /// 在 iOS 上作用的是画面上的双指滑动（`Gestures.wheelScale`）
+    var wheelSpeed: Int = 5
+    /// 双指滑动松手后是否继续滑一段（惯性）：关掉就松手即停
+    var touchScrollFling: Bool = true
 
     /// 横竖屏：不再有「自动旋转」开关，一律跟着系统那把锁（控制中心里的旋转锁定）走 ——
     /// 自己的判断和系统的锁同时生效只会互相打架（旧的 `autoRotate` 键留在存档里，读了也不再使用）
@@ -152,6 +160,9 @@ struct AppSettings: Codable, Equatable {
         localCursor = (try? c.decode(Bool.self, forKey: .localCursor)) ?? d.localCursor
         adaptiveRes = (try? c.decode(Bool.self, forKey: .adaptiveRes)) ?? d.adaptiveRes
         hidpi = (try? c.decode(Bool.self, forKey: .hidpi)) ?? d.hidpi
+        doubleTapKeyboard = (try? c.decode(Bool.self, forKey: .doubleTapKeyboard)) ?? d.doubleTapKeyboard
+        wheelSpeed = (try? c.decode(Int.self, forKey: .wheelSpeed)).map { min(max($0, 1), 10) } ?? d.wheelSpeed
+        touchScrollFling = (try? c.decode(Bool.self, forKey: .touchScrollFling)) ?? d.touchScrollFling
         mouseLock = (try? c.decode(Bool.self, forKey: .mouseLock)) ?? d.mouseLock
         privacyOn = (try? c.decode(Bool.self, forKey: .privacyOn)) ?? d.privacyOn
         hiddenChips = (try? c.decode([String].self, forKey: .hiddenChips)) ?? d.hiddenChips

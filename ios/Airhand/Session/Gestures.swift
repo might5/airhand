@@ -39,6 +39,10 @@ final class Gestures {
     weak var out: Out?
     var mode = Mode.trackpad
     var relative = false
+    /// 双指滑动速度系数（设置里的「滑动速度」）：1 = 默认，见 `SessionController.updateMode`
+    var wheelScale: CGFloat = 1
+    /// 双指滑动松手后是否继续滑一段（惯性）：关掉就松手即停
+    var fling = true
     var lookGain: CGFloat?
     let slop: CGFloat
 
@@ -285,8 +289,8 @@ final class Gestures {
         let dt = CGFloat(max(1, t - lastT))
         switch twoKind {
         case 1:
-            wheelAccY += dy * Self.wheelPerPx
-            wheelAccX -= dx * Self.wheelPerPx
+            wheelAccY += dy * Self.wheelPerPx * wheelScale
+            wheelAccX -= dx * Self.wheelPerPx * wheelScale
             flushWheel()
             velX = 0.6 * velX + 0.4 * (dx / dt)
             velY = 0.6 * velY + 0.4 * (dy / dt)
@@ -412,7 +416,8 @@ final class Gestures {
     }
 
     private func startFling() {
-        guard hypot(velX, velY) >= Self.flingMin else { return }
+        // 惯性开关关掉就松手即停（设置里的「滑动惯性」）
+        guard fling, hypot(velX, velY) >= Self.flingMin else { return }
         func tick() {
             velX *= Self.flingDecay
             velY *= Self.flingDecay
@@ -420,8 +425,8 @@ final class Gestures {
                 flingTimer = nil
                 return
             }
-            wheelAccY += velY * Self.frameMs * Self.wheelPerPx
-            wheelAccX -= velX * Self.frameMs * Self.wheelPerPx
+            wheelAccY += velY * Self.frameMs * Self.wheelPerPx * wheelScale
+            wheelAccX -= velX * Self.frameMs * Self.wheelPerPx * wheelScale
             flushWheel()
             flingTimer = after(Double(Self.frameMs)) { tick() }
         }

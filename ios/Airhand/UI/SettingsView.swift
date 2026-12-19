@@ -118,6 +118,8 @@ struct SettingsView: View {
                     }
                     .disabled(!app.settings.avSync)
                     Toggle(isOn: $app.settings.localCursor) { labeled("local_cursor", "local_cursor_desc") }
+                    // 和 Android 设置页同一项：双击悬浮圆钮直接开关键盘（单击仍开菜单）
+                    Toggle(isOn: $app.settings.doubleTapKeyboard) { labeled("double_tap_keyboard", "double_tap_keyboard_desc") }
                 }
 
                 // 会话里要随手动的几项：原来都是远程画面控制栏上的按钮（锁定鼠标 / 防窥模式 / 游戏按键），

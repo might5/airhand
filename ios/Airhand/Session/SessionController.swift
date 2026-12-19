@@ -331,6 +331,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         menuButton.onTap = { [weak self] in self?.toggleOrb() }
         menuButton.onDragEnd = { [weak self] in self?.closeOrb() }
+        // 双击浮标开关键盘（设置里那一项，和 Android `Settings.doubleTapKeyboard` 同一项）：
+        // 开关打开时单击要等双击窗口过去才开菜单，双击直接开 / 收键盘
+        menuButton.doubleTapKeyboard = { [weak self] in self?.app.settings.doubleTapKeyboard ?? false }
+        menuButton.onDoubleTap = { [weak self] in
+            guard let self else { return }
+            if self.orbHost != nil { self.closeOrb() }
+            self.toggleKeyboard()
+        }
         // 球上的实时数字：帧率 / 延时直接取会话里现成的统计（被控端每秒推的 stats），不另算一套；
         // 没连上或还没有统计就回 nil，球保持圆形不展开
         menuButton.metrics = { [weak self] in
@@ -962,6 +970,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func settingsChanged() {
         _ = app.settings.touchMode
         _ = app.settings.localCursor
+        _ = app.settings.wheelSpeed
+        _ = app.settings.touchScrollFling
         updateMode()
         updateCursorLayer()
     }
@@ -1003,6 +1013,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         } else {
             gestures.mode = app.settings.touchMode == "touch" ? .touch : .trackpad
         }
+        // 双指滑动的速度与惯性（设置里的两项，改完当前连线立刻生效；1…10 映射成 0.4…1.75 倍）
+        let speed = CGFloat(min(max(app.settings.wheelSpeed, 1), 10))
+        gestures.wheelScale = 0.4 + 0.15 * (speed - 1)
+        gestures.fling = app.settings.touchScrollFling
         gestures.relative = relative
         setNeedsUpdateOfPrefersPointerLocked()
         updateCursorLayer()
@@ -1658,6 +1672,15 @@ final class FloatingMenuButton: UIView {
     var onTap: () -> Void = {}
     /// 拖完松手：浮层跟着收起（球换了位置，浮层还留在原处看着乱）
     var onDragEnd: (() -> Void)?
+    /// 双击浮标开关键盘这个功能是否开着（设置里那一项）：每次点按现读，改了不用重建球
+    var doubleTapKeyboard: () -> Bool = { false }
+    /// 双击：直接开 / 收键盘（单击仍开菜单，只是要等双击窗口过去才生效）
+    var onDoubleTap: (() -> Void)?
+    /// 双击窗口：和 Android `detectTapGestures` 一个量级，也接近系统的双击判定
+    private static let doubleTapWindow: TimeInterval = 0.3
+    /// 上一次单击的时间，以及那次单击延后执行的动作（第二次点按时取消它）
+    private var lastTapAt: CFTimeInterval = 0
+    private var pendingTap: DispatchWorkItem?
     /// 药丸态要显示的数字：nil = 没连上 / 还没有统计（此时不长成药丸）
     var metrics: (() -> OrbMetrics?)? {
         didSet { refreshValues() }
@@ -1975,6 +1998,26 @@ final class FloatingMenuButton: UIView {
             // 药丸态点数字那一端：收回圆球（开菜单仍走图标那一端）
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             collapse()
+        } else if doubleTapKeyboard(), onDoubleTap != nil {
+            // 双击开关键盘：第一次点按延后 0.3s 才开菜单，这期间再点一下就是双击（取消那次开菜单）
+            let now = CACurrentMediaTime()
+            if now - lastTapAt < Self.doubleTapWindow {
+                pendingTap?.cancel()
+                pendingTap = nil
+                lastTapAt = 0
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                onDoubleTap?()
+            } else {
+                lastTapAt = now
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.pendingTap = nil
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    self.onTap()
+                }
+                pendingTap = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.doubleTapWindow, execute: work)
+            }
         } else {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             onTap()
@@ -1982,6 +2025,8 @@ final class FloatingMenuButton: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        pendingTap?.cancel()
+        pendingTap = nil
         dragging = false
         transform = .identity
         applyFrame(animated: false)
