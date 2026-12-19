@@ -78,8 +78,15 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     private val content = RectF()
     private val density = resources.displayMetrics.density
 
-    /** 只看画面（电视）：不处理触摸、不发送输入 */
+    /** 只看画面：不处理触摸、不发送输入 */
     var interactive = true
+
+    /**
+     * 只把「真的带字母键盘的输入设备」的按键发给对方（电视上用）。
+     * 电视遥控器在系统里也可能是一台非虚拟的键鼠设备，那样它的方向键会被当成键盘发出去、菜单再也打不开，
+     * 所以这里按 [InputDevice.getKeyboardType] 判断：只有 QWERTY / ALPHA 键盘才算，遥控器（12KEY / NOKEYS）留给本机
+     */
+    var keyboardsOnly = false
 
     /** 弹出软键盘时为 true（这时视图才是一个"编辑框"） */
     var keyboardWanted = false
