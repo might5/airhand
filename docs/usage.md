@@ -120,6 +120,28 @@ Everything Airhand saves is in one `config.toml` (with comments). The menu in th
 - A control code is enough to control its computer, so treat it like a key. On macOS / Linux only your account can read and write the file (mode 600, directory 700). On Windows the file is in the install directory, readable by every account on the computer when installed for all users: this computer's secret is encrypted with DPAPI for the SYSTEM account (your account when installed just for you), and the codes in My devices with the Windows account that saved them, so other accounts and other computers can't read them (each account on the same computer only sees its own devices)
 - Windows removes it when uninstalling; on macOS / Linux it stays after the program is removed (as is customary there), so remove it too, see [Uninstalling](#uninstalling)
 
+## Command line
+
+With the client installed, the `airhand` command (on Windows, `airhand.exe` in the install directory) also carries a local entry point for diagnostics and settings. It reads and writes **the same things the GUI does**: the same `config.toml`, the same saved unlock password. No extra port, no second copy of the configuration.
+
+| Command | What it does |
+|---|---|
+| `airhand status` | Mode, whether the host and the controller are connected to the relay server, whether this computer allows controllers to unlock its screen, every setting, how many devices |
+| `airhand settings` | Every setting; `airhand settings get lock_on_end` reads one |
+| `airhand settings set <key> <value>` | Changes one setting, exactly like clicking it in the tray menu or the settings panel |
+| `airhand devices` | The **My devices** list |
+| `airhand unlock has <device>` | Whether an unlock password is still stored on this computer for that device |
+| `airhand unlock store <device>` | Stores the unlock password, read from standard input (`read -s` or a pipe): never in the shell history, never visible in `ps` |
+| `airhand unlock forget <device>` | Removes the stored password |
+| `airhand paths` | Where the configuration, the unlock passwords and the local channel file live |
+| `airhand version` | Version number |
+| `airhand help` | The same list |
+
+- `<device>` can be the peer's public key (64 hex digits, see `airhand devices`), the 6-digit control code, or the device name / alias
+- `--json` prints machine-readable JSON (the same key names as in `config.toml`), for scripts
+- With the GUI running, `status` includes the live state (connections, control code, pairing code) and `settings set` takes effect at once; with the GUI not running it only reads and writes the file, settings apply at the next start, and the live fields are `null` rather than guessed
+- `unlock` only answers whether a password is stored, it **never prints the password**
+
 ## Uninstalling
 
 After these steps nothing of Airhand is left on the computer (except two things on macOS that the system protects and Airhand can't remove, see the end of [macOS](#macos)). The configuration file holds this computer's control code and the codes of the computers in My devices (they work like keys), so do delete it if you stop using Airhand.

@@ -92,6 +92,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Services",
   "Win32_System_RemoteDesktop",
   "Win32_System_Pipes",
+  # 命令行的输出接到父控制台（见 src/cli.rs 的 attach_console）
+  "Win32_System_Console",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Diagnostics_ToolHelp",

@@ -19,12 +19,16 @@
 mod i18n;
 #[cfg(target_os = "macos")]
 mod awdl;
+// 本机命令行（`airhand status` 之类）：和界面读写同一份配置与凭据（见 cli.rs）
+mod cli;
 mod clipboard;
 mod clipfiles;
 mod config;
 mod confirm;
 mod console;
 mod credentials;
+// 运行中的界面给命令行开的一扇本机小门（`ctl.json` + 回环端口，见 ctl.rs）
+mod ctl;
 mod devices;
 #[cfg(test)]
 mod e2e;
@@ -1794,6 +1798,11 @@ pub fn run() {
     if let Some(code) = host::virtual_display::cli() {
         std::process::exit(code);
     }
+    // 本机命令行（`airhand status`、`airhand settings set …`、`airhand unlock …`，见 cli.rs）：
+    // 干完这一件事就退出，不起托盘、不连服务器
+    if let Some(code) = cli::dispatch() {
+        std::process::exit(code);
+    }
     init_logging();
     // Windows：为所有用户安装的 Airhand 由系统服务运行被控端；仅为当前用户安装的（没有系统服务）和调试构建直接运行时
     // 一样，被控端在本进程里运行。发布版没有安装时不能运行，提示运行安装程序
@@ -1937,6 +1946,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            // 命令行问状态、改设置的那扇小门（见 ctl.rs）：只听回环，端口随机
+            ctl::serve(handle.clone(), hub.clone());
             if tray::available() {
                 tray::create(&handle)?;
             }
