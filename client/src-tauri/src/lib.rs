@@ -2088,10 +2088,12 @@ pub fn run() {
         // macOS：点了程序坞里的 Airhand 图标。控制台开着但被最小化、藏在别的桌面空间里、
         // 或者被别的窗口整片盖住时，系统走的就是这条（NSApplicationDelegate 的
         // applicationShouldHandleReopen）。以前没人接这一条：图标明明在程序坞里，点下去却什么
-        // 也不发生，只能再回菜单栏点「打开控制台」。这里直接当"要控制台"处理——
-        // 窗口还在就抬到最前，没了就重新开一个（见 `open_console`）
+        // 也不发生，只能再回菜单栏点「打开控制台」。
+        // 必须和托盘「打开控制台」走同一条路（`set_mode` → `switch_services` 启动控制端服务再来
+        // `open_console`）：只 `open_console` 会建一个窗口，而控制端服务（连中转服务器那一半）
+        // 还停着，界面就一直是「连不上」，这时候只有再回托盘点一次才好。
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } => open_console(app),
+        RunEvent::Reopen { .. } => set_mode(app, Mode::Controller),
         RunEvent::Exit => {
             EXITING.store(true, Ordering::Release);
             let state = app.state::<AppState>();

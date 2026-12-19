@@ -3,6 +3,13 @@
 格式：每个版本一节，标题写成 `## vX.Y.Z` 或 `## vX.Y.Z-rc.N`。
 发布时 `.github/workflows/release.yml` 会把与 tag 同名的那一节插到 Release 说明的最前面，所以标题必须和 tag 完全一致。
 
+## v0.4.11-rc.10 — 2026-12-19
+
+### 修复
+
+- **点程序坞图标打开的控制台连不上中转服务器**：rc.9 接上了「点程序坞图标叫回控制台」，但只走到建窗口那一步（`open_console`），没走托盘「打开控制台」那条完整的路（`set_mode` → `switch_services`）——控制端服务（连中转服务器的那一半）还停着，窗口起来后一直显示连不上，得再回托盘点一次「打开控制台」才好。现在点图标和托盘菜单走同一条路：该启的服务先启起来，再开窗口。控制台本来就开着时不做多余动作（`switch_services` 只在模式真变了才启停）。
+  - `client/src-tauri/src/lib.rs`：`RunEvent::Reopen` 分支从 `open_console(app)` 改为 `set_mode(app, Mode::Controller)`，注释写清两者的区别。
+
 ## v0.4.11-rc.9 — 2026-12-19
 
 ### 修复
