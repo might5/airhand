@@ -189,8 +189,8 @@ fun TvSession(
         view.setWheel(settings.reverseWheel, settings.wheelSpeed, settings.wheelMode, settings.smoothWheel)
     }
     // 相对移动按对方屏幕的像素换算（锁了鼠标时才用得上）
-    LaunchedEffect(displays, currentDisplay) {
-        displays.firstOrNull { it.index == currentDisplay }?.let { view.setRemoteSize(it.width, it.height) }
+    LaunchedEffect(displays, current) {
+        displays.firstOrNull { it.index == current }?.let { view.setRemoteSize(it.width, it.height) }
     }
     LaunchedEffect(settings.tvScale) { view.scaleMode = settings.tvScale }
     LaunchedEffect(phase, video) {
